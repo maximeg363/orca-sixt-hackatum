@@ -1,4 +1,4 @@
-"""MVP: Google Kalender verbinden und Termine der nächsten 4 Wochen anzeigen."""
+"""Backend: Google-Kalender-Login, Termine als JSON, passende SIXT-Angebote pro Termin. Kein HTML-Rendering."""
 
 import os
 import secrets
@@ -13,6 +13,9 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+
+import sixt
+import trips
 
 # ponytail: Mini-.env-Loader statt python-dotenv
 env = Path(__file__).with_name(".env")
@@ -30,6 +33,7 @@ SCOPE = "https://www.googleapis.com/auth/calendar.readonly"
 # MOCK_CALENDAR=1: Demo-Kalender aus demo/calendar.json statt Google (gleicher API-Vertrag)
 MOCK_CALENDAR = os.environ.get("MOCK_CALENDAR") == "1"
 BERLIN = ZoneInfo("Europe/Berlin")
+COMPANY = json.loads(Path(__file__).with_name("demo").joinpath("company.json").read_text())
 
 # ponytail: Tokens im Speicher, pro Browser-Session. Neustart = neu verbinden. DB, wenn es mehr als eine Demo wird.
 SESSIONS: dict[str, dict] = {}
@@ -161,10 +165,10 @@ def mock_events() -> list[dict]:
     return out
 
 
-@app.get("/api/events")
-def events(request: Request):
+def fetch_events(request: Request) -> tuple[str, list[dict]]:
+    """(source, events) der nächsten 4 Wochen. Wirft 401, wenn kein Kalender verbunden ist."""
     if MOCK_CALENDAR:
-        return {"source": "demo", "events": mock_events()}
+        return "demo", mock_events()
     sid = session_id(request)
     if not sid:
         raise HTTPException(401, "Nicht verbunden")
@@ -184,4 +188,74 @@ def events(request: Request):
         SESSIONS.pop(sid, None)
         raise HTTPException(401, "Verbindung abgelaufen")
     r.raise_for_status()
-    return {"source": "google", "events": [simplify(e) for e in r.json().get("items", []) if e.get("status") != "cancelled"]}
+    return "google", [simplify(e) for e in r.json().get("items", []) if e.get("status") != "cancelled"]
+
+
+@app.get("/api/events")
+def events(request: Request):
+    source, evs = fetch_events(request)
+    return {"source": source, "events": [{**e, "trip": trips.classify(e, COMPANY)} for e in evs]}
+
+
+def simplify_offer(o: dict) -> dict:
+    img = (o.get("vehicle_images_v2") or [{}])[0].get("images", [{}])[0]
+    return {
+        "id": o["offer_id"],
+        "acriss": o["offer_id"][:4],
+        "title": o["title"],
+        "subtitle": o.get("subtitle"),
+        "image": img.get("medium_url"),
+        "price_day": o["price_per_day"]["display_amount"]["value"],
+        "price_total": o["price_total"]["display_amount"]["value"],
+        "currency": o["price_total"]["display_amount"]["currency_code"],
+        "electric": o.get("is_electric", False),
+        "passengers": o.get("passengers_count"),
+        "bags": o.get("bags_count"),
+        "transmission": o.get("transmission_display"),
+    }
+
+
+def opening_hours(loc: dict) -> str | None:
+    segs = [seg for s in loc.get("opening_hours", {}).get("summaries", []) for seg in s.get("opening_hours_segments", [])]
+    return f"{segs[0]['start'][:5]} bis {segs[0]['end'][:5]} Uhr" if segs else None
+
+
+# ponytail: Angebote 10 min im Speicher, weil SIXT-Angebote schnell verfallen und der MCP nicht für Last gedacht ist
+OFFER_CACHE: dict[str, tuple[float, dict]] = {}
+
+
+@app.get("/api/events/{event_id}/offer")
+def event_offer(event_id: str, request: Request):
+    _, evs = fetch_events(request)
+    e = next((x for x in evs if x["id"] == event_id), None)
+    if not e:
+        raise HTTPException(404, "Termin nicht gefunden")
+    if not trips.classify(e, COMPANY)["needs_car"]:
+        raise HTTPException(400, "Für diesen Termin ist kein Mietwagen nötig")
+    key = f"{event_id}|{e['start']}"
+    if key in OFFER_CACHE and time.time() - OFFER_CACHE[key][0] < 600:
+        return OFFER_CACHE[key][1]
+    p = trips.plan(e, evs, COMPANY)
+    try:
+        branch = sixt.find_branch(p["pickup_query"])
+        if not branch:
+            raise HTTPException(502, f"Keine SIXT-Station gefunden für {p['pickup_query']}")
+        raw = sixt.offers(branch["location_id"], p["pickup"], p["return"])
+    except (httpx.HTTPError, RuntimeError) as err:
+        raise HTTPException(502, f"SIXT nicht erreichbar: {err}")
+    g = COMPANY["guidelines"]
+    all_offers = [{**o, **trips.check(o, g)} for o in map(simplify_offer, raw)]
+    compliant = sorted((o for o in all_offers if o["compliant"]), key=lambda o: o["price_day"])
+    result = {
+        "event_id": event_id,
+        "station": {"id": branch["location_id"], "title": branch["title"], "type": branch.get("type"), "hours": opening_hours(branch)},
+        "pickup": p["pickup"],
+        "return": p["return"],
+        "note": p["note"],
+        "suggestion": (compliant or all_offers or [None])[0],
+        "alternatives": compliant[1:4],
+        "guidelines": g,
+        "employee": COMPANY["employee"],
+    }
+    OFFER_CACHE[key] = (time.time(), result)
+    return result

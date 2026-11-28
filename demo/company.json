@@ -1,0 +1,11 @@
+{
+  "company": "Brenner Maschinenbau GmbH",
+  "home_city": "Ingolstadt",
+  "home_branch_query": "Ingolstadt Hauptbahnhof",
+  "employee": {"name": "Lena Hoffmann", "cost_center": "KST-4100 Vertrieb Süd", "approver": "Markus Brenner"},
+  "guidelines": {
+    "max_price_per_day": 100,
+    "allow_electric": true,
+    "text": "Mietwagen bis maximal 100 € pro Tag. Darüber nur mit Freigabe der Führungskraft."
+  }
+}
