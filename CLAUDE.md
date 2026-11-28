@@ -23,7 +23,7 @@ Start: `uv run --with-requirements requirements.txt uvicorn app:app --reload --p
 
 ### Team und Zuständigkeiten
 
-- Repo-Mitglieder: AlexPtrvs (Owner), codekob, danjer8
+- Repo-Mitglieder: AlexPtrvs (Owner), codekob, danjer8, maximeg373-web
 - Google-Kalender-Sync einrichten (OAuth-Client in der Google Cloud Console, `.env`): codekob
 - E-Mail-Sync: Jakob, spätere Phase
 
