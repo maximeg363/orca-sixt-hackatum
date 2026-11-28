@@ -552,6 +552,10 @@ def _build(c: dict):
             _measure(c, st)
         offers = offers_for(b)
         b["offer"] = _choose(offers, c)
+        if _mind_on() or c.get("wish"):
+            _warm(b)  # alle Angebote der Station schon laden, während das Modell überlegt (find_cars braucht die ganze Liste)
+        if c.get("wish"):
+            _warm_wait(b)  # der Wunsch wird gleich unter der Sperre eingelöst: die Liste vorher ohne Sperre holen
         with LOCK:
             c["booking"] = b
             _finish(c)
@@ -2991,7 +2995,7 @@ def _extract_rules(text: str, now: datetime) -> dict:
     skip = pick.group(2) if pick else ""
     cities = [w for w in re.findall(r"[a-zäöüß]+", t) if w in PLACES and w != skip]
     near = re.search(r"\b(?:nach|in|zu)\s+([a-zäöüß]+)", t)
-    if near and near.group(1) in PLACES and near.group(1) != skip:
+    if near and near.group(1) in PLACES and (near.group(1) != skip or re.search(r"\bnach\s+" + re.escape(skip) + r"\b", t)):  # "nach Stuttgart, Abholung am Flughafen Stuttgart": Ziel und Abholort dürfen dieselbe Stadt sein
         out["dest"] = near.group(1)
     elif cities:
         out["dest"] = cities[0]
@@ -3071,7 +3075,7 @@ def adhoc_chat(c: dict, text: str) -> dict:
     """Sammelt im Chat Ziel, Tag und Uhrzeit. Sobald alles da ist, entsteht ein Termin und der normale Ablauf startet."""
     with LOCK:
         c["messages"].append(_msg("user", text))
-    found = _extract(text, c["draft"])
+    found, reply = _adhoc_found(c, text)  # mit Claude ein Gespräch (Felder und eigene Antwort), sonst der Regel-Parser und die Vorlagen unten
     with LOCK:
         d = c["draft"]
         d.update({k: v for k, v in found.items() if v not in (None, "")})
@@ -3084,9 +3088,9 @@ def adhoc_chat(c: dict, text: str) -> dict:
                 "start": ("Um wie viel Uhr beginnt der Termin, und bis wann geht er ungefähr?",
                           [{"label": x, "action": {"type": "draft", "text": y}} for x, y in (("9 bis 17 Uhr", "von 9 bis 17 uhr"), ("Ganztägig", "ganztägig"))]),
             }[missing[0]]
-            mine = bool(reply) and "?" in reply  # das Modell hat geantwortet und fragt selbst nach dem, was fehlt
-            c["messages"].append(_msg("agent", reply if mine else (f"Verstanden: {got}. " if got else "") + ask, chips=chips))
-            if mine:
+            # Mit Modell: seine Antwort. Fragt es nicht selbst nach dem, was fehlt, hängt die Frage des Codes an.
+            c["messages"].append(_msg("agent", (reply if "?" in reply else f"{reply} {ask}") if reply else (f"Verstanden: {got}. " if got else "") + ask, chips=chips))
+            if reply:
                 c["messages"][-1]["by"] = "model"
             c["seq"] += 1
             return c
@@ -3109,8 +3113,9 @@ def adhoc_chat(c: dict, text: str) -> dict:
             c["trip_info"] = {"passengers": n, "bags": bool(d.get("bags")) or n >= 4}
         if d.get("car_wish") or isinstance(d.get("electric"), bool):  # der Wunsch geht in den Vorschlag: _build löst ihn mit echten Angeboten ein (_apply_wish)
             c["wish"] = {"car": d.get("car_wish") or "", "electric": d.get("electric")}
-        mine = bool(reply) and "?" not in reply
-        c["messages"].append(_msg("agent", reply if mine else f"Alles klar: {got}. Ich baue dir jetzt den Vorschlag: Station suchen, Angebote holen, Firmenregeln prüfen."))
+        # Alles steht: eine Rückfrage des Modells passt jetzt nicht mehr, seine Sätze davor bleiben
+        mine = " ".join(s for s in re.split(r"(?<=[.!?])\s+", reply) if s and not s.endswith("?"))
+        c["messages"].append(_msg("agent", mine or f"Alles klar: {got}. Ich baue dir jetzt den Vorschlag: Station suchen, Angebote holen, Firmenregeln prüfen."))
         if mine:
             c["messages"][-1]["by"] = "model"
         c["status"] = "preparing"
@@ -4152,7 +4157,7 @@ def demand(today, days: int = 28, ids=None) -> dict:
 
 import hashlib  # noqa: E402
 
-_minds = ThreadPoolExecutor(max_workers=8)  # Modellaufrufe im Hintergrund, parallel über die Fahrten
+_minds = ThreadPoolExecutor(max_workers=12)  # Modellaufrufe im Hintergrund, parallel über die Fahrten (dazu das Vorladen der Angebotslisten, _warm)
 MIND_VERSION = "3"  # hochzählen, wenn sich die Aufgaben unten ändern: alte Cache-Einträge gelten dann nicht mehr
 INTRO_LIMIT = float(os.environ.get("ORCA_INTRO_LIMIT", "15"))  # Sekunden je Vorschlag, danach gilt die Vorlage
 VOICE_LIMIT = float(os.environ.get("ORCA_VOICE_LIMIT", "6"))   # Sekunden je Antworttext, danach gilt die Vorlage
@@ -4172,6 +4177,24 @@ _mind_trouble = {"fails": 0, "until": 0.0}  # Sicherung für die Hintergrundläu
 
 def _mind_on() -> bool:
     return bool(_claude) and time.time() > max(_pause["claude_until"], _mind_trouble["until"])
+
+
+_full_jobs: dict = {}  # Schlüssel der Angebotsanfrage auf den laufenden Abruf der ganzen Liste
+
+
+def _warm(b: dict):
+    """Startet den Abruf aller Angebote für Station und Zeitraum im Hintergrund (wie _prefetch), merkt sich aber den Auftrag, damit man darauf warten kann."""
+    key = _okey(b)
+    job = _full_jobs.get(key)
+    if job is None or (job.done() and not _offers.get(key + "|full")):
+        snap = {"station": b["station"], "return_station": b.get("return_station"), "pickup": b["pickup"], "return": b["return"]}
+        _full_jobs[key] = _minds.submit(lambda: _safe(lambda: offers_for(snap, full=True)))
+
+
+def _warm_wait(b: dict, limit: float = 12.0):
+    job = _full_jobs.get(_okey(b))
+    if job is not None:
+        _safe(lambda: job.result(timeout=limit))
 
 
 def _mind_failed(err: Exception):
@@ -4293,6 +4316,8 @@ def _mind(c: dict, msgs: list, allowed: tuple = (), rounds: int = 3, limit: floa
             msgs = msgs + [{"role": "assistant", "content": r.content or "(fertig)"}, {"role": "user", "content": "(Schreib jetzt deine Nachricht an die Reisende.)"}]
             continue
         results = []
+        if any(blk.name in ("find_cars", "select_car") for blk in calls):
+            _warm_wait(c["booking"], max(1.0, limit - (time.time() - t0) - 3))  # die ganze Angebotsliste lädt seit _build: kurz darauf warten statt doppelt holen
         for blk in calls:
             a = blk.input if isinstance(blk.input, dict) else {}
             if blk.name not in allowed:
@@ -4333,7 +4358,8 @@ def _event_brief(c: dict) -> str:
                         f"Die Regelprüfung des Codes sagt: {b['check']['reason']}. Sag das in einem Halbsatz und dass dann {EMP['approver']} entscheidet, "
                         "und stell als deine eine Frage die nach der Begründung (ask_open_question mit key reason)."))
     elif w.get("done") is False and _wish_text(c):
-        lines.append(f"Ausdrücklicher Wunsch der Reisenden: {_wish_text(c)}. Dazu gibt es an dieser Station kein Angebot: sag das in einem Halbsatz.")
+        lines.append(f"Ausdrücklicher Wunsch der Reisenden: {_wish_text(c)}. Dazu gibt es an dieser Station kein Angebot: sag das ehrlich in einem Halbsatz. "
+                     "Als deine eine Frage darfst du anbieten, die sportlichsten oder ähnlichsten Autos dieser Station zu zeigen (quick_replies).")
     return "\n".join(lines)
 
 
@@ -4401,7 +4427,8 @@ def _think_intro(c: dict) -> dict | None:
         with LOCK:
             facts = " ".join([state, draft, seen, _state(c), _intro(c)["text"]])
             why = ("kein Text" if not text else "zu lang" if len(text) > 700 else "Betrag, Uhrzeit oder Wochentag nicht belegt" if not _grounded(text, facts)
-                   else "kein Angebot mehr" if not b.get("offer") else "verstößt gegen die Firmenregeln" if was_ok and not b["check"]["compliant"] else "")
+                   else "kein Angebot mehr" if not b.get("offer") else "verstößt gegen die Firmenregeln" if was_ok and not b["check"]["compliant"]
+                   else "Wunschauto ausgetauscht" if (c.get("wish") or {}).get("done") and b["offer"]["title"] != saved["offer"]["title"] else "")
         if why:
             _cache_put(key, {"text": "", "why": why})  # verworfen ist auch ein Ergebnis: der Neustart fragt nicht noch einmal
     except Exception as err:  # Zeitlimit, Netz, Limit: nicht merken, beim nächsten Mal neu versuchen
