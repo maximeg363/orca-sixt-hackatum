@@ -82,7 +82,8 @@ def _trip_more(c: dict, chain: bool = True) -> list[tuple[str, str]]:
     Fahrt weg: seine Strecke zählt _finish schon als eigene Fahrt dazu."""
     m, more = c.get("merge"), []
     if m and m["state"] == "yes" and (chain or not m.get("chain")):
-        k = _city(((CASES.get(m.get("event_id")) or {}).get("event") or {}).get("location") or "")
+        ev = (CASES.get(m.get("event_id")) or {}).get("event") or {}
+        k = ev.get("dest") or _city(ev.get("location") or "")
         if k:
             more.append((k, m["start"][11:16]))
     more += [(k, "") for k in c.get("stops") or [] if k in PLACES]

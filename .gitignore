@@ -14,3 +14,7 @@ SIXT Challenge - B2B-Analyse Mietwagen-1.pdf
 .llm_cache.json
 .llm_cache.tmp
 demo-video/demo-out/
+.trip_cache.json
+.geo_cache.json
+.trip_cache.tmp
+.geo_cache.tmp

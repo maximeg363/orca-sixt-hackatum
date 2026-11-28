@@ -19,9 +19,7 @@ Entscheidungsgrundlage der Story: `.lavish/demo-story.html`.
 - **Regex nur für feste Formate:** ISO-Daten, Uhrzeiten, Preis-Labels von SIXT, HTML aus Mails entfernen, Ausgabe säubern (Gedankenstriche, Pfeile). Nie für die Absicht eines Menschen.
 - **Kein stiller Regel-Rückfall.** Fällt das Modell aus, sagt die App das ehrlich (Fehlerzustand, „Noch einmal“) und tut nicht so, als hätte sie verstanden.
 - **Neue Funktion = neues Tool oder neues Feld im Schema**, nicht neuer Regex. Wer Regel-Logik für Text findet, baut sie auf das Modell um.
-- **Bekannte Reste (Stand 28.11., umbauen):**
-  - `trips.py`: Ob ein Termin ein Auto braucht und wohin, kommt noch aus Wortlisten und Regex auf dem Titel (`TRIP_WORDS`, `title_city`, `flight_route`). „Business trip Paris“ klappt, „Visiting Bosch in Wolfsburg“ nicht. Ziel: das Modell klassifiziert die Termine gesammelt (strukturierte Ausgabe: `needs_car`, Ziel, Flug, Grund), der Code rechnet Stationen und Zeiten.
-  - `cases/util._city`: Zielort aus einer festen Liste von rund 350 Orten (`demo/orte.json`). Orte außerhalb der Liste (z. B. Wolfsburg) haben kein Ziel für Karte und Strecke. Ziel: Ort vom Modell, Koordinaten per Geocoding (Nominatim) oder SIXT.
+- **Termine verstehen (`cases/trip_ai.py`):** Ob ein Termin ein Mietauto braucht, wohin er geht (jede Stadt, jedes Land) und ob er ein Flug ist, entscheidet das Modell: ein Aufruf für alle neuen Termine, strukturierte Antwort `{ needs_car, kind, destination { city, country }, flight { from, to }, reason }`, gemerkt je Termin in `.trip_cache.json`. Das Urteil steht am Termin als `e["ai"]`, der Zielschlüssel als `e["dest"]`. `trips.py` liest nur dieses Feld und rechnet damit (Teil einer Dienstreise, Abholort, Zeitraum, Richtlinie). Orte bekommen Koordinaten per Geocoding (OpenStreetMap Nominatim, `place`, gemerkt in `.geo_cache.json`) und landen in `PLACES`, so laufen Karte, Strecke und Rückgabe für jedes Ziel. Ohne Modell steht am Termin ehrlich „Orca could not read this event yet“, kein Regel-Rückfall.
 
 ## Wo steht was (zuerst lesen)
 

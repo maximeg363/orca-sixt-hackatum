@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 
+import cases
 import rules
 import sixt
 import trips
@@ -63,7 +64,7 @@ def mock_events() -> list[dict]:
 def fetch_events(request: Request) -> tuple[str, list[dict]]:
     """(source, events) der nächsten 12 Wochen. Wirft 401, wenn kein Kalender verbunden ist."""
     if MOCK_CALENDAR:
-        evs = trips.annotate(mock_events())
+        evs = trips.annotate(cases.understand(mock_events()))  # das Modell entscheidet Auto ja oder nein und das Ziel
         CALENDAR.observe(evs, lambda e: trips.classify(e, COMPANY))
         return "demo", evs
     sid = session_id(request)
@@ -86,7 +87,7 @@ def fetch_events(request: Request) -> tuple[str, list[dict]]:
         raise HTTPException(401, "Connection expired")
     r.raise_for_status()
     evs = [simplify(e) for e in r.json().get("items", []) if e.get("status") != "cancelled"]
-    trips.annotate(evs)  # Ort aus dem Titel ("Dienstreise Paris"), Termine innerhalb einer Dienstreise gehören zu ihr
+    trips.annotate(cases.understand(evs))  # Modell: Auto ja oder nein, Ziel, Flug; Code: Termine innerhalb einer Dienstreise gehören zu ihr
     CALENDAR.observe(evs, lambda e: trips.classify(e, COMPANY))  # Änderungen seit dem letzten Abruf werden Signale
     return "google", evs
 

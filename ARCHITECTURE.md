@@ -59,7 +59,8 @@ Neue Funktion aus einem anderen Modul nutzen: Namen in dessen `from .x import ..
 | `state.py` | Zustand im Speicher, Pools, Caches, Register | `CASES`, `LOCK`, `_pool`, `MORE_TOOLS`, `MORE_ACTS`, `STEP_LABELS` |
 | `tool_schema.py` | Tool-Schema fürs Modell; andere Module hängen Tools an | `TOOLS` |
 | `live.py` | Live-Protokoll eines laufenden Zugs, Pause bei Modellausfall | `activity`, `_begin`, `_step`, `_end`, `_pause` |
-| `util.py` | Datum, Euro, Straßenroute (OSRM), Ortsnamen für die Karte, Nachricht bauen | `road`, `eur`, `_when`, `_msg`, `_city` |
+| `trip_ai.py` | Termine verstehen mit dem Modell: Auto ja oder nein, Ziel (jede Stadt, jedes Land), Flug; Geocoding für Orte | `understand`, `place` |
+| `util.py` | Datum, Euro, Straßenroute (OSRM), Ortsnamen für die Karte, Nachricht bauen | `road`, `eur`, `_when`, `_msg`, `_city` (Geocoding) |
 | `offers.py` | SIXT-Stationen und Angebote (gecacht), Öffnungszeiten, E-Reichweite | `offers_for`, `find_station`, `ev_plan` |
 | `build.py` | Cases aus Terminen anlegen, Vorschlag bauen, Autowahl | `ensure`, `_build`, `retry`, `_choose` |
 | `finish.py` | Vorschlag fertig rechnen: offene Fragen, Strecke, Optionen, Eröffnungsnachricht | `_finish`, `_questions`, `_trip_km`, `_intro` |
@@ -89,7 +90,7 @@ Neue Funktion aus einem anderen Modul nutzen: Namen in dessen `from .x import ..
 
 | Datei | Aufgabe | Self-Check |
 |---|---|---|
-| `trips.py` | Reine Fachlogik: braucht der Termin ein Auto, Abholort und -zeit, Öffnungszeiten, **Richtlinien-Check `check`** | `python3 trips.py` |
+| `trips.py` | Reine Fachlogik auf dem Urteil des Modells (`e["ai"]`): Teil einer Dienstreise, Abholort und -zeit, Öffnungszeiten, **Richtlinien-Check `check`** | `python3 trips.py` |
 | `rules.py` | Firmenregeln (Firma und Person), Satz und PDF liest das Modell (`parse`), `guidelines`, `ON_CHANGE` | `python3 rules.py` |
 | `sixt.py` | MCP-Client: `call(tool, args)`, `find_branch`, `offers` | `uv run --with httpx python sixt.py` |
 | `sources.py` | Quellen (Kalender, Gmail, Demo): `poll()` liefert Signale, `start_poller` | |

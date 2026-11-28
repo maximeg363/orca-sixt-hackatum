@@ -9,7 +9,7 @@ import httpx
 import trips
 from datetime import time as _time
 
-from .config import CLAUDE_EFFORT, CLAUDE_MODEL, COMPANY, EMP, G, LLM_BASE, LLM_KEY, LLM_MODEL, PLACES, _claude
+from .config import CLAUDE_EFFORT, CLAUDE_MODEL, COMPANY, EMP, G, LLM_BASE, LLM_KEY, LLM_MODEL, _claude
 from .state import CASES, LOCK, _pool
 
 
@@ -49,8 +49,8 @@ def _calendar(now: datetime) -> str:
 
 FIELDS_TEXT = (
     "date YYYY-MM-DD (read it off the calendar below, never work out weekdays yourself), start and end HH:MM (start and end of her meeting; "
-    "'tomorrow morning' or 'in the afternoon' is not a time: null), days (only for several days), dest (destination city, lowercase, German spelling "
-    "as in the list below, e.g. 'münchen' for Munich), pickup (where she starts and picks up the car, only if she says so: a city or a station, German spelling, "
+    "'tomorrow morning' or 'in the afternoon' is not a time: null), days (only for several days), dest (destination city, any city in any country, lowercase, German spelling "
+    "where one exists, e.g. 'münchen' for Munich, 'lyon', 'clermont-ferrand'), pickup (where she starts and picks up the car, only if she says so: a city or a station, German spelling, "
     "e.g. 'München' for 'from Munich' or 'München Flughafen'; null if she doesn't say, then the code uses the office in " + COMPANY["home_city"] + "), "
     "depart (true if the time she gives is when she wants the car or leaves, e.g. 'car from 12' or 'Munich to Berlin from 12', and there is no meeting at the destination: "
     "then start is that pickup time), back (HH:MM, only if she says when she'll be back with the car, e.g. 'back around 4pm'), "
@@ -64,7 +64,6 @@ def _extract_llm(text: str, now: datetime, draft: dict) -> dict:
     """Felder über den SIXT-Gateway, wenn kein Claude-Schlüssel da ist. Die Antwort an sie bleibt dann die Frage des Codes."""
     prompt = (f"Today is {WEEKDAYS_EN[now.weekday()].title()}, {now:%Y-%m-%d}. Calendar: {_calendar(now)}.\n"
               f"Known so far: {json.dumps({k: str(v) for k, v in draft.items()}, ensure_ascii=False)}.\n"
-              f"Cities the code knows as destinations: {', '.join(sorted(PLACES))}.\n"
               "Read a rental car trip from the message (German or English). Answer only with one JSON object with these fields, leave out anything unknown: "
               + FIELDS_TEXT + ".\n\nMessage: " + text)
     r = httpx.post(f"{LLM_BASE}/chat/completions", timeout=25, headers={"Authorization": f"Bearer {LLM_KEY}"},
@@ -256,7 +255,7 @@ def _adhoc_talk(c: dict, now: datetime) -> tuple[dict, str]:
         f"Company rules: {G['text']} {EMP['approver']} approves every booking. Cost center {EMP['cost_center']}.\n"
         f"{_prefs_line(c)}"
         f"Known so far: {json.dumps(known, ensure_ascii=False) if known else 'nothing yet'}.\n"
-        f"Cities the code knows as destinations: {', '.join(sorted(PLACES))}.")
+        "Any city in any country works as a destination: the code finds it on the map and looks for SIXT stations.")
     msgs = [{"role": "assistant" if m["role"] == "agent" else "user", "content": m["text"]} for m in c["messages"][-12:] if m["text"]]
     if not msgs or msgs[0]["role"] != "user":
         msgs.insert(0, {"role": "user", "content": "(She chose \"Create booking\".)"})

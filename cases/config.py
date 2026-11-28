@@ -15,8 +15,7 @@ PLACES = CHAT["places"]
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
-# Für "Extras zum Termin" (Vorschläge des Codes aus Ziel und Monat): Ziele im Ausland und Ziele, an denen im Winter Schnee liegen kann
-ABROAD = {"salzburg": "Austria", "wien": "Austria", "zürich": "Switzerland"}
+# Für "Extras zum Termin" (Vorschläge des Codes aus Ziel und Monat): Ziele, an denen im Winter Schnee liegen kann. Ausland kommt aus dem Land, das das Modell erkennt (trip_ai).
 SNOW = {"friedrichshafen": "on Lake Constance", "salzburg": "at the edge of the Alps", "zürich": "at the edge of the Alps", "freiburg": "by the Black Forest",
         "hof": "by the Fichtel Mountains", "bayreuth": "by the Fichtel Mountains"}
 

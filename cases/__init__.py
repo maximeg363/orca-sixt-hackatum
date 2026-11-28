@@ -13,7 +13,7 @@ sonst mit LLM_GW_API_KEY ein Modell über den SIXT-Gateway. Freitext versteht nu
 # nichts umstellen müssen. Reihenfolge = Abhängigkeit beim Import (Register und Konfiguration zuerst).
 from importlib import import_module as _imp
 
-_MODULES = ['config', 'state', 'tool_schema', 'live', 'util', 'offers', 'build', 'finish', 'tools', 'returns', 'chain', 'options', 'actions', 'agent', 'booking', 'demo_events', 'questions', 'adhoc', 'output', 'company', 'decision_stack', 'prefs', 'receipt', 'counter_check', 'llm']
+_MODULES = ['config', 'state', 'tool_schema', 'live', 'trip_ai', 'util', 'offers', 'build', 'finish', 'tools', 'returns', 'chain', 'options', 'actions', 'agent', 'booking', 'demo_events', 'questions', 'adhoc', 'output', 'company', 'decision_stack', 'prefs', 'receipt', 'counter_check', 'llm']
 
 for _name in _MODULES:
     _m = _imp(f".{_name}", __name__)

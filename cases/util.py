@@ -2,13 +2,13 @@
 
 import json
 import math
-import re
 import time
 import uuid
 from datetime import datetime
 import httpx
 
 from .config import DAYS, DEMO, MONTHS, PLACES
+from .trip_ai import place
 
 
 # ---------- kleine Helfer ----------
@@ -109,21 +109,10 @@ def _map_places(lines: list, marks: list) -> list[dict]:
     return [p for _, p in sorted(out, key=lambda t: t[0])[:30]]
 
 
-# Englische Ortsnamen auf die Schlüssel aus demo/chat.json abbilden ("Munich" ist "münchen")
-EN_PLACES = {"munich": "münchen", "nuremberg": "nürnberg", "cologne": "köln", "vienna": "wien", "zurich": "zürich",
-             "hanover": "hannover", "dusseldorf": "düsseldorf", "wurzburg": "würzburg"}
-
-
-def _en_places(t: str) -> str:
-    return re.sub(r"\b(" + "|".join(EN_PLACES) + r")\b", lambda m: EN_PLACES[m.group(1)], t)
-
-
 def _city(text: str, skip: str = "") -> str | None:
-    """Erster bekannter Ort im Text (Schlüssel aus demo/chat.json)."""
-    t = _en_places((text or "").lower())
-    # ganze Wörter: "Hauptbahnhof" ist nicht die Stadt Hof
-    hits = [(m[-1].start(), k) for k in PLACES if k != skip and k in t and (m := list(re.finditer(rf"\b{re.escape(k)}\b", t)))]
-    return max(hits)[1] if hits else None
+    """Ortsschlüssel für eine Stadt oder Adresse, in jedem Land: Geocoding (trip_ai.place), Koordinaten danach in PLACES."""
+    k = place(text)
+    return None if k == skip else k
 
 
 def _msg(role: str, text: str, widgets: list | None = None, chips: list | None = None) -> dict:

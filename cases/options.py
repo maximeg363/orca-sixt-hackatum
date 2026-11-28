@@ -4,7 +4,7 @@ import re
 from datetime import timedelta
 import sixt
 
-from .config import ABROAD, COMPANY, EMP, G, MONTH_NAMES, PLACES, SNOW
+from .config import COMPANY, EMP, G, MONTH_NAMES, PLACES, SNOW
 from .state import BAD_STATION, _vars
 
 
@@ -101,9 +101,9 @@ def _featured_extras(c: dict) -> list[dict]:
         if x and len(out) < 3 and all(f["id"] != x["id"] for f in out):
             out.append({"id": x["id"], "reason": reason})
 
-    far = next((p for p in places if p in ABROAD), None)
-    if far:
-        add(_extra(c, "auslandsfahrt", "cross-border", "cross border", "foreign"), f"You're driving to {far.title()}, which is in {ABROAD[far]}.")
+    d = (e.get("ai") or {}).get("destination") or {}  # Land aus dem Urteil des Modells (trip_ai), nicht aus einer Ortsliste
+    if d.get("country") and d["country"].lower() not in ("germany", "deutschland"):
+        add(_extra(c, "auslandsfahrt", "cross-border", "cross border", "foreign"), f"You're driving to {d['city']}, which is in {d['country']}.")
     month = _dt(b["pickup"]).month
     snow = next((p for p in places if p in SNOW), None)
     if snow and month in (11, 12, 1, 2, 3):
@@ -341,7 +341,7 @@ def tool_ev(c: dict, city: str = "") -> tuple[str, list]:
     """Geht die Strecke elektrisch? Route mit Ladestopps und die E-Autos der Station."""
     b = c["booking"]
     st = b["station"]
-    dest = (city or "").lower() if (city or "").lower() in PLACES else c.get("dest")
+    dest = (_city(city) if city else None) or c.get("dest")  # jede Stadt: Geocoding
     evs = _search(c, electric=True)
     if not G.get("allow_electric", True):
         return "Electric cars are excluded by the company rules.", []

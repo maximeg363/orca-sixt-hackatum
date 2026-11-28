@@ -21,7 +21,7 @@ def ensure(events: list[dict]):
             old = CASES.get(e["id"])
             if old and old["event"]["start"] == e["start"]:
                 continue
-            flight = None if e.get("all_day") else next((f for f in events if f["title"].lower().startswith(("flug", "flight")) and not f.get("all_day")
+            flight = None if e.get("all_day") else next((f for f in events if trips.is_flight(f) and not f.get("all_day")
                                                          and f["start"][:10] == e["start"][:10] and f["end"] <= e["start"]), None)
             c = CASES[e["id"]] = {"id": e["id"], "event": e, "status": "preparing", "plan": trips.plan(e, events, COMPANY), "flight_event": flight,
                                   "booking": None, "messages": [], "merge": None, "linked_to": None, "error": None,
@@ -69,7 +69,7 @@ def _build(c: dict):
         b = {"station": st, "pickup": _fit(st, p["pickup"], "pickup"), "return": _fit(st, p["return"], "return"),
              "protection": "", "mileage": None, "extras": [], "offer": None, "changed": []}
         c["flight"] = p["pickup_query"] != COMPANY["home_branch_query"] and not c.get("own_pickup")  # eigener Abholort ("von München") ist kein Flug
-        dest = _city(c["event"].get("location") or "")
+        dest = c["event"].get("dest") or _city(c["event"].get("location") or "")  # Ziel aus dem Urteil des Modells, sonst Geocoding der Adresse
         c["dest"] = dest
         if dest and st.get("lat"):
             _step(f"Calculating the route to {dest.title()}")

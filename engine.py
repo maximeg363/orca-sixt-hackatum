@@ -399,6 +399,7 @@ def _new_trip(sig: dict, nt: dict, summary: str, facts: list[dict]):
     c = cases.create_adhoc()
     e = {"id": c["id"], "title": nt.get("title") or f"Trip to {nt.get('city')}", "start": start.isoformat(), "end": end.isoformat(),
          "all_day": False, "location": nt.get("city"), "online": False, "attendees": 0, "link": sig.get("link")}
+    cases.understand([e])  # das Modell entscheidet, ob der neue Termin ein Auto braucht, und setzt das Ziel
     if not trips.classify(e, cases.COMPANY)["needs_car"]:
         with cases.LOCK:
             cases.CASES.pop(c["id"], None)
