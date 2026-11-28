@@ -288,7 +288,12 @@ def _run_tool(c: dict, name: str, a: dict) -> tuple[str, list]:
             found = [o for o in found if (o["bags"] or 0) >= a["min_bags"]] or found
         if a.get("budget_only"):
             found = [o for o in found if o["compliant"]] or found
+        if isinstance(a.get("automatic"), bool):  # Getriebe ist ein hartes Feld von SIXT: kein stiller Rückfall auf Schaltwagen
+            found = [o for o in found if o["automatic"] == a["automatic"]]
+            if not found:
+                return f"No {'automatic' if a['automatic'] else 'manual'} car at this station in this period.", []
         need = str(a.get("need") or "").strip()
+        ranked = None
         if need and found:
             _step("Matching offers against your wish")
             ranked = _rank_by_need(c, found, need)
@@ -303,8 +308,10 @@ def _run_tool(c: dict, name: str, a: dict) -> tuple[str, list]:
         brief = "; ".join(f"{o['title']} (offer_id {o['id']}, €{o['price_day']}/day, {o['passengers']} seats, {o['bags']} bags, {o['transmission']}, {'electric, ' if o['electric'] else ''}"
                           f"{'within budget' if o['compliant'] else 'not compliant: ' + o['reason']})" for o in found[:6])
         why = c.pop("_need_why", "") if need else ""
-        head = ("Choice widget is shown, sorted by the wish, the first fits best" + (f" ({why})" if why else "") + ": ") if need else "Choice widget is shown: "
-        return head + brief, [_offers_widget(c, found, "Matches your wish" if need else "Matches at this station")]
+        head = ("Choice widget is shown, sorted by the wish, the first fits best" + (f" ({why})" if why else "") + ": ") if ranked else \
+            ("Choice widget is shown, the wish could not be checked, sorted by price: " if need else "Choice widget is shown: ")
+        label = "Matches your wish" if ranked or isinstance(a.get("automatic"), bool) else "Cars at this station"
+        return head + brief, [_offers_widget(c, found, label)]
     if name == "quick_replies":
         c["_chips"] = [{"label": str(o)[:48], "action": {"type": "say", "text": str(o)[:200]}} for o in (a.get("options") or [])[:3]]
         return "Suggested replies set.", []
