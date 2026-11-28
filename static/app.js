@@ -81,68 +81,216 @@ function renderRail() {
 
 // ---------- Widgets im Chat ----------
 
+// Orca im Chat: einfarbig, Orange bleibt der Buchung vorbehalten.
+const AVATAR = '<span class="avatar" aria-hidden="true"><svg viewBox="0 0 64 64"><g transform="translate(6 9.500) scale(.84)" fill="currentColor"><path d="M12 34.500C8.500 32.500 5 30.500 1 29.800c2 1.800 2.800 3.600 2.400 5.600 3.100 1 6.100 1.400 8.600 1.800Z"/><path d="M29 24c1.500-6 2-12 .5-17.500 4.500 5 8.500 11 12 17Z"/><path d="M7.500 36C12 27 24 22 37 23c10 .8 18 5 22 11 1.500 2.500 0 5-3 5.500-9 1.500-19 3.500-29 3.500-8 0-15-2-19.500-7Z"/><path d="M38.500 41.500C37 46 34 49 29.500 51c4.500.2 9.500-2.800 13-8.500Z"/><path class="cut" d="M21 42.400c11 .2 23-1.400 34.500-3.800-3 3.200-9.500 5.700-17.500 7-6.500 1-12.500 0-17-3.200Z"/><ellipse class="cut" cx="48" cy="30.400" rx="4.300" ry="1.800" transform="rotate(-10 48 30.400)"/></g></svg></span>';
+const agentMsg = (body, cls = '', mid = '') => `<div class="msg msg-agent ${cls}"${mid ? ` data-mid="${esc(mid)}"` : ''}>${AVATAR}<div class="msg-body">${body}</div></div>`;
+const TYPING = '<span class="typing" role="status" aria-label="Orca schreibt"><i></i><i></i><i></i><span class="typing-label" aria-hidden="true"><span>Orca arbeitet daran</span><span>Dauert noch einen Moment</span></span></span>';
+const chevron = { left: svg('<path d="m15 5-7 7 7 7"/>', 18, 2.4), right: svg('<path d="m9 5 7 7-7 7"/>', 18, 2.4), down: svg('<path d="m5 9 7 7 7-7"/>', 18, 2.4) };
+const deltaText = (delta) => (Math.abs(delta) < 0.005 ? 'gleicher Preis' : `${delta > 0 ? '+' : '−'}${eur.format(Math.abs(delta))}`);
+const PICKED = `${I.check(13, 3)}Gewählt`;
+
+// Fahrzeugkarte im SIXT-Stil: Name in Versalien oben, Auto auf der dunklen Bühne, Preis unten.
 function offerCard(o, currentId) {
-  const delta = o.delta === 0 ? 'aktuell' : `${o.delta > 0 ? '+' : '−'}${eur.format(Math.abs(o.delta))}`;
-  const flags = [o.electric && '<span class="flag flag-ev">Elektro</span>', !o.compliant && '<span class="flag flag-over">Über Budget</span>'].filter(Boolean).join(' ');
-  return `<button type="button" class="offer" aria-pressed="${o.id === currentId}" ${act({ type: 'select_offer', offer_id: o.id }, `${o.title} nehmen`)}>
-    <span class="offer-stage">${o.image ? `<img src="${esc(o.image)}" alt="" loading="lazy">` : ''}<span class="offer-flag">${flags}</span></span>
-    <span class="offer-info">
-      <span class="offer-name">${esc(o.title)}</span>
-      <span class="offer-spec">${esc([o.passengers && `${o.passengers} Sitze`, o.transmission].filter(Boolean).join(' · '))}</span>
-      <span class="offer-price"><b>${eur.format(o.price_day)}<small> / Tag</small></b><span class="offer-delta">${delta}</span></span>
-    </span>
+  const on = o.id === currentId;
+  const flags = [o.electric && '<span class="flag flag-ev">Elektro</span>', !o.compliant && '<span class="flag flag-over">Über Budget</span>'].filter(Boolean).join('');
+  const spec = [o.passengers && `${o.passengers} Sitze`, o.transmission].filter(Boolean).join(' · ');
+  return `<button type="button" class="offer" aria-pressed="${on}" data-offer="${esc(o.id)}" data-total="${Number(o.price_total) || 0}" ${act({ type: 'select_offer', offer_id: o.id }, `${o.title} nehmen`)}>
+    <span class="offer-head"><span class="offer-name">${esc(o.title)}</span><span class="offer-spec">${esc(spec)}</span>${flags ? `<span class="offer-flag">${flags}</span>` : ''}</span>
+    <span class="offer-stage${o.image ? '' : ' is-noimg'}">${o.image ? `<img src="${esc(o.image)}" alt="" loading="lazy">` : I.car(44)}</span>
+    <span class="offer-foot"><span class="offer-price"><b>${eur.format(o.price_day)}</b><small>pro Tag</small></span><span class="offer-delta">${on ? PICKED : esc(deltaText(o.delta))}</span></span>
   </button>`;
 }
 
-const timeline = (items) => `<ol class="timeline">${items.map((s) => `<li><span class="t-time">${esc(s.time)}</span><span class="t-dot ${s.cls || ''}">${s.icon || ''}</span><span><span class="t-label">${esc(s.label)}</span>${s.sub ? `<br><span class="t-sub">${esc(s.sub)}</span>` : ''}</span></li>`).join('')}</ol>`;
+// Zeitleiste: Uhrzeit groß, der Tag nur dort, wo er wechselt.
+function timeline(items) {
+  let lastDay = '';
+  return `<ol class="timeline">${items.map((s) => {
+    const m = /^(.*?)[\s,]*(\d{1,2}:\d{2})$/.exec(s.time || '');
+    const day = m ? m[1] : '';
+    const showDay = day && day !== lastDay;
+    lastDay = day || lastDay;
+    return `<li><span class="t-time"><b>${esc(m ? m[2] : s.time)}</b>${showDay ? `<small>${esc(day)}</small>` : ''}</span><span class="t-rail"><span class="t-dot ${s.cls || ''}">${s.icon || ''}</span></span><span class="t-main"><span class="t-label">${esc(s.label)}</span>${s.sub ? `<span class="t-sub">${esc(s.sub)}</span>` : ''}</span></li>`;
+  }).join('')}</ol>`;
+}
 
+// Streckengrafik: Die Linie wird in der Breite gestreckt (zwei SVGs ohne festes Seitenverhältnis),
+// Punkte und Beschriftung sitzen in Prozent darüber und bleiben so bei jeder Breite gleich groß.
 function routeSvg(w) {
-  const x = (km) => 16 + 568 * (km / w.distance_km);
-  const stops = w.stops.map((s) => `<circle cx="${x(s.km)}" cy="20" r="10" fill="#ff5f00"/><path d="M${x(s.km) + 1} 13.500 ${x(s.km) - 4} 21h3.500l-1 5.500 5-7.500h-3.500Z" fill="#fff"/><text x="${x(s.km)}" y="50" text-anchor="middle">${s.km} km</text>`).join('');
-  return `<svg viewBox="0 0 600 58" role="img" aria-label="Route mit ${w.stops.length} Ladestopps"><g font-size="12" fill="#696a71" font-family="Helvetica Neue, Arial, sans-serif"><path d="M16 20H584" stroke="#1a1a1a" stroke-width="3" stroke-linecap="round" fill="none"/><circle cx="16" cy="20" r="7" fill="#1a1a1a"/><circle cx="584" cy="20" r="6" fill="#fff" stroke="#1a1a1a" stroke-width="3"/>${stops}<text x="10" y="50">Start</text><text x="590" y="50" text-anchor="end">${w.distance_km} km</text></g></svg>`;
+  const H = 130;
+  const total = Math.max(w.distance_km, 1);
+  const y = (t) => 66 + 7 * Math.sin(t * Math.PI * 1.6 - 0.4);
+  const pct = (t) => `${(t * 100).toFixed(1)}%`;
+  const d = Array.from({ length: 41 }, (_, i) => `${i ? 'L' : 'M'}${i * 25} ${y(i / 40).toFixed(1)}`).join('');
+  const line = (cls) => `<svg class="${cls}" viewBox="0 0 1000 ${H}" preserveAspectRatio="none" aria-hidden="true"><path d="${d}"/></svg>`;
+  const dense = w.stops.length > 3;
+  const stops = w.stops.map((s) => {
+    const t = Math.min(1, Math.max(0, s.km / total));
+    const at = Math.min(9, Math.max(1, Math.round(t * 10)));
+    return `<svg x="${pct(t)}" y="${y(t).toFixed(1)}"><g class="route-stop" data-at="${at}"><circle r="13"/><path d="M1.500-7.500-4.500 1.500h4l-1 6 6-9h-4Z"/></g></svg>
+      <g class="route-label" data-at="${at}"><text class="route-near" x="${pct(t)}" y="104" text-anchor="middle">${esc(s.near)}</text>${dense ? '' : `<text x="${pct(t)}" y="122" text-anchor="middle">km ${s.km}<tspan class="route-min"> · ${s.minutes} Min</tspan></text>`}</g>`;
+  }).join('');
+  const label = `Strecke von ${w.from} nach ${w.to}, ${w.distance_km} Kilometer, ${w.stops.length === 1 ? 'ein Ladestopp' : `${w.stops.length} Ladestopps`}`;
+  return `<div class="route">${line('route-track')}${line('route-ink')}
+    <svg class="route-marks" role="img" aria-label="${esc(label)}">
+      <text class="route-place" x="0" y="14" dx="-7">${esc(w.from)}</text><text x="0" y="33" dx="-7">Start, voll geladen</text>
+      <text class="route-place" x="100%" y="14" dx="7" text-anchor="end">${esc(w.to)}</text><text x="100%" y="33" dx="7" text-anchor="end">Ziel nach ${w.distance_km} km</text>
+      <svg x="0" y="${y(0).toFixed(1)}"><circle class="route-start" r="7"/></svg>
+      ${stops}
+      <svg x="100%" y="${y(1).toFixed(1)}"><g class="route-end"><circle class="route-ping" r="7"/><circle r="6.500"/></g></svg>
+    </svg></div>`;
 }
 
 const W = {
-  trip: (w) => `<div class="widget">${timeline(w.stops.map((s) => ({ time: s.time, label: s.label, sub: s.sub, cls: s.kind === 'meeting' ? 'is-stop' : '' })))}${w.distance_km ? `<div class="timeline-foot">Rund ${w.distance_km} km einfache Strecke</div>` : ''}</div>`,
-  offers: (w, d) => `<div class="widget"><div class="w-head"><span class="w-title">${esc(w.title)}</span></div><div class="offer-row">${w.offers.map((o) => offerCard(o, d.booking?.offer?.id)).join('')}</div></div>`,
-  ev: (w) => `<div class="widget">
+  trip: (w) => `<div class="widget" role="group" aria-label="Tagesablauf">${timeline(w.stops.map((s) => ({ time: s.time, label: s.label, sub: s.sub, cls: s.kind === 'meeting' ? 'is-stop' : '', icon: s.kind === 'pickup' ? I.key(13) : s.kind === 'return' ? I.back(13) : I.pin(13) })))}${w.distance_km ? `<p class="w-note">Rund ${w.distance_km} km einfache Strecke</p>` : ''}</div>`,
+  offers: (w, d) => {
+    const n = w.offers.length === 1 ? 'Ein Auto' : `${w.offers.length} Autos`;
+    return `<div class="w-offers" role="group" aria-label="${esc(w.title)}">
+      <div class="w-head"><span class="w-title">${esc(w.title)}</span><span class="w-meta">${n}</span></div>
+      <div class="carousel"><div class="offer-row">${w.offers.map((o) => offerCard(o, d.booking?.offer?.id)).join('')}</div>
+        <button type="button" class="car-nav car-prev" data-scroll="-1" tabindex="-1" aria-label="Vorherige Autos">${chevron.left}</button>
+        <button type="button" class="car-nav car-next" data-scroll="1" tabindex="-1" aria-label="Weitere Autos">${chevron.right}</button></div>
+      <p class="w-fold">${I.car(15)}${esc(w.title)}: ${n} gezeigt</p>
+    </div>`;
+  },
+  ev: (w) => {
+    const stat = (label, value) => `<div><dt>${label}</dt><dd>${value}</dd></div>`;
+    return `<div class="widget w-ev" role="group" aria-label="Elektrisch auf dieser Strecke">
       <div class="verdict">${esc(w.verdict)}</div>
-      <div class="route">${routeSvg(w)}</div>
-      ${timeline([{ time: 'Start', label: w.from, sub: 'Voll geladen' }, ...w.stops.map((s, i) => ({ time: `km ${s.km}`, label: `Ladestopp ${i + 1}`, sub: `Nahe ${s.near}, etwa ${s.minutes} Minuten`, cls: 'is-charge' })), { time: 'Ziel', label: w.to, sub: '', cls: 'is-stop' }])}
-      <dl class="stats"><div><dt>Strecke</dt><dd>${w.distance_km} km</dd></div><div><dt>Reichweite</dt><dd>${w.range_km} km</dd></div><div><dt>Ladestopps</dt><dd>${w.stops.length}</dd></div><div><dt>Fahrzeit</dt><dd>${Math.floor(w.drive_min / 60)} h ${String(w.drive_min % 60).padStart(2, '0')}</dd></div></dl>
+      ${routeSvg(w)}
+      <dl class="stats">${stat('Strecke', `${w.distance_km}<small>km</small>`)}${stat('Reichweite', `${w.range_km}<small>km</small>`)}${stat('Ladestopps', w.stops.length)}${stat('Fahrzeit', `${Math.floor(w.drive_min / 60)}<small>h</small>${String(w.drive_min % 60).padStart(2, '0')}<small>min</small>`)}</dl>
       <p class="w-note">Schätzung für ${esc(w.car)}. Reichweite und Ladepunkte sind Beispielwerte, keine Live-Daten.</p>
-    </div>`,
-  stations: (w) => `<div class="widget"><div class="rows">${w.stations.map((s) => `<button type="button" class="row" aria-pressed="${s.id === w.selected}" ${act({ type: 'set_station', station_id: s.id }, `Station ${s.title}`)}><span class="row-ico">${stationIcon(s.type)}</span><span><span class="row-title">${esc(s.title)}</span><br><span class="row-sub">${esc(s.hours_text)}</span></span><span class="row-end">${s.id === w.selected ? 'Gewählt' : 'Wählen'}</span></button>`).join('')}</div></div>`,
-  protection: (w) => `<div class="widget"><div class="rows">${w.options.map((p) => `<button type="button" class="row" aria-pressed="${p.id === w.selected}" ${act({ type: 'set_protection', id: p.id }, p.title)}><span class="row-ico">${I.shield(15)}</span><span><span class="row-title">${esc(p.title)}</span><br><span class="row-sub">${esc(p.text)}</span></span><span class="row-end">${p.per_day ? `+${eur.format(p.per_day)} / Tag` : 'inklusive'}</span></button>`).join('')}</div><p class="w-note">Der Preis für den Vollschutz ist ein Demo-Wert.</p></div>`,
-  rules: (w) => `<div class="widget"><div class="w-head"><span class="w-title">${esc(w.company)}</span></div><ul class="rule-list">${w.rules.map((r) => `<li>${I.check(16)}<span>${esc(r)}</span></li>`).join('')}</ul></div>`,
-  policy: (w) => `<div class="widget w-policy">
+    </div>`;
+  },
+  stations: (w) => `<div class="widget" role="group" aria-label="Station wählen"><div class="rows">${w.stations.map((s) => `<button type="button" class="row" aria-pressed="${s.id === w.selected}" data-station="${esc(s.id)}" ${act({ type: 'set_station', station_id: s.id }, `Station ${s.title}`)}><span class="row-ico">${stationIcon(s.type)}</span><span class="row-main"><span class="row-title">${esc(s.title)}</span><span class="row-sub">${esc(s.hours_text)}</span></span><span class="row-end"></span><span class="row-pick">${I.check(13, 3)}</span></button>`).join('')}</div></div>`,
+  protection: (w) => `<div class="widget" role="group" aria-label="Schutz wählen"><div class="rows">${w.options.map((p) => `<button type="button" class="row" aria-pressed="${p.id === w.selected}" data-protection="${esc(p.id)}" ${act({ type: 'set_protection', id: p.id }, p.title)}><span class="row-ico">${I.shield(15)}</span><span class="row-main"><span class="row-title">${esc(p.title)}</span><span class="row-sub">${esc(p.text)}</span></span><span class="row-end">${p.per_day ? `+${eur.format(p.per_day)} pro Tag` : 'inklusive'}</span><span class="row-pick">${I.check(13, 3)}</span></button>`).join('')}</div><p class="w-note">Der Preis für den Vollschutz ist ein Demo-Wert.</p></div>`,
+  rules: (w) => `<div class="widget" role="group" aria-label="Firmenregeln"><div class="w-head"><span class="w-title">${esc(w.company)}</span><span class="w-meta">Firmenregeln</span></div><ul class="rule-list">${w.rules.map((r) => `<li>${I.check(16)}<span>${esc(r)}</span></li>`).join('')}</ul></div>`,
+  policy: (w) => `<div class="widget w-policy" role="group" aria-label="Hinweis zu den Firmenregeln">
       <div class="policy-top">${I.alert(20)}<span><b>${esc(w.offer.title)}: ${esc(w.reason)}</b>${esc(w.rule)}</span></div>
-      ${w.alternative ? `<div class="policy-alt"><img src="${esc(w.alternative.image || '')}" alt=""><span><span class="row-title">${esc(w.alternative.title)}</span><br><span class="row-sub">${eur.format(w.alternative.price_total)} gesamt${w.saving > 0 ? `, spart ${eur.format(w.saving)}` : ''}</span></span><button type="button" class="btn btn-line w-action" ${act({ type: 'select_offer', offer_id: w.alternative.id }, `Lieber ${w.alternative.title}`)}>Stattdessen nehmen</button></div>` : ''}
+      ${w.alternative ? `<div class="policy-alt"><span class="policy-car${w.alternative.image ? '' : ' is-noimg'}">${w.alternative.image ? `<img src="${esc(w.alternative.image)}" alt="">` : I.car(28)}</span><span class="row-main"><span class="row-title">${esc(w.alternative.title)}</span><span class="row-sub">${eur.format(w.alternative.price_total)} gesamt${w.saving > 0 ? `, spart ${eur.format(w.saving)}` : ''}</span></span><button type="button" class="w-action" ${act({ type: 'select_offer', offer_id: w.alternative.id }, `Lieber ${w.alternative.title}`)}>Stattdessen nehmen</button></div>` : ''}
     </div>`,
   status: (w) => {
     const t = { pending: ['Freigabe läuft', `Liegt bei ${w.approver}`, I.clock(20)], approved: ['Reserviert', `Reservierung ${w.reservation} (Testbuchung, simuliert)`, I.check(20)], declined: ['Abgelehnt', `Entschieden von ${w.approver}`, I.x(20)] }[w.state];
-    return `<div class="widget w-status is-${w.state}"><span class="status-ico">${t[2]}</span><span><b>${t[0]}</b><span>${esc(t[1])}</span></span></div>`;
+    return `<div class="widget w-status is-${w.state}"><span class="status-ico">${t[2]}</span><span class="status-main"><b>${t[0]}</b><span>${esc(t[1])}</span></span></div>`;
   },
 };
 
 function messageHtml(m, d) {
-  if (m.role === 'user') return `<div class="msg msg-user" data-mid="${m.id}"><div class="bubble">${esc(m.text)}</div></div>`;
+  if (m.role === 'user') return `<div class="msg msg-user" data-mid="${esc(m.id)}"><div class="bubble">${esc(m.text)}</div></div>`;
   const chips = m.chips?.length ? `<div class="chips">${m.chips.map((c) => `<button type="button" class="chip ${c.action?.type === 'checkout' ? 'chip-go' : ''}" ${act(c.action, c.label)}>${esc(c.label)}</button>`).join('')}</div>` : '';
   const widgets = (m.widgets || []).map((w) => (W[w.type] ? W[w.type](w, d) : '')).join('');
-  return `<div class="msg msg-agent" data-mid="${m.id}"><img src="/static/orca.svg" alt="" width="30" height="30"><div class="msg-body">${m.text ? `<div class="msg-text">${rich(m.text)}</div>` : ''}${widgets}${chips}</div></div>`;
+  return agentMsg(`${m.text ? `<div class="msg-text">${rich(m.text)}</div>` : ''}${widgets}${chips}`, '', m.id);
 }
 
 // ---------- Chat ----------
 
-function scrollDown(smooth = true) {
+const chatEl = $('composer').parentElement;
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Ohne Anker ans Ende. Mit Anker (die eigene Frage) so weit, dass der Anfang der neuen Antwort unter dem Kopf steht.
+function scrollDown(smooth = true, anchor = null) {
   const el = $('thread-scroll');
-  requestAnimationFrame(() => el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'instant' }));
+  requestAnimationFrame(() => {
+    const max = el.scrollHeight - el.clientHeight;
+    const want = anchor?.isConnected ? anchor.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - $('chat-head').offsetHeight - 20 : max;
+    el.scrollTo({ top: Math.max(0, Math.min(max, want)), behavior: smooth && !reducedMotion() ? 'smooth' : 'instant' });
+  });
   if (matchMedia('(max-width: 960px)').matches) requestAnimationFrame(() => $('thread').lastElementChild?.scrollIntoView({ block: 'end' }));
+}
+
+// Neue Antwort einblenden: Text wortweise, danach Widgets und Chips gestaffelt. Höchstens rund 600 ms,
+// alles ist von Anfang an bedienbar. Das Aussehen der Bewegung steht in styles.css, hier nur die Staffelung.
+function reveal(node) {
+  node.classList.add('is-live');
+  if (reducedMotion()) return;
+  let textMs = 0;
+  const text = node.querySelector('.msg-text');
+  if (text) {
+    const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+    const texts = [];
+    while (walker.nextNode()) texts.push(walker.currentNode);
+    const words = [];
+    texts.forEach((t) => {
+      const frag = document.createDocumentFragment();
+      t.textContent.split(/(\s+)/).forEach((part) => {
+        if (!part.trim()) return frag.append(part);
+        const span = document.createElement('span');
+        span.className = 'w';
+        span.textContent = part;
+        words.push(span);
+        return frag.append(span);
+      });
+      t.replaceWith(frag);
+    });
+    const step = Math.min(24, 320 / Math.max(words.length, 1));
+    words.forEach((span, i) => { span.style.animationDelay = `${Math.round(i * step)}ms`; });
+    textMs = words.length * step;
+  }
+  const start = Math.min(textMs * 0.5, 150);
+  [...node.querySelectorAll('.msg-body > .widget, .msg-body > .w-offers, .msg-body > .chips')].forEach((part, i) => {
+    part.style.setProperty('--d', `${Math.round(start + i * 80)}ms`);
+  });
+  setTimeout(() => node.classList.add('is-done'), 2400);
+}
+
+// Unterbrechen: Klick, Taste oder die nächste Nachricht zeigen sofort den fertigen Zustand.
+function finishReveal() {
+  $('thread').querySelectorAll('.msg.is-live:not(.is-done)').forEach((n) => n.classList.add('is-done'));
+}
+
+// Karussell: Pfeile und Kanten-Fade nur dort, wo es weitergeht.
+function carouselState(row) {
+  const max = row.scrollWidth - row.clientWidth;
+  row.parentElement.classList.toggle('can-prev', row.scrollLeft > 8);
+  row.parentElement.classList.toggle('can-next', row.scrollLeft < max - 8);
+}
+
+// Markierungen folgen immer der aktuellen Buchung, auch in älteren Nachrichten.
+// Nur die neueste Autoauswahl bleibt offen (und nur, solange noch gebucht werden kann), ältere klappen ein.
+function syncSelection(d = state.detail) {
+  const b = d?.booking;
+  if (!b) return;
+  const thread = $('thread');
+  const open = d.status === 'open' || d.status === 'declined';
+  const lists = [...thread.querySelectorAll('.w-offers')];
+  lists.forEach((n, i) => n.classList.toggle('is-current', open && i === lists.length - 1));
+  thread.querySelectorAll('.offer').forEach((n) => {
+    const on = n.dataset.offer === b.offer?.id;
+    const delta = n.querySelector('.offer-delta');
+    const label = on ? PICKED : esc(deltaText(Number(n.dataset.total) - (b.offer?.price_total ?? 0)));
+    n.setAttribute('aria-pressed', on);
+    if (delta.innerHTML !== label) delta.innerHTML = label;
+  });
+  thread.querySelectorAll('.row[data-station]').forEach((n) => n.setAttribute('aria-pressed', n.dataset.station === b.station?.id));
+  thread.querySelectorAll('.row[data-protection]').forEach((n) => n.setAttribute('aria-pressed', n.dataset.protection === b.protection));
+  thread.querySelectorAll('.w-offers.is-current .offer-row').forEach((row) => {
+    if (!row.dataset.ready) {
+      const on = row.querySelector('.offer[aria-pressed="true"]');
+      if (on && on.offsetLeft + on.offsetWidth > row.clientWidth) row.scrollTo({ left: on.offsetLeft - 64, behavior: 'instant' });
+      row.dataset.ready = '1';
+    }
+    carouselState(row);
+  });
+}
+
+// Vorschläge über dem Feld, wenn die letzte Antwort keine eigenen Chips mitbringt.
+function renderSuggest(d) {
+  const last = d.messages?.[d.messages.length - 1];
+  const show = !!d.booking && (d.status === 'open' || d.status === 'declined') && !(last?.role === 'agent' && last.chips?.length);
+  const items = !show ? [] : [
+    ['Andere Autos zeigen', { type: 'show', what: 'offers' }],
+    d.booking.offer?.electric ? ['Lieber ein Verbrenner', { type: 'show', what: 'plain' }] : ['Geht das elektrisch?', { type: 'show', what: 'ev' }],
+    ['Firmenregeln zeigen', { type: 'show', what: 'rules' }],
+  ];
+  const html = items.map(([label, action]) => `<button type="button" class="chip" ${act(action, label)}>${esc(label)}</button>`).join('');
+  if ($('suggest').innerHTML !== html) $('suggest').innerHTML = html;
+  $('suggest').hidden = !show;
 }
 
 function renderThread(full) {
   const d = state.detail;
   const thread = $('thread');
+  const echoed = !!thread.querySelector('.msg-user.is-temp');
+  const waiting = !!thread.querySelector('.msg-agent.is-temp');
   if (full) {
     state.seen = new Set();
     thread.innerHTML = '';
@@ -151,13 +299,30 @@ function renderThread(full) {
   const fresh = d.messages.filter((m) => !state.seen.has(m.id));
   fresh.forEach((m) => state.seen.add(m.id));
   if (fresh.length) {
+    finishReveal();
     thread.insertAdjacentHTML('beforeend', fresh.map((m) => messageHtml(m, d)).join(''));
     const msgs = [...thread.querySelectorAll('.msg')];
     msgs.forEach((n, i) => n.classList.toggle('is-old', i < msgs.length - 1));
-    scrollDown(!full);
+    const nodes = msgs.slice(-fresh.length);
+    // Live: Antwort auf eine eigene Nachricht oder ein Vorschlag, auf den gerade gewartet wurde. Sonst (Case geöffnet) steht alles sofort da.
+    const live = !full || waiting;
+    nodes.forEach((n) => {
+      const mine = n.classList.contains('msg-user');
+      if (!live || (mine && echoed)) n.classList.add('is-still');
+      else if (!mine) reveal(n);
+    });
+    if (!live) {
+      thread.classList.remove('is-swap');
+      thread.getBoundingClientRect();
+      thread.classList.add('is-swap');
+    }
+    scrollDown(!full, live ? nodes.findLast((n) => n.classList.contains('msg-user')) || nodes[0] : null);
   }
-  if (d.status === 'preparing') thread.innerHTML = '<div class="msg msg-agent is-temp"><img src="/static/orca.svg" alt="" width="30" height="30"><div class="msg-body"><div class="msg-text">Ich baue gerade deinen Vorschlag: Station suchen, Angebote holen, Firmenregeln prüfen.</div><span class="typing" aria-label="Orca arbeitet"><i></i><i></i><i></i></span></div></div>';
-  if (d.status === 'error') thread.innerHTML = `<div class="msg msg-agent is-temp"><img src="/static/orca.svg" alt="" width="30" height="30"><div class="msg-body"><div class="msg-text">Für diesen Termin konnte ich bei SIXT kein Angebot holen: ${esc(d.error || 'unbekannter Fehler')}.</div><div class="chips"><button type="button" class="chip" data-retry>Erneut versuchen</button></div></div></div>`;
+  if (d.status === 'preparing') thread.innerHTML = agentMsg('<div class="msg-text"><p>Ich baue gerade deinen Vorschlag.</p></div><ul class="work" role="status" aria-label="Orca arbeitet"><li>Station suchen</li><li>Angebote bei SIXT holen</li><li>Firmenregeln prüfen</li></ul>', 'is-temp');
+  if (d.status === 'error') thread.innerHTML = agentMsg(`<div class="msg-text"><p>Für diesen Termin konnte ich bei SIXT kein Angebot holen: ${esc(d.error || 'unbekannter Fehler')}.</p></div><div class="chips"><button type="button" class="chip" data-retry>Erneut versuchen</button></div>`, 'is-temp');
+  syncSelection(d);
+  renderSuggest(d);
+  $('message').placeholder = d.status === 'preparing' ? 'Gleich kannst du schreiben' : d.status === 'pending' || d.status === 'approved' ? 'Noch eine Frage zu dieser Fahrt?' : PLACEHOLDER;
 }
 
 function renderChatHead() {
@@ -263,9 +428,18 @@ async function select(id) {
 
 function pending(label) {
   const thread = $('thread');
+  finishReveal();
+  chatEl.classList.add('is-busy');
   thread.querySelectorAll('.msg').forEach((n) => n.classList.add('is-old'));
-  thread.insertAdjacentHTML('beforeend', `${label ? `<div class="msg msg-user is-temp"><div class="bubble">${esc(label)}</div></div>` : ''}<div class="msg msg-agent is-temp"><img src="/static/orca.svg" alt="" width="30" height="30"><div class="msg-body"><span class="typing" aria-label="Orca schreibt"><i></i><i></i><i></i></span></div></div>`);
+  thread.insertAdjacentHTML('beforeend', `${label ? `<div class="msg msg-user is-temp"><div class="bubble">${esc(label)}</div></div>` : ''}${agentMsg(TYPING, 'is-temp')}`);
   scrollDown();
+}
+
+// Nach jeder Runde, auch nach einem Fehler: Wartezustand weg, Senden-Knopf und Markierungen stimmen wieder.
+function settle() {
+  chatEl.classList.remove('is-busy');
+  syncSend();
+  syncSelection();
 }
 
 async function run(label, call) {
@@ -277,11 +451,11 @@ async function run(label, call) {
     applyDetail(await call());
   } catch (err) {
     $('thread').querySelectorAll('.is-temp').forEach((n) => n.remove());
-    $('thread').insertAdjacentHTML('beforeend', `<div class="msg msg-agent is-temp"><img src="/static/orca.svg" alt="" width="30" height="30"><div class="msg-body"><div class="msg-text">Das hat nicht geklappt: ${esc(err.message)}. Versuch es bitte noch einmal.</div></div></div>`);
+    $('thread').insertAdjacentHTML('beforeend', agentMsg(`<div class="msg-text"><p>Das hat nicht geklappt: ${esc(err.message)}. Versuch es bitte noch einmal.</p></div>`, 'is-temp'));
     scrollDown();
   } finally {
     state.busy = false;
-    $('composer').querySelector('.send').disabled = false;
+    settle();
   }
 }
 
@@ -307,14 +481,29 @@ $('booking').addEventListener('click', (ev) => {
   if (ev.target.closest('#cta')) run('', () => checkout(state.selected));
 });
 
+// ---------- Eingabe und Bedienung im Chat ----------
+
 const input = $('message');
+const sendBtn = $('composer').querySelector('.send');
+const PLACEHOLDER = input.placeholder;
+$('composer').insertAdjacentHTML('afterbegin', `<div class="suggest" id="suggest" role="group" aria-label="Vorschläge" hidden></div><button type="button" class="to-end" id="to-end" tabindex="-1" aria-label="Zum Ende des Chats">${chevron.down}</button>`);
+$('chat-empty').insertAdjacentHTML('afterbegin', AVATAR);
+
 function grow() {
   input.style.height = 'auto';
-  input.style.height = `${Math.min(input.scrollHeight + 2, 160)}px`;
+  input.style.height = `${Math.min(input.scrollHeight + 2, 168)}px`;
 }
-input.addEventListener('input', grow);
+// Senden nur mit Text und nur, wenn Orca nicht gerade arbeitet.
+function syncSend() {
+  sendBtn.disabled = state.busy || input.disabled || !input.value.trim();
+}
+syncSend();
+input.addEventListener('input', () => {
+  grow();
+  syncSend();
+});
 input.addEventListener('keydown', (ev) => {
-  if (ev.key === 'Enter' && !ev.shiftKey) {
+  if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
     ev.preventDefault();
     $('composer').requestSubmit();
   }
@@ -322,12 +511,75 @@ input.addEventListener('keydown', (ev) => {
 $('composer').addEventListener('submit', (ev) => {
   ev.preventDefault();
   const text = input.value.trim();
-  if (!text || state.busy) return;
+  if (!text || state.busy || !state.detail?.booking) return;
   input.value = '';
   grow();
   const id = state.selected;
   run(text, () => sendMessage(id, text));
 });
+$('suggest').addEventListener('click', (ev) => {
+  const el = ev.target.closest('[data-act]');
+  if (!el) return;
+  const id = state.selected;
+  run(el.dataset.label, () => sendAction(id, JSON.parse(el.dataset.act), el.dataset.label));
+});
+
+// Der Abstand über der ersten Nachricht folgt der echten Höhe des Kopfes.
+new ResizeObserver(() => {
+  const h = $('chat-head').offsetHeight;
+  if (h) chatEl.style.setProperty('--chat-head-h', `${h}px`);
+}).observe($('chat-head'));
+
+// Knopf "zum Ende", sobald man im Verlauf nach oben gescrollt hat.
+$('thread-scroll').addEventListener('scroll', (ev) => {
+  const el = ev.currentTarget;
+  $('to-end').classList.toggle('is-on', el.scrollHeight - el.clientHeight - el.scrollTop > 160);
+}, { passive: true });
+$('to-end').addEventListener('click', () => scrollDown());
+
+// Jede Eingabe im Chat beendet eine laufende Einblendung sofort.
+chatEl.addEventListener('pointerdown', finishReveal, true);
+chatEl.addEventListener('keydown', finishReveal, true);
+
+// Karussell: Pfeilknöpfe blättern, die Auswahl springt beim Klick sofort um (die Antwort vom Server bestätigt sie).
+$('thread').addEventListener('click', (ev) => {
+  const nav = ev.target.closest('[data-scroll]');
+  if (nav) {
+    const row = nav.parentElement.querySelector('.offer-row');
+    row.scrollBy({ left: Number(nav.dataset.scroll) * Math.max(252, row.clientWidth - 120), behavior: reducedMotion() ? 'instant' : 'smooth' });
+    return;
+  }
+  const pick = ev.target.closest('.offer, .row');
+  if (!pick || state.busy || !state.detail?.booking) return;
+  [...pick.parentElement.children].forEach((n) => n.matches('.offer, .row') && n.setAttribute('aria-pressed', n === pick));
+  if (pick.matches('.offer')) pick.querySelector('.offer-delta').innerHTML = PICKED;
+}, true);
+$('thread').addEventListener('scroll', (ev) => {
+  if (ev.target.classList?.contains('offer-row')) carouselState(ev.target);
+}, true);
+addEventListener('resize', () => $('thread').querySelectorAll('.w-offers.is-current .offer-row').forEach(carouselState));
+
+// Pfeiltasten wandern durch Autos und Listenzeilen, Pos1 und Ende springen an den Rand.
+$('thread').addEventListener('keydown', (ev) => {
+  const el = ev.target.closest?.('.offer, .row');
+  if (!el) return;
+  const items = [...el.parentElement.children].filter((n) => n.matches('.offer, .row'));
+  const car = el.matches('.offer');
+  const step = { [car ? 'ArrowRight' : 'ArrowDown']: 1, [car ? 'ArrowLeft' : 'ArrowUp']: -1 }[ev.key];
+  const next = step ? items[items.indexOf(el) + step] : ev.key === 'Home' ? items[0] : ev.key === 'End' ? items[items.length - 1] : null;
+  if (!next) return;
+  ev.preventDefault();
+  next.focus();
+});
+
+// Kaputtes Fahrzeugbild: nie ein Bildsymbol zeigen, die Bühne bekommt stattdessen ein Auto-Icon.
+$('thread').addEventListener('error', (ev) => {
+  const stage = ev.target.tagName === 'IMG' && ev.target.closest('.offer-stage, .policy-car');
+  if (!stage) return;
+  stage.classList.add('is-noimg');
+  stage.closest('.policy-alt')?.classList.add('is-noimg');
+  stage.innerHTML = I.car(stage.matches('.policy-car') ? 28 : 44);
+}, true);
 
 // ---------- Freigaben (Chef) ----------
 

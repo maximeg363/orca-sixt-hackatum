@@ -224,7 +224,7 @@ def _offer(o: dict) -> dict:
         "price_day": o["price_per_day"]["display_amount"]["value"], "price_total": o["price_total"]["display_amount"]["value"],
         "currency": o["price_total"]["display_amount"]["currency_code"], "electric": o.get("is_electric", False),
         "passengers": o.get("passengers_count"), "bags": o.get("bags_count"), "transmission": o.get("transmission_display"),
-        "automatic": o.get("transmission_type") == "automatic", "group": o.get("group_type", ""),
+        "automatic": o.get("transmission_type") == "automatic", "group": o.get("group_type", ""), "matrix": o.get("offer_matrix_id"),
     }
     return {**out, **trips.check(out, G)}
 
@@ -338,7 +338,7 @@ def _build(c: dict):
         # Abholung/Rückgabe in die Öffnungszeiten schieben, sonst lehnt SIXT ab (ERROR_BRANCH_CLOSED_AT_PICKUP_TIME).
         # _fit kennt die Zeiten je Wochentag und weicht bei Ruhetag auf den nächsten offenen Tag aus.
         b = {"station": st, "pickup": _fit(st, p["pickup"], "pickup"), "return": _fit(st, p["return"], "return"),
-             "protection": "basis", "offer": None, "changed": []}
+             "protection": "", "mileage": None, "extras": [], "offer": None, "changed": []}
         c["flight"] = p["pickup_query"] != COMPANY["home_branch_query"]
         dest = _city(c["event"].get("location") or "")
         c["dest"] = dest
@@ -435,24 +435,65 @@ def _questions(c: dict) -> list[dict]:
     return qs
 
 
+def _num(label: str | None) -> float:
+    m = re.search(r"(\d+(?:[.,]\d+)?)", label or "")
+    return float(m.group(1).replace(",", ".")) if m else 0.0
+
+
+def _options(c: dict) -> dict | None:
+    """Echte Kilometerpakete, Schutzpakete und Extras für das gewählte Auto.
+    Kommt aus einem unverbindlichen Entwurf bei SIXT (CreateBooking), nichts wird reserviert."""
+    b = c["booking"]
+    o = b["offer"]
+    if not o or not o.get("matrix"):
+        return None
+    key = f"{o['id']}|{b['station']['id']}|{b['pickup']}|{b['return']}"
+    if c.get("options_key") == key:
+        return c.get("options")
+    dr = sixt.call("CreateBooking", {"offer_matrix_id": o["matrix"], "offer_id": o["id"]})
+    mileage = []
+    for m in dr.get("mileage_plans") or []:
+        km = re.match(r"\s*(\d+)\s*km", m.get("title", ""))
+        mileage.append({"id": m["plan_number"], "title": m.get("title", ""), "text": m.get("description", ""),
+                        "included_km": int(km.group(1)) if km else None, "price_total": _num(m.get("price_label")), "default": bool(m.get("is_selected"))})
+    protection = [{"id": str(p["id"]), "title": p.get("name", ""), "text": p.get("deductible_text", ""), "features": p.get("features") or [],
+                   "per_day": round(p.get("price") or 0, 2), "stars": p.get("stars", 0)} for p in dr.get("packages") or []]
+    extras = [{"id": a["charge_code"], "title": a.get("name", ""), "price": _num(a.get("price_label")),
+               "per_day": "Tag" in (a.get("price_label") or ""), "label": (a.get("price_label") or "").replace("EUR", "€").replace(".", ",")}
+              for a in dr.get("addons") or []]
+    c["options"], c["options_key"], c["draft_id"] = {"mileage": mileage, "protection": protection, "extras": extras}, key, dr.get("booking_id")
+    return c["options"]
+
+
 def _finish(c: dict):
     """Preise, Richtlinie und offene Fragen der Buchung neu berechnen."""
     b = c["booking"]
     o = b["offer"]
     days = _days(b["pickup"], b["return"])
-    prot = next(p for p in CHAT["protection"] if p["id"] == b["protection"])
+    opts = _safe(lambda: _options(c)) or {}
+    prots = opts.get("protection") or CHAT["protection"]
+    prot = next((p for p in prots if p["id"] == b["protection"]), None) or min(prots, key=lambda p: p["per_day"])
+    b["protection"] = prot["id"]
+    plans = opts.get("mileage") or []
+    plan = next((m for m in plans if m["id"] == b.get("mileage")), None) or next((m for m in plans if m["default"]), plans[0] if plans else None)
+    b["mileage"] = plan["id"] if plan else None
+    b["mileage_info"] = plan
+    b["trip_km"] = round(c["oneway_km"] * 2 / 10) * 10 if c.get("oneway_km") else None
+    extras = [x for x in opts.get("extras") or [] if x["id"] in (b.get("extras") or [])]
+    b["extras"] = [x["id"] for x in extras]
+    b["extras_info"] = extras
+    b["options"] = {"mileage": plans, "protection": prots, "extras": opts.get("extras") or [], "real": bool(opts)}
     b["days"] = days
     b["protection_info"] = prot
     b["price_day"] = o["price_day"] if o else 0
-    b["price_total"] = round((o["price_total"] if o else 0) + prot["per_day"] * days, 2)
+    b["price_total"] = round((o["price_total"] if o else 0) + prot["per_day"] * days + (plan["price_total"] if plan else 0)
+                             + sum(x["price"] * (days if x["per_day"] else 1) for x in extras), 2)
     b["cost_center"] = EMP["cost_center"]
     b["approver"] = EMP["approver"]
     check = trips.check(o, G) if o else {"compliant": False, "reason": "Kein Angebot gefunden"}
     notes = []
     if o and not check["compliant"]:
         notes.append(check["reason"])
-    if prot["id"] != "basis":
-        notes.append("Vollschutz ist nicht Standard und braucht die Freigabe")
     b["check"] = {"compliant": not notes, "reason": check["reason"] if not notes else notes[0], "notes": notes}
     qs = _questions(c)
     c["questions"] = qs
@@ -478,7 +519,7 @@ def _refresh(c: dict):
 def _snap(b: dict) -> dict:
     o = b["offer"] or {}
     return {"offer": o.get("id"), "station": b["station"]["id"], "pickup": b["pickup"], "return": b["return"],
-            "protection": b["protection"], "price": b.get("price_total")}
+            "protection": b["protection"], "mileage": b.get("mileage"), "extras": ",".join(b.get("extras") or []), "price": b.get("price_total")}
 
 
 def _intro(c: dict) -> dict:
@@ -494,13 +535,20 @@ def _intro(c: dict) -> dict:
     text = (f"Für **{e['title']}** steht dein Vorschlag: **{o['title']}** für {eur(b['price_total'])} gesamt. "
             f"{where} {why}")
     qs = c.get("questions") or []
-    chips = [{"label": "Andere Autos zeigen", "action": {"type": "show", "what": "offers"}},
+    plan, km = b.get("mileage_info"), b.get("trip_km")
+    more = next((m for m in b["options"]["mileage"] if m["included_km"] is None), None)
+    km_chip = None
+    if plan and km and plan.get("included_km") and km > plan["included_km"] and more:
+        text += (f" Im Preis sind {plan['included_km']} km, deine Strecke hat hin und zurück rund {km} km: "
+                 f"unbegrenzte Kilometer kosten einmalig {eur(more['price_total'])}.")
+        km_chip = {"label": f"Unbegrenzte Kilometer für {eur(more['price_total'])}", "action": {"type": "set_mileage", "id": more["id"]}}
+    chips = ([km_chip] if km_chip else []) + [{"label": "Andere Autos zeigen", "action": {"type": "show", "what": "offers"}},
              {"label": "Geht das elektrisch?" if not o["electric"] else "Lieber ein Verbrenner", "action": {"type": "show", "what": "ev" if not o["electric"] else "plain"}},
              {"label": "Station wechseln", "action": {"type": "show", "what": "stations"}}]
     widgets = [_trip_widget(c)]
     if qs:
         text += "\n\n" + qs[0]["text"]
-        chips = qs[0]["chips"]
+        chips = qs[0]["chips"] + ([km_chip] if km_chip else [])
     else:
         text += "\n\nWenn das passt, buchst du rechts mit einem Klick."
     return _msg("agent", text, widgets, chips)
@@ -604,13 +652,53 @@ def tool_station(c: dict, query: str = "", station_id: str = "") -> tuple[str, l
 
 def tool_protection(c: dict, pid: str) -> tuple[str, list]:
     b = c["booking"]
-    if pid not in [p["id"] for p in CHAT["protection"]]:
-        pid = "basis"
-    b["protection"] = pid
+    opts = b["options"]["protection"]
+    hit = next((p for p in opts if p["id"] == str(pid) or pid.lower() in p["title"].lower()), None)
+    if not hit:
+        return "Dieses Schutzpaket gibt es für das Auto nicht.", [_protection_widget(c)]
+    b["protection"] = hit["id"]
     _finish(c)
     p = b["protection_info"]
-    extra = "" if pid == "basis" else f" Das sind {eur(p['per_day'])} pro Tag mehr (Demo-Preis) und braucht die Freigabe."
-    return f"{p['title']} ist gewählt.{extra} Gesamt {eur(b['price_total'])}.", []
+    extra = f" Das sind {eur(p['per_day'])} pro Tag." if p["per_day"] else ""
+    return f"**{p['title']}** ist gewählt ({p['text']}).{extra} Gesamt {eur(b['price_total'])}.", []
+
+
+def tool_mileage(c: dict, mid: str) -> tuple[str, list]:
+    b = c["booking"]
+    plans = b["options"]["mileage"]
+    hit = next((m for m in plans if m["id"] == str(mid)), None) or (next((m for m in plans if m["included_km"] is None), None) if "unbe" in str(mid).lower() else None)
+    if not hit:
+        return "Dieses Kilometerpaket gibt es für das Auto nicht.", [_mileage_widget(c)]
+    b["mileage"] = hit["id"]
+    _finish(c)
+    return f"Kilometerpaket **{hit['title']}** ist gewählt. Gesamt {eur(b['price_total'])}.", []
+
+
+def tool_extra(c: dict, xid: str, on: bool = True) -> tuple[str, list]:
+    b = c["booking"]
+    hit = next((x for x in b["options"]["extras"] if x["id"] == xid or xid.lower() in x["title"].lower()), None)
+    if not hit:
+        return "Dieses Extra gibt es für das Auto nicht.", [_extras_widget(c)]
+    cur = set(b.get("extras") or [])
+    cur.add(hit["id"]) if on else cur.discard(hit["id"])
+    b["extras"] = sorted(cur)
+    _finish(c)
+    return f"**{hit['title']}** ist {'dabei' if on else 'wieder raus'} ({hit['label']}). Gesamt {eur(b['price_total'])}.", []
+
+
+def _protection_widget(c: dict) -> dict:
+    b = c["booking"]
+    return {"type": "protection", "options": b["options"]["protection"], "selected": b["protection"], "days": b["days"], "real": b["options"]["real"]}
+
+
+def _mileage_widget(c: dict) -> dict:
+    b = c["booking"]
+    return {"type": "mileage", "options": b["options"]["mileage"], "selected": b.get("mileage"), "trip_km": b.get("trip_km")}
+
+
+def _extras_widget(c: dict) -> dict:
+    b = c["booking"]
+    return {"type": "extras", "options": b["options"]["extras"], "selected": b.get("extras") or [], "days": b["days"]}
 
 
 def tool_show(c: dict, what: str, city: str = "") -> tuple[str, list]:
@@ -635,7 +723,12 @@ def tool_show(c: dict, what: str, city: str = "") -> tuple[str, list]:
         sts = [{"id": l["location_id"], "title": l.get("title", ""), "type": l.get("type", ""), "hours_text": _hours_text(_hours(l))} for l in locs[:5]]
         return "Diese Stationen kommen infrage.", [{"type": "stations", "stations": sts, "selected": b["station"]["id"]}]
     if what == "protection":
-        return "Der Basisschutz ist in den Firmenregeln der Standard.", [{"type": "protection", "options": CHAT["protection"], "selected": b["protection"], "days": b["days"]}]
+        return "Das sind die Schutzpakete von SIXT für dieses Auto.", [_protection_widget(c)]
+    if what == "mileage":
+        km = f" Deine Strecke hat hin und zurück rund {b['trip_km']} km." if b.get("trip_km") else ""
+        return f"Das sind die Kilometerpakete für dieses Auto.{km}", [_mileage_widget(c)]
+    if what == "extras":
+        return "Diese Extras kannst du dazubuchen.", [_extras_widget(c)]
     if what == "rules":
         rules = [*G["lines"],
                  f"Kostenstelle {EMP['cost_center']} steht auf jeder Buchung",
@@ -682,7 +775,7 @@ def act(c: dict, action: dict) -> dict:
 
 
 def _save(c: dict) -> dict:
-    return {k: c["booking"][k] for k in ("station", "pickup", "return", "protection", "offer")}
+    return {k: c["booking"].get(k) for k in ("station", "pickup", "return", "protection", "mileage", "extras", "offer")}
 
 
 def _restore(c: dict, saved: dict, err: Exception) -> str:
@@ -701,7 +794,11 @@ def _act(c: dict, t: str, action: dict) -> tuple[str, list]:
         elif t == "set_station":
             text, widgets = tool_station(c, action.get("query", ""), action.get("station_id", ""))
         elif t == "set_protection":
-            text, widgets = tool_protection(c, action.get("id", "basis"))
+            text, widgets = tool_protection(c, str(action.get("id", "")))
+        elif t == "set_mileage":
+            text, widgets = tool_mileage(c, str(action.get("id", "")))
+        elif t == "set_extra":
+            text, widgets = tool_extra(c, str(action.get("id", "")), bool(action.get("on", True)))
         elif t == "show":
             text, widgets = tool_show(c, action.get("what", ""), action.get("city", ""))
         elif t == "answer" and action.get("key") in ("pickup_late", "return_early"):
@@ -872,9 +969,14 @@ def _agent_rules(c: dict, text: str) -> tuple:
 
     if re.search(r"vollkasko|vollschutz|selbstbeteiligung|versicher|schutz", t):
         if re.search(r"vollkasko|vollschutz|ohne selbst", t) and re.search(r"\b(nimm|buch|will|möchte|bitte|dazu)\b", t):
-            add(tool_protection(c, "voll"))
+            full = next((p for p in b["options"]["protection"] if "keine selbst" in p["text"].lower()), None)
+            add(tool_protection(c, full["id"]) if full else tool_show(c, "protection"))
         else:
             add(tool_show(c, "protection"))
+    if re.search(r"kilometer|\bkm\b|freikilometer", t):
+        add(tool_show(c, "mileage"))
+    if re.search(r"schneekette|kindersitz|navi|skiträger|extras|zusatzfahrer|ausstattung", t):
+        add(tool_show(c, "extras"))
     if re.search(r"richtlinie|regel|darf ich|erlaubt|budget", t) and not parts:
         add(tool_show(c, "rules"))
 
@@ -908,7 +1010,10 @@ TOOLS = [
          "electric": {"type": "boolean"}, "min_seats": {"type": "integer"},
          "group": {"type": "string", "enum": ["SUV", "STATION_WAGON", "CONVERTIBLE", "COUPE", "VAN", "SEDAN"]},
          "sort": {"type": "string", "enum": ["price", "premium"]}, "select": {"type": "boolean"}}}},
-    {"name": "set_protection", "description": "Schutzpaket wählen.", "parameters": {"type": "object", "properties": {"id": {"type": "string", "enum": ["basis", "voll"]}}, "required": ["id"]}},
+    {"name": "set_protection", "description": "Schutzpaket wählen. id aus der Liste 'Schutzpakete' im Stand.", "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
+    {"name": "set_mileage", "description": "Kilometerpaket wählen. plan aus der Liste 'Kilometerpakete' im Stand.", "parameters": {"type": "object", "properties": {"plan": {"type": "string"}}, "required": ["plan"]}},
+    {"name": "set_extra", "description": "Ein Extra dazubuchen oder entfernen (z. B. Kindersitz, Schneeketten, Navigation). id aus der Liste 'Extras' im Stand.",
+     "parameters": {"type": "object", "properties": {"id": {"type": "string"}, "on": {"type": "boolean"}}, "required": ["id"]}},
     {"name": "ev_route", "description": "Prüfen, ob eine Strecke elektrisch geht. Zeigt Route mit Ladestopps und die E-Autos der Station.",
      "parameters": {"type": "object", "properties": {"destination_city": {"type": "string"}}}},
     {"name": "select_car", "description": "Ein bestimmtes Auto in die Buchung übernehmen. offer_id stammt aus dem Ergebnis von find_cars.",
@@ -920,8 +1025,8 @@ TOOLS = [
      "parameters": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}},
     {"name": "quick_replies", "description": "Zwei bis drei kurze Antwortvorschläge als Knöpfe unter deine Nachricht setzen. Nutze das immer, wenn du eine Rückfrage stellst.",
      "parameters": {"type": "object", "properties": {"options": {"type": "array", "items": {"type": "string"}, "description": "Je höchstens fünf Wörter, aus Sicht der Reisenden formuliert"}}, "required": ["options"]}},
-    {"name": "show", "description": "Ein Widget zeigen: stations (Stationen), protection (Schutzpakete), rules (Firmenregeln).",
-     "parameters": {"type": "object", "properties": {"what": {"type": "string", "enum": ["stations", "protection", "rules"]}, "city": {"type": "string"}}, "required": ["what"]}},
+    {"name": "show", "description": "Ein Widget zeigen: stations (Stationen), protection (Schutzpakete), mileage (Kilometerpakete), extras (Extras), rules (Firmenregeln).",
+     "parameters": {"type": "object", "properties": {"what": {"type": "string", "enum": ["stations", "protection", "mileage", "extras", "rules"]}, "city": {"type": "string"}}, "required": ["what"]}},
 ]
 
 
@@ -945,7 +1050,8 @@ def _system(c: dict) -> str:
         "Erfinde keine Autos, Preise, Stationen oder Öffnungszeiten: alles kommt aus Tool-Ergebnissen oder aus dem Stand unten. "
         "Ob etwas zu den Firmenregeln passt, entscheidet der Code: übernimm die Aussage aus dem Tool-Ergebnis. "
         "Ein Auto über dem Budget ist buchbar, geht dann aber mit Begründung an den Chef: frag in dem Fall kurz nach dem Grund und halte ihn mit note_for_approver fest. "
-        "Denk mit: weise von dir aus auf Dinge hin, die sie übersehen haben könnte (Öffnungszeiten, Fahrzeit zum Termin, Gepäck, Mitfahrende, Reichweite), aber stell höchstens eine Rückfrage pro Antwort. "
+        "Denk mit: weise von dir aus auf Dinge hin, die sie übersehen haben könnte (Öffnungszeiten, Fahrzeit zum Termin, Gepäck, Mitfahrende, Reichweite, "
+        "inklusive Kilometer gegen die Strecke, Schneeketten im Winter in den Bergen), aber stell höchstens eine Rückfrage pro Antwort. "
         "Buchen kannst du nicht selbst: wenn alles passt, verweise auf den Knopf rechts.\n\n"
         "So schreibst du:\n"
         "Deutsch, per Du, ein bis drei kurze Sätze, freundlich und direkt. Wichtige Namen und Preise darfst du mit **doppelten Sternen** hervorheben. "
@@ -959,7 +1065,12 @@ def _system(c: dict) -> str:
         f"Buchung jetzt: {o.get('title')} ({'elektrisch' if o.get('electric') else 'Verbrenner'}, {o.get('passengers')} Sitze, {o.get('transmission')}), "
         f"{b['price_day']} € pro Tag, {b['price_total']} € gesamt für {b['days']} Tag(e). "
         f"Abholung {b['pickup']}, Rückgabe {b['return']}, beides an der Station {b['station']['title']} ({b['station']['hours_text']}). "
-        f"Schutz: {b['protection_info']['title']}. Regelprüfung: {'passt' if b['check']['compliant'] else 'nicht konform: ' + '; '.join(b['check']['notes'])}. "
+        f"Schutz: {b['protection_info']['title']}. Kilometerpaket: {(b.get('mileage_info') or {}).get('title')}. Extras: {[x['title'] for x in b.get('extras_info') or []] or 'keine'}. "
+        f"Strecke hin und zurück: {str(b['trip_km']) + ' km' if b.get('trip_km') else 'unbekannt'}.\n"
+        f"Kilometerpakete: {[(m['id'], m['title'], str(m['price_total']) + ' € gesamt') for m in b['options']['mileage']]}.\n"
+        f"Schutzpakete: {[(p['id'], p['title'], str(p['per_day']) + ' €/Tag', p['text']) for p in b['options']['protection']]}.\n"
+        f"Extras: {[(x['id'], x['title'], x['label']) for x in b['options']['extras']]}.\n"
+        f"Regelprüfung: {'passt' if b['check']['compliant'] else 'nicht konform: ' + '; '.join(b['check']['notes'])}. "
         f"Status: {c['status']}.\n"
         f"Offene Fragen (blockieren den Buchen-Knopf): {[{'key': q['key'], 'frage': q['text']} for q in qs] or 'keine'}."
     )
@@ -1091,7 +1202,11 @@ def _run_tool(c: dict, name: str, a: dict) -> tuple[str, list]:
         c["note"] = (a.get("text") or "")[:400]
         return f"Begründung für {EMP['approver']} gespeichert.", []
     if name == "set_protection":
-        return tool_protection(c, a.get("id", "basis"))
+        return tool_protection(c, str(a.get("id", "")))
+    if name == "set_mileage":
+        return tool_mileage(c, str(a.get("plan", "")))
+    if name == "set_extra":
+        return tool_extra(c, str(a.get("id", "")), bool(a.get("on", True)))
     if name == "ev_route":
         return tool_ev(c, a.get("destination_city", ""))
     if name == "show":
