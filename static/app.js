@@ -1141,6 +1141,186 @@ $('boss-nav').addEventListener('click', (ev) => {
   if (b) setBossView(b.dataset.view);
 });
 
+// ---------- Nachfrage-Vorschau (Sicht von SIXT) ----------
+// Was SIXT aus den Firmen-Agenten sieht, bevor gebucht ist: je Station eine Spur über die nächsten Tage, eine Marke je Fahrt am Abholtag.
+// Umriss: erkannt, grau: gebucht mit offener Freigabe, schwarz: reserviert. Orange umrandet ist nur, was echt und live aus den Cases kommt.
+// Alle anderen Fahrten sind simuliert (t.simulated) und stehen in Legende und Liste so beschriftet.
+import { loadDemand } from './api.js';
+
+const fmtDm = new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'short' });
+const eur0 = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+// Reihenfolge im Stapel von unten nach oben: fest zugesagt trägt, was noch offen ist, liegt obenauf.
+const D_STATES = [['reserved', 'Reserviert', 'Reserviert'], ['pending', 'Gebucht, Freigabe offen', 'Freigabe offen'], ['detected', 'Erkannt, noch nicht gebucht', 'Erkannt']];
+const D_ORDER = Object.fromEntries(D_STATES.map(([k], i) => [k, i]));
+const D_NAME = Object.fromEntries(D_STATES.map(([k, , short]) => [k, short]));
+const demand = { key: '', data: null, cells: new Map(), sel: null, peek: null, known: new Map(), intro: false, panel: '' };
+
+const dKey = (station, day) => `${station}|${day}`;
+const dSig = (t) => [t.state, t.station, t.pickup, t.return, t.car, t.value].join('|');
+const dMark = (t, fresh = false) => `<i class="mk is-${t.state}${t.simulated ? '' : ' is-live'}${fresh ? ' is-fresh' : ''}"></i>`;
+const dLead = (n) => (n === 0 ? 'heute' : n === 1 ? 'morgen' : `in ${n} Tagen`);
+const dCount = (n) => (n === 1 ? 'Eine Fahrt' : `${n} Fahrten`);
+const dSame = (a, b) => (a && b ? a.station === b.station && a.day === b.day : a === b);
+function dPeriod(t) {
+  const a = date(t.pickup);
+  const b = date(t.return);
+  return a.toDateString() === b.toDateString()
+    ? `${fmtDm.format(a)}, ${fmtTime.format(a)} bis ${fmtTime.format(b)} Uhr`
+    : `${fmtDm.format(a)} ${fmtTime.format(a)} bis ${fmtDm.format(b)} ${fmtTime.format(b)} Uhr`;
+}
+
+// Eine Fahrt in der Liste rechts: Firma (oder Station), Zustand und Klasse, Zeitraum, Wert. Nie ein Personenname.
+function dTrip(t, title, fresh, pick) {
+  const tag = t.simulated ? '<span class="d-tag">Simuliert</span>' : '<span class="d-tag is-live"><i></i>Live</span>';
+  const body = `${dMark(t)}<span class="d-trip-title" title="${esc(title)}">${esc(title)}</span><span class="d-trip-value num">${t.value != null ? eur.format(t.value) : ''}</span>
+    <span class="d-trip-sub"${t.car ? ` title="${esc(t.car)}"` : ''}><b>${D_NAME[t.state]}</b> · ${esc(t.car_class || 'Auto noch offen')}</span>${tag}
+    <span class="d-trip-when num">${esc(dPeriod(t))}</span>`;
+  const cls = `d-trip${fresh ? ' is-fresh' : ''}`;
+  return pick
+    ? `<li><button type="button" class="${cls}" data-station="${esc(t.station)}" data-day="${t.pickup.slice(0, 10)}">${body}</button></li>`
+    : `<li class="${cls}">${body}</li>`;
+}
+
+// Rechts oben: die Fahrten hinter dem gewählten (oder gerade überfahrenen) Tag. Ohne Auswahl die echten Fahrten, live aus Orca.
+function drawDemandPanel(fresh = new Set()) {
+  const d = demand.data;
+  if (!d) return;
+  const at = demand.peek || demand.sel;
+  const rows = at ? demand.cells.get(dKey(at.station, at.day)) : null;
+  let html;
+  if (rows) {
+    const close = dSame(at, demand.sel) ? `<button type="button" class="d-close" data-clear aria-label="Auswahl aufheben">${I.x(14)}</button>` : '';
+    html = `<header class="d-head"><div><h3 class="w-title">${esc(at.station)}</h3><p class="row-sub">${esc(fmtShort.format(date(at.day)))}, ${dLead(rows[0].lead_days)} · ${dCount(rows.length)}</p></div>${close}</header>
+      <ul class="d-list">${rows.map((t) => dTrip(t, t.company, fresh.has(t.id), false)).join('')}</ul>`;
+  } else {
+    const real = d.trips.filter((t) => !t.simulated);
+    html = `<header class="d-head"><div><h3 class="w-title">Live aus Orca</h3><p class="row-sub">${esc(d.company)} · ${real.length === 1 ? 'eine echte Fahrt' : `${real.length} echte Fahrten`}</p></div></header>
+      ${real.length ? `<ul class="d-list">${real.map((t) => dTrip(t, t.station, fresh.has(t.id), true)).join('')}</ul>` : `<p class="d-empty">In diesem Zeitraum liegt keine Fahrt von ${esc(d.company)}.</p>`}`;
+  }
+  if (html === demand.panel) return;
+  demand.panel = html;
+  $('demand-detail').innerHTML = html;
+}
+
+function demandCell(s, iso, rows, fresh, weekend) {
+  const cls = `d-cell${weekend ? ' is-weekend' : ''}`;
+  if (!rows.length) return `<span class="${cls}"></span>`;
+  const parts = D_STATES.map(([k, , short]) => [rows.filter((t) => t.state === k).length, short]).filter(([n]) => n).map(([n, short]) => `${n} ${short}`).join(', ');
+  const label = `${s.title}, ${fmtShort.format(date(iso))}: ${dCount(rows.length)}, ${parts}`;
+  return `<button type="button" class="${cls}" data-station="${esc(s.title)}" data-day="${iso}" aria-pressed="${dSame(demand.sel, { station: s.title, day: iso })}" aria-label="${esc(label)}">${rows.map((t) => dMark(t, fresh.has(t.id))).join('')}</button>`;
+}
+
+// Zeichnet Kernaussage, Legende, Spuren und Listen. fresh: echte Fahrten, die neu sind oder sich eben geändert haben (Live-Signal in Orange).
+function drawDemand(fresh = new Set()) {
+  const d = demand.data;
+  const T = d.totals;
+  demand.cells = new Map();
+  [...d.trips].sort((a, b) => D_ORDER[a.state] - D_ORDER[b.state] || a.simulated - b.simulated).forEach((t) => {
+    const k = dKey(t.station, t.pickup.slice(0, 10));
+    demand.cells.set(k, [...(demand.cells.get(k) || []), t]);
+  });
+  ['sel', 'peek'].forEach((k) => {
+    if (demand[k] && !demand.cells.has(dKey(demand[k].station, demand[k].day))) demand[k] = null; // der Tag hat keine Fahrt mehr
+  });
+
+  $('demand-claim').innerHTML = `<span>${T.trips} Fahrten erkannt,</span> <span>${T.detected} davon noch nicht gebucht</span>`;
+  $('demand-lede').innerHTML = `${T.lead_days != null ? `<b>Im Schnitt ${T.lead_days} Tage vor der Abholung.</b> ` : ''}Der Agent einer Firma kennt die Fahrt, sobald der Termin im Kalender steht. SIXT kann je Station die Flotte planen und ein Angebot machen, bevor jemand bucht.`;
+  $('demand-keys').innerHTML = [...D_STATES].reverse().map(([k, long]) => `<span class="d-key"><i class="mk is-${k}"></i>${long}<b class="num">${T[k]}</b></span>`).join('');
+  $('demand-origin').innerHTML = `<span class="d-key"><i class="mk is-pending is-live"></i><span><b>Echt und live:</b> ${dCount(T.real)} von ${esc(d.company)}, direkt aus Orca</span></span>
+    <span class="d-key"><i class="mk is-pending"></i><span><b>Simuliert:</b> ${dCount(T.simulated)} von ${T.simulated_companies} erfundenen Firmenkunden (Demo-Daten)</span></span>`;
+
+  const grid = $('demand-grid');
+  const focus = grid.contains(document.activeElement) ? document.activeElement.dataset : null;
+  const letters = d.days.length > 21 ? 1 : 2; // bei vier Wochen ist die Spalte schmal: Wochentag als ein Buchstabe
+  const weekend = d.days.map((iso) => [0, 6].includes(date(iso).getDay()));
+  const head = `<div class="d-row"><div class="d-corner">${esc(fmtDm.format(date(d.days[0])))} bis ${esc(fmtDm.format(date(d.days[d.days.length - 1])))}</div>${d.days.map((iso, i) => {
+    const day = date(iso);
+    return `<div class="d-day${weekend[i] ? ' is-weekend' : ''}${iso === d.today ? ' is-today' : ''}" title="${esc(fmtDay.format(day))}"><span>${esc(fmtDow.format(day).slice(0, letters))}</span><b>${day.getDate()}</b></div>`;
+  }).join('')}<div class="d-sumhead">Summe</div></div>`;
+  const rows = d.stations.map((s) => `<div class="d-row"><div class="d-station">${stationIcon(s.type)}<span>${esc(s.title)}</span></div>${d.days.map((iso, i) => demandCell(s, iso, demand.cells.get(dKey(s.title, iso)) || [], fresh, weekend[i])).join('')}<div class="d-sum"><b>${s.trips}</b><small>${esc(eur0.format(s.value))}</small></div></div>`).join('');
+  grid.style.setProperty('--days', d.days.length);
+  grid.innerHTML = head + rows;
+  // Beim Öffnen der Ansicht wachsen die Stapel einmal von links nach rechts, bei Live-Änderungen bewegt sich nur die geänderte Marke.
+  grid.classList.toggle('is-intro', demand.intro);
+  if (demand.intro) grid.querySelectorAll('.d-row').forEach((row) => [...row.querySelectorAll('.d-cell')].forEach((cell, i) => cell.style.setProperty('--i', i)));
+  demand.intro = false;
+  $('demand').classList.remove('is-wait');
+  if (focus?.day) [...grid.querySelectorAll('button.d-cell')].find((b) => b.dataset.station === focus.station && b.dataset.day === focus.day)?.focus({ preventScroll: true });
+
+  $('demand-hot').innerHTML = `<header class="d-head"><div><h3 class="w-title">Mögliche Engpässe</h3><p class="row-sub">Tage mit den meisten Abholungen an einer Station</p></div></header>
+    ${d.hotspots.length ? `<ul class="d-list">${d.hotspots.map((h) => `<li><button type="button" class="d-hot" data-station="${esc(h.station)}" data-day="${esc(h.day)}"><span class="d-hot-main"><span class="row-title">${esc(h.station)}</span><span class="row-sub num">${esc(fmtShort.format(date(h.day)))} · ${h.detected ? `${h.detected} noch nicht gebucht` : 'alle gebucht'}</span></span><b class="d-hot-n">${h.trips}</b></button></li>`).join('')}</ul>` : '<p class="d-empty">Kein Tag sticht heraus.</p>'}
+    <p class="w-note">Abgeleitet aus den gezeigten Fahrten. Der Bestand der Stationen ist hier nicht bekannt.</p>`;
+  demand.panel = '';
+  drawDemandPanel(fresh);
+}
+
+// Nur bei Änderung neu zeichnen (wie renderApprovals), damit Hover, Fokus und laufende Bewegung den Zwei-Sekunden-Takt überstehen.
+function renderDemand(data) {
+  const key = `${data.today}#${data.trips.map((t) => `${t.id}:${dSig(t)}`).join('#')}`;
+  if (key === demand.key && !demand.intro) return;
+  const first = !demand.key;
+  const fresh = new Set();
+  data.trips.filter((t) => !t.simulated).forEach((t) => {
+    if (!first && demand.known.get(t.id) !== dSig(t)) fresh.add(t.id);
+    demand.known.set(t.id, dSig(t));
+  });
+  demand.key = key;
+  demand.data = data;
+  drawDemand(fresh);
+}
+
+// Ansicht öffnen: Marken bleiben unsichtbar, bis der aktuelle Stand da ist, dann wachsen die Stapel einmal auf.
+function openDemand() {
+  demand.intro = true;
+  $('demand').classList.add('is-wait');
+  loadDemand().then(renderDemand).catch((err) => {
+    $('demand').classList.remove('is-wait');
+    if (!demand.data) $('demand-claim').textContent = `Nachfrage nicht geladen: ${err.message}`;
+  });
+}
+
+function selectDemand(sel, toggle = false) {
+  demand.sel = toggle && dSame(sel, demand.sel) ? null : sel;
+  $('demand-grid').querySelectorAll('button.d-cell').forEach((b) => b.setAttribute('aria-pressed', dSame(demand.sel, { station: b.dataset.station, day: b.dataset.day })));
+  drawDemandPanel();
+}
+function peekDemand(cell) {
+  const next = cell ? { station: cell.dataset.station, day: cell.dataset.day } : null;
+  if (dSame(next, demand.peek)) return;
+  demand.peek = next;
+  drawDemandPanel();
+}
+
+// Klick hält einen Tag fest (zweiter Klick löst ihn), Überfahren oder Fokus zeigt ihn vorab. Listenzeilen rechts springen zu ihrem Tag.
+$('demand').addEventListener('click', (ev) => {
+  if (ev.target.closest('[data-clear]')) return selectDemand(null);
+  const b = ev.target.closest('[data-station]');
+  if (b) selectDemand({ station: b.dataset.station, day: b.dataset.day }, b.matches('.d-cell'));
+});
+$('demand-grid').addEventListener('pointerover', (ev) => {
+  const cell = ev.pointerType === 'mouse' ? ev.target.closest('button.d-cell') : null;
+  if (cell) peekDemand(cell);
+});
+$('demand-grid').addEventListener('pointerleave', () => peekDemand(null));
+$('demand-grid').addEventListener('focusin', (ev) => {
+  if (ev.target.matches('button.d-cell:focus-visible')) peekDemand(ev.target);
+});
+$('demand-grid').addEventListener('focusout', () => peekDemand(null));
+$('demand').addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && demand.sel) return selectDemand(null);
+  const cur = ev.target.closest?.('button.d-cell');
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[ev.key];
+  if (!cur || !step) return;
+  const all = [...$('demand-grid').querySelectorAll('button.d-cell')];
+  const next = all[all.indexOf(cur) + step];
+  if (!next) return;
+  ev.preventDefault();
+  next.focus();
+});
+
+// Ausgangsstand merken, auch wenn die Ansicht noch zu ist: Was Lena oder Markus danach ändern, leuchtet beim Wechsel zu SIXT auf.
+loadDemand().then(renderDemand).catch(() => {});
+
 // ---------- Rollen und Start ----------
 
 // Der weiße Schieber im Rollenumschalter folgt dem gewählten Knopf (Position und Breite als CSS-Variablen).
@@ -1164,9 +1344,11 @@ function setRole(role) {
   moveThumb();
   $('workspace').hidden = role !== 'lena';
   $('approvals').hidden = role !== 'markus';
-  const q = role === 'markus' ? '?role=markus' : '';
+  $('demand').hidden = role !== 'sixt';
+  const q = role === 'markus' ? '?role=markus' : role === 'sixt' ? '?role=sixt' : '';
   history.replaceState(null, '', `${location.pathname}${q}${location.hash}`);
   if (role === 'markus') setBossView(state.bossView);
+  else if (role === 'sixt') openDemand();
   else tick();
 }
 $('roles').addEventListener('click', (ev) => {
@@ -1179,6 +1361,10 @@ async function tick() {
   if (ticking) return; // langsame Antworten dürfen sich nicht stapeln
   ticking = true;
   try {
+    if (state.role === 'sixt') {
+      renderDemand(await loadDemand());
+      return;
+    }
     if (state.role === 'markus') {
       if (state.bossView === 'approvals') renderApprovals(await loadApprovals());
       return;

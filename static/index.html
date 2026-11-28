@@ -25,6 +25,10 @@
       <span class="role-job">Freigaben</span>
       <span class="role-count" id="approval-count" hidden></span>
     </button>
+    <button type="button" role="tab" data-role="sixt" aria-selected="false">
+      <span class="role-name">SIXT</span>
+      <span class="role-job">Nachfrage</span>
+    </button>
   </div>
 
   <div class="status" id="status" hidden>
@@ -91,6 +95,29 @@
     <nav class="people" id="people" aria-label="Für wen gilt die Regel"></nav>
     <div class="rules-main" id="rules-main"></div>
   </section>
+</main>
+
+<main class="demand" id="demand" hidden>
+  <header class="demand-head">
+    <h1 id="demand-claim">Nachfrage wird geladen</h1>
+    <p class="demand-lede" id="demand-lede"></p>
+  </header>
+  <div class="demand-body">
+    <section class="demand-board" aria-labelledby="demand-title">
+      <div class="demand-top">
+        <h2 id="demand-title">Abholungen je Station</h2>
+        <div class="d-keys" id="demand-keys"></div>
+      </div>
+      <div class="d-keys d-origin" id="demand-origin"></div>
+      <div class="demand-scroll">
+        <div class="demand-grid" id="demand-grid" role="group" aria-label="Fahrten je Station und Abholtag"></div>
+      </div>
+    </section>
+    <aside class="demand-side" aria-label="Fahrten hinter einem Tag und mögliche Engpässe">
+      <section class="demand-panel" id="demand-detail" aria-live="polite"></section>
+      <section class="demand-panel" id="demand-hot"></section>
+    </aside>
+  </div>
 </main>
 
 <script type="module" src="/static/app.js"></script>

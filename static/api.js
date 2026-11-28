@@ -87,4 +87,15 @@ export const isActive = (c) => c.status === 'open' || c.status === 'declined';
 
 // Fehlercode aus dem OAuth-Rücksprung (?error=...), z. B. 'setup' oder 'access_denied'
 export const authError = () => new URLSearchParams(location.search).get('error');
-export const initialRole = () => (new URLSearchParams(location.search).get('role') === 'markus' ? 'markus' : 'lena');
+export const initialRole = () => {
+  const role = new URLSearchParams(location.search).get('role');
+  return role === 'markus' || role === 'sixt' ? role : 'lena';
+};
+
+// ---------- Nachfrage-Vorschau (Sicht von SIXT, ?role=sixt) ----------
+// { today, days: [Datum], company, totals: { trips, detected, pending, reserved, value, lead_days, real, simulated, companies, simulated_companies },
+//   stations: [{ title, type, trips, detected, pending, reserved, value }], hotspots: [{ station, day, trips, detected }],
+//   trips: [{ id, company, station, station_type, pickup, return, days, car_class, car, state, value, lead_days, simulated }] }
+// state: 'detected' (erkannt, noch nicht gebucht) | 'pending' (gebucht, Freigabe offen) | 'reserved'.
+// Echt sind nur die Fahrten von company (live aus den Cases), alle anderen tragen simulated: true. Keine Namen von Personen.
+export const loadDemand = () => json('/api/demand');

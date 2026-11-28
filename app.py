@@ -441,6 +441,23 @@ def demo_reset():
     return {"ok": True}
 
 
+# ---------- Nachfrage-Vorschau (Sicht von SIXT) ----------
+
+@app.get("/api/demand")
+def demand(request: Request, days: int = 28):
+    """Was SIXT aus den Firmen-Agenten sieht: Fahrten je Station und Abholtag, bevor sie gebucht sind.
+    Echt sind die Fahrten der eigenen Firma (live aus den Cases), weitere Firmenkunden sind simuliert (simulated: true).
+    Keine Namen von Personen: nur Firma, Station, Zeitraum, Fahrzeugklasse, Zustand und Wert."""
+    ids = None
+    try:  # wie /api/cases: Cases zu den aktuellen Terminen sicherstellen. Ohne Kalender zählen die Cases, die es schon gibt.
+        _, evs = fetch_events(request)
+        cases.ensure(evs)
+        ids = {e["id"] for e in evs}
+    except (HTTPException, httpx.HTTPError):
+        pass
+    return cases.demand(datetime.now(BERLIN).date(), max(7, min(days, 28)), ids)
+
+
 # ponytail: Fahrzeugbilder über den eigenen Server, im Speicher gecacht. SIXT blockt manche Clients (Hotlink),
 # und so bleiben die Autos sichtbar, wenn das WLAN am Demo-Tag hakt.
 IMAGE_CACHE: dict[str, tuple[bytes, str]] = {}
