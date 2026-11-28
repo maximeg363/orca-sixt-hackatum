@@ -305,6 +305,8 @@ def post_message(case_id: str, body: dict = Body(...)):
     try:
         if action and action.get("type") == "checkout":
             cases.checkout(c)
+        elif action and action.get("type") == "say":  # Antwortvorschlag des Agenten: wie eine getippte Nachricht
+            cases.chat(c, str(action.get("text") or body.get("label") or "")[:1000])
         elif action:
             if body.get("label"):
                 c["messages"].append(cases._msg("user", body["label"]))
@@ -411,3 +413,24 @@ def demo_reset():
     rules.reset()
     cases.reset()
     return {"ok": True}
+
+
+# ponytail: Fahrzeugbilder über den eigenen Server, im Speicher gecacht. SIXT blockt manche Clients (Hotlink),
+# und so bleiben die Autos sichtbar, wenn das WLAN am Demo-Tag hakt.
+IMAGE_CACHE: dict[str, tuple[bytes, str]] = {}
+
+
+@app.get("/api/image")
+def image(u: str):
+    from urllib.parse import urlparse
+    from fastapi.responses import Response
+    parts = urlparse(u)
+    if parts.scheme != "https" or parts.hostname != "www.sixt.com" or not parts.path.startswith("/fileadmin"):
+        raise HTTPException(400, "Nur Fahrzeugbilder von sixt.com")
+    if u not in IMAGE_CACHE:
+        r = httpx.get(u, timeout=15, follow_redirects=False)
+        if r.status_code != 200 or not r.headers.get("content-type", "").startswith("image/"):
+            raise HTTPException(502, "Bild nicht verfügbar")
+        IMAGE_CACHE[u] = (r.content, r.headers["content-type"])
+    body, ctype = IMAGE_CACHE[u]
+    return Response(body, media_type=ctype, headers={"Cache-Control": "public, max-age=86400"})
