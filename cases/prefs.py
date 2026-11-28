@@ -16,8 +16,6 @@ from .tool_schema import TOOLS
 
 PREFS: list[dict] = []
 PREF_KINDS = ("automatic", "min_bags", "min_seats", "no_evening_pickup", "note")
-HABIT = re.compile(r"\b(immer|nie|niemals|grundsätzlich|generell|jedes ?mal|ab jetzt|in zukunft|künftig"
-                   r"|always|never|generally|every time|from now on|in (?:the )?future)\b", re.I)
 
 
 def preferences() -> list[dict]:
@@ -215,38 +213,6 @@ def _act_pref_once(c: dict, action: dict) -> tuple[str, list]:
     return f"Okay, **{p['text']}** only applies to this trip. I've forgotten it for all the others.", []
 
 
-def _habit(text: str) -> tuple | None:
-    """Einfache Erkennung einer Gewohnheit im Satz (Plan B ohne Modell): (Vorliebe, Art, Wert) oder None."""
-    t = text.lower()
-    if (("automatik" in t and re.search(r"\b(nur|immer|ausschließlich|grundsätzlich)\b", t)) or re.search(r"\b(kein\w*|nie) schalt", t)
-            or ("automatic" in t and re.search(r"\b(only|always|exclusively)\b", t)) or re.search(r"\b(?:no|never|can't drive|don't drive)\s+(?:a\s+)?manual", t)):
-        return "Automatic only", "automatic", None
-    if (re.search(r"vorabend|abend vorher|am vortag|evening before|night before|day before", t)
-            and re.search(r"geht nicht|geht nie|\bnie\b|\bkein|\bnicht\b|doesn't work|does not work|\bnever\b|can't|cannot|\bnot\b|\bno\b", t)):
-        return "No pickup the evening before", "no_evening_pickup", None
-    if not HABIT.search(t):
-        return None
-    m = re.search(r"\b(\w*koffer|messestand|material|gepäck|muster|trade fair case|sample case|\w*case|luggage|equipment|samples|booth)\b", t)
-    if m:
-        w = m.group(1)
-        thing = {"messekoffer": "the trade fair case", "musterkoffer": "the sample case", "koffer": "a suitcase", "messestand": "the trade fair booth",
-                 "material": "equipment", "gepäck": "luggage", "muster": "samples"}.get(w, w if w in ("luggage", "equipment", "samples") else f"the {w}")
-        return f"Always travels with {thing}", "min_bags", 4 if re.search(r"messe|muster|material|trade fair|sample|equipment|booth", t) else 3
-    n = next((v for w, v in (("zu zweit", 2), ("zu dritt", 3), ("zu viert", 4), ("zu fünft", 5), ("two of us", 2), ("three of us", 3), ("four of us", 4), ("five of us", 5)) if w in t), None)
-    if n:
-        return f"Always travels in a group of {n}", "min_seats", n
-    return " ".join(text.split()).strip(" .!")[:80], "note", None
-
-
-def _rules_pre(c: dict, text: str) -> tuple | None:
-    """Vorab-Erkennung im Regel-Agenten für das, was hier unten gebaut ist. None: der Regel-Agent macht weiter wie bisher."""
-    h = _habit(text)
-    if h:
-        with LOCK:  # ändert auch andere Fahrten
-            return tool_remember(c, *h)
-    return _counter_said(c, text)  # Angebot am Schalter: der Vergleich, bevor die Autosuche unten das genannte Auto einfach übernimmt
-
-
 TOOLS.append(
     {"name": "remember", "description": "Remember a habit of the traveller for ALL her trips, so she never has to say it again. Use it right away and without asking "
      "when she says something that generally applies to her ('I only drive automatic', 'we always bring the trade fair case', 'the evening before doesn't work, I have a child in the evenings'). "
@@ -273,4 +239,3 @@ from .build import _choose  # noqa: E402
 from .finish import _finish, _snap  # noqa: E402
 from .options import _same_car  # noqa: E402
 from .actions import _save  # noqa: E402
-from .counter_check import _counter_said  # noqa: E402

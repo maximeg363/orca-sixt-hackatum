@@ -5,8 +5,7 @@ der die Buchung anpasst, einen Checkout und die Freigabe durch den Chef.
 Baut auf sixt.call und trips.* auf. State im Speicher: Neustart = Demo-Reset.
 
 Agent: mit ANTHROPIC_API_KEY antwortet Claude über die Anthropic API und ruft Tools auf,
-sonst mit LLM_GW_API_KEY ein Modell über den SIXT-Gateway.
-Ohne Key oder bei Fehlern übernimmt ein regelbasierter Agent mit denselben Tools (Plan B für die Bühne).
+sonst mit LLM_GW_API_KEY ein Modell über den SIXT-Gateway. Freitext versteht nur das Modell, es gibt keinen Regel-Agenten.
 """
 
 # Paket statt einer 5000-Zeilen-Datei. Wo was liegt: ARCHITECTURE.md.
@@ -14,7 +13,7 @@ Ohne Key oder bei Fehlern übernimmt ein regelbasierter Agent mit denselben Tool
 # nichts umstellen müssen. Reihenfolge = Abhängigkeit beim Import (Register und Konfiguration zuerst).
 from importlib import import_module as _imp
 
-_MODULES = ['config', 'state', 'tool_schema', 'live', 'util', 'offers', 'build', 'finish', 'tools', 'returns', 'chain', 'options', 'actions', 'agent', 'agent_rules', 'booking', 'demo_events', 'questions', 'adhoc', 'output', 'company', 'decision_stack', 'prefs', 'receipt', 'counter_check', 'llm']
+_MODULES = ['config', 'state', 'tool_schema', 'live', 'util', 'offers', 'build', 'finish', 'tools', 'returns', 'chain', 'options', 'actions', 'agent', 'booking', 'demo_events', 'questions', 'adhoc', 'output', 'company', 'decision_stack', 'prefs', 'receipt', 'counter_check', 'llm']
 
 for _name in _MODULES:
     _m = _imp(f".{_name}", __name__)

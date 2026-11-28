@@ -1,20 +1,16 @@
 """Fahrtbeleg nach der Rückgabe (Buchungsbeleg mit Kostenstelle, keine SIXT-Rechnung)."""
 
-import re
 import time
 import sixt
 
 from .config import COMPANY, EMP
-from .state import CASES, LOCK
+from .state import CASES, LOCK, MORE_TOOLS, STEP_LABELS
+from .tool_schema import TOOLS
 
 
 # ---------- Fahrtbeleg von selbst: nach der Rückgabe liegt der Beleg mit Kostenstelle bereit ----------
-# Auslöser: der Demo-Endpunkt (returned) oder der Satz "Auto ist zurück" bei einer reservierten Fahrt (_said_returned).
+# Auslöser: der Demo-Endpunkt (returned) oder das Modell mit dem Tool car_returned, wenn sie sagt, dass das Auto zurück ist.
 # Der Beleg ist ein Buchungsbeleg, keine Rechnung von SIXT: Endbetrag, gefahrene Kilometer und Rückgabezeit kennt Orca nicht.
-
-RETURNED = re.compile(r"\b(auto|wagen|mietwagen|fahrzeug|schlüssel)\b[^.!?]{0,30}\b(ist|sind|steht)\s+(wieder\s+)?(zurück|abgegeben|da|an der station)\b"
-                      r"|\b(zurückgegeben|abgegeben|zurückgebracht)\b"
-                      r"|\b(car|vehicle|keys?)\b[^.!?]{0,30}\b(is|are|'s)\s+(?:now\s+)?(back|returned|dropped off)\b|\b(i|we)\s+(?:have\s+|'ve\s+|just\s+)*(returned|dropped off|brought back)\b", re.I)
 
 
 def _sixt_breakdown(c: dict) -> dict | None:
@@ -94,15 +90,15 @@ def _close_questions(c: dict):
     c["questions"] = []  # eine abgeschlossene Fahrt hat keine offene Frage mehr
 
 
-def _said_returned(c: dict, text: str) -> tuple[str, list] | None:
-    """'Auto ist zurück' bei einer reservierten Fahrt: der Beleg kommt sofort, ohne Modell."""
-    if c["status"] != "approved" or "?" in text or not RETURNED.search(text):
-        return None
+def tool_car_returned(c: dict, a: dict | None = None) -> tuple[str, list]:
+    """Das Modell hat verstanden: das Auto ist zurück. Bei einer reservierten Fahrt kommt der Beleg sofort."""
+    if c["status"] != "approved":
+        return "This trip isn't reserved yet, so there's no rental to close and no receipt.", []
     again = bool(c.get("returned"))
     w = _receipt_widget(c)
     c["returned"] = c.get("returned") or {"at": time.time()}
     _close_questions(c)
-    return ("The receipt is already there, here it is again." if again else _returned_text(c, w)), [w]
+    return ("The receipt was already there, it is shown again." if again else _returned_text(c, w)), [w]
 
 
 def returned(case_id: str = "") -> dict | None:
@@ -123,6 +119,14 @@ def returned(case_id: str = "") -> dict | None:
         c["alert"] = True
         c["seq"] += 1
     return c
+
+
+TOOLS.append(
+    {"name": "car_returned", "description": "The traveller says the rental car is back at the station ('car is returned', 'I dropped it off', 'Auto ist zurück'). "
+     "Only for a reserved (approved) trip: the code closes the rental and shows the receipt with the final cost. Not for questions about the return.",
+     "parameters": {"type": "object", "properties": {}}})
+MORE_TOOLS["car_returned"] = tool_car_returned
+STEP_LABELS["car_returned"] = "Closing the rental and getting the receipt"
 
 
 # Querverweise am Ende: so dürfen sich Module gegenseitig aufrufen (alle def stehen beim Import schon)

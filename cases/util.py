@@ -109,6 +109,15 @@ def _map_places(lines: list, marks: list) -> list[dict]:
     return [p for _, p in sorted(out, key=lambda t: t[0])[:30]]
 
 
+# Englische Ortsnamen auf die Schlüssel aus demo/chat.json abbilden ("Munich" ist "münchen")
+EN_PLACES = {"munich": "münchen", "nuremberg": "nürnberg", "cologne": "köln", "vienna": "wien", "zurich": "zürich",
+             "hanover": "hannover", "dusseldorf": "düsseldorf", "wurzburg": "würzburg"}
+
+
+def _en_places(t: str) -> str:
+    return re.sub(r"\b(" + "|".join(EN_PLACES) + r")\b", lambda m: EN_PLACES[m.group(1)], t)
+
+
 def _city(text: str, skip: str = "") -> str | None:
     """Erster bekannter Ort im Text (Schlüssel aus demo/chat.json)."""
     t = _en_places((text or "").lower())
@@ -120,6 +129,3 @@ def _city(text: str, skip: str = "") -> str | None:
 def _msg(role: str, text: str, widgets: list | None = None, chips: list | None = None) -> dict:
     return {"id": uuid.uuid4().hex[:10], "role": role, "text": text, "widgets": widgets or [], "chips": chips or [], "at": time.time()}
 
-
-# Querverweise am Ende: so dürfen sich Module gegenseitig aufrufen (alle def stehen beim Import schon)
-from .agent_rules import _en_places  # noqa: E402

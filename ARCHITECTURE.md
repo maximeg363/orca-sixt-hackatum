@@ -11,7 +11,7 @@ Kalender, Gmail, Demo      Fakten mit Quelle, Firmenregeln        Vorschlag, Cha
 ```
 
 - **Das Modell extrahiert und formuliert, der Code entscheidet.** Ob eine Buchung zur Richtlinie passt, sagt nur `trips.check`.
-- **Jeder Modellweg hat einen Rückfall ohne Modell** (Regel-Agent, Regel-Parser). `MOCK_LLM=1` erzwingt ihn.
+- **Voll agentisch: Freitext versteht nur das Modell** (Claude direkt, sonst SIXT-Gateway). Kein Regel-Agent, keine Regex-Parser. Ist kein Modell erreichbar, sagt Orca das ehrlich. Code-Vorlagen gibt es nur für Texte zu Klicks und für die Eröffnung, solange das Modell sie noch formuliert.
 - **Zustand liegt im Speicher** (`cases.CASES`, `rules.RULES`, `memory`). Neustart = Demo-Reset. Ausnahmen: `.sessions.json`, `.reservations.json`, `.llm_cache.json` (alle gitignored).
 
 ## Ordner
@@ -55,7 +55,7 @@ Neue Funktion aus einem anderen Modul nutzen: Namen in dessen `from .x import ..
 
 | Modul | Aufgabe | Wichtigste Funktionen |
 |---|---|---|
-| `config.py` | Umgebung, Schlüssel, Modelle, Pfade, Firmenprofil, lebende Richtlinie `G`, Claude-Client | `COMPANY`, `EMP`, `G`, `MOCK_LLM`, `_claude` |
+| `config.py` | Umgebung, Schlüssel, Modelle, Pfade, Firmenprofil, lebende Richtlinie `G`, Claude-Client | `COMPANY`, `EMP`, `G`, `LLM_KEY`, `_claude` |
 | `state.py` | Zustand im Speicher, Pools, Caches, Register | `CASES`, `LOCK`, `_pool`, `MORE_TOOLS`, `MORE_ACTS`, `STEP_LABELS` |
 | `tool_schema.py` | Tool-Schema fürs Modell; andere Module hängen Tools an | `TOOLS` |
 | `live.py` | Live-Protokoll eines laufenden Zugs, Pause bei Modellausfall | `activity`, `_begin`, `_step`, `_end`, `_pause` |
@@ -68,18 +68,17 @@ Neue Funktion aus einem anderen Modul nutzen: Namen in dessen `from .x import ..
 | `returns.py` | Rückgabe-Retter (Auswege mit echtem Preis) | `tool_returns`, `tool_return` |
 | `chain.py` | Durchmieten statt Doppelmiete | `_chain_pairs`, `_chain_offer`, `_chain_apply` |
 | `actions.py` | Klick auf Chip oder Widget: Einstieg, Verteiler, Sichern/Zurückrollen, Antwort | `act`, `_act`, `_reply`, `linked_reply` |
-| `agent.py` | Getippte Nachricht: Systemprompt, Claude- und Gateway-Agent, Tool-Ausführung | `chat`, `_system`, `_agent_claude`, `_run_tool` |
-| `agent_rules.py` | Regel-Agent ohne Modell (Plan B, Deutsch und Englisch) | `_agent_rules` |
-| `questions.py` | Fragen pro Fahrt (Mitfahrer, Projekt, Begründung), Freitext-Antworten | `_trip_questions`, `_trip_answer`, `_typed_answer` |
+| `agent.py` | Getippte Nachricht: Systemprompt, Claude- und Gateway-Agent, Tool-Ausführung, ehrliche Meldung bei Modellausfall | `chat`, `_system`, `_agent_claude`, `_run_tool` |
+| `questions.py` | Fragen pro Fahrt (Mitfahrer, Projekt, Begründung), Antworten per Chip | `_trip_questions`, `_trip_answer` |
 | `booking.py` | Checkout, Freigabe, echte Testreservierung, Spielraum, Gegenvorschlag | `checkout`, `decide`, `counter`, `_book_real`, `RESERVATIONS` |
 | `company.py` | Firmenweite Stellschrauben | `protection_overview`, `set_mandate`, `limit_preview` |
 | `output.py` | JSON für die API, Neuprüfung bei Regeländerung, Löschen, Reset | `summary`, `detail`, `recheck`, `dismiss`, `reset` |
 | `decision_stack.py` | Entscheidungs-Stapel über alle Fahrten | `decisions`, `checkout_all` |
 | `prefs.py` | Wie immer: Gewohnheiten merken, anwenden, vergessen | `tool_remember`, `forget`, `preferences` |
-| `receipt.py` | Fahrtbeleg nach der Rückgabe | `returned`, `_receipt_widget` |
+| `receipt.py` | Fahrtbeleg nach der Rückgabe (Demo-Knopf oder Tool `car_returned`) | `returned`, `tool_car_returned`, `_receipt_widget` |
 | `counter_check.py` | Schalter-Check (anderes Auto oder Aufpreis am Schalter) | `tool_counter` |
 | `demo_events.py` | Demo: Flug fällt aus, Orca plant um | `flight_cancelled` |
-| `adhoc.py` | Buchung ohne Termin: Regel-Automat und Gespräch mit Claude | `create_adhoc`, `adhoc_chat`, `_adhoc_talk` |
+| `adhoc.py` | Buchung ohne Termin: Gespräch mit Claude (Gateway liest nur Felder) | `create_adhoc`, `adhoc_chat`, `_adhoc_talk`, `_extract_llm` |
 | `llm.py` | LLM-first: Eröffnung durch das Modell, Texte zu Klicks, Cache | `_think_intro`, `_voice`, `_mind`, `_cache_get` |
 
 **Neues Widget:** in dem Modul erzeugen, das die Daten hat, Renderer im Objekt `W` in `static/app.js`, Typ in `docs/API.md`.
@@ -91,7 +90,7 @@ Neue Funktion aus einem anderen Modul nutzen: Namen in dessen `from .x import ..
 | Datei | Aufgabe | Self-Check |
 |---|---|---|
 | `trips.py` | Reine Fachlogik: braucht der Termin ein Auto, Abholort und -zeit, Öffnungszeiten, **Richtlinien-Check `check`** | `python3 trips.py` |
-| `rules.py` | Firmenregeln (Firma und Person), Parser für Satz und PDF (Modell oder Regeln), `guidelines`, `ON_CHANGE` | |
+| `rules.py` | Firmenregeln (Firma und Person), Satz und PDF liest das Modell (`parse`), `guidelines`, `ON_CHANGE` | `python3 rules.py` |
 | `sixt.py` | MCP-Client: `call(tool, args)`, `find_branch`, `offers` | `uv run --with httpx python sixt.py` |
 | `sources.py` | Quellen (Kalender, Gmail, Demo): `poll()` liefert Signale, `start_poller` | |
 | `engine.py` | Signal zu Fahrt: Vorfilter, Triage, Zuordnung, Anhängen (`sink`, `assign`) | |
@@ -126,7 +125,6 @@ grep -n '^  [a-z_]*: (w' static/app.js     # Widget-Renderer im Objekt W (W.trip
 | `MOCK_CALENDAR=1` | Demo-Kalender aus `demo/calendar.json` statt Google |
 | `ORCA_ANTHROPIC_API_KEY` / `ANTHROPIC_API_KEY` | Claude direkt (hat Vorrang), Modell `ANTHROPIC_MODEL`, `ANTHROPIC_EFFORT` |
 | `LLM_GW_API_KEY`, `LLM_GW_BASE_URL`, `LLM_MODEL` | SIXT-Gateway als zweiter Weg |
-| `MOCK_LLM=1` | Kein Modell, Regel-Agent und Regel-Parser |
 | `SIXT_REAL_BOOKING=0` | Freigabe erzeugt simulierte statt echter Test-Reservierung |
 | `ORCA_TOLERANCE` | Spielraum in Euro nach der Freigabe (Standard 30) |
 | `ORCA_INTRO_LIMIT`, `ORCA_VOICE_LIMIT`, `ORCA_NEED_LIMIT` | Zeitlimits der Modellwege in Sekunden |

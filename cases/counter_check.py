@@ -13,8 +13,7 @@ from .tool_schema import TOOLS
 # Orca sagt in fünf Sekunden: nehmen oder nicht. Das Urteil fällt der Code (Sitze und Koffer gegen den Bedarf, Getriebe, Firmenregel über
 # trips.check, Antrieb, Spielraum nach der Freigabe), nie das Modell. Das angebotene Auto kommt aus den echten Angeboten der Station.
 
-COUNTER_SAID = re.compile(r"am schalter|aufpreis|upgrade|geben mir|gibt mir|bieten mir|bietet mir|angeboten|bekomme\b"
-                          r"|at the (?:counter|desk)|surcharge|\b(?:they|he|she)(?:'re| are| is|'s)? (?:giving|give|gives|offering|offer|offers) me|offered|i'm getting|i am getting", re.I)
+
 CAR_KINDS = (("suv", "SUV"), ("kombi", "STATION_WAGON"), ("estate", "STATION_WAGON"), ("cabrio", "CONVERTIBLE"), ("convertible", "CONVERTIBLE"),
              ("coup", "COUPE"), ("van", "VAN"), ("bus", "VAN"), ("limousine", "SEDAN"), ("sedan", "SEDAN"))
 CAR_FILLER = {"den", "dem", "der", "die", "das", "ein", "eine", "einen", "einem", "statt", "auto", "wagen", "und", "oder", "mit", "für", "fuer", "euro", "eur",
@@ -226,19 +225,6 @@ def _act_counter_take(c: dict, action: dict) -> tuple[str, list]:
     c["note"] = b["note"] = (f"{c['note']} " if c.get("note") else "") + note
     _finish(c)  # die Notiz steht: eine Begründung wird nicht noch einmal gefragt
     return f"The **{name}** is now in the booking, {eur(b['price_total'])} in total. The change is in the request as a note for {EMP['approver']}.", []
-
-
-def _counter_said(c: dict, text: str) -> tuple | None:
-    """Einfache Erkennung im Regel-Agenten: 'die geben mir einen Kona statt dem Octavia', 'Diesel-SUV für 15 Euro Aufpreis, darf ich das?'."""
-    t = text.lower()
-    if not (COUNTER_SAID.search(t) or (re.search(r"\b(?:statt|instead of)\b", t) and c["status"] in ("pending", "approved"))) or not c["booking"].get("offer"):
-        return None
-    m = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:€|euros?|eur)(?!\w)|€\s*(\d+(?:[.,]\d+)?)", t)
-    amount = float((m.group(1) or m.group(2)).replace(",", ".")) if m else None
-    whole = bool(m and re.search(r"insgesamt|gesamt|einmalig|für die ganze|in total|total|one-off|for the whole", t))
-    if not amount and not _counter_find(c, text)[0]:
-        return None  # weder Auto noch Aufpreis erkannt: der Regel-Agent macht weiter wie bisher
-    return tool_counter(c, text, None if whole else amount, amount if whole else None)
 
 
 TOOLS.append(

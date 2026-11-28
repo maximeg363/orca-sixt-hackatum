@@ -49,7 +49,7 @@ E-Mail ────┘    (roh)       Person, Firma         Richtlinien-Check   
 |---|---|---|---|
 | **Quelle** | Liefert rohe Signale über anstehende Reisen | `sources.py`: Kalender (Änderungen als Signale), Gmail (`history.list`, Body erst auf Nachfrage), Demo-Signale (`demo/signals.json`), `POST /api/signals` | Slack-Bot (Socket Mode), Microsoft 365 |
 | **Gedächtnis** | Hält Wissen mit Herkunft: pro Reise (Mitfahrer, Gepäck, Kunde), pro Person (Vorlieben, persönliche Regeln), pro Firma (Richtlinie) | Firmen- und Personenregeln (`rules.py`, `demo/company.json`), Zustand der Cases, `memory.py` (Signale, Fakten mit Quelle und Zitat, Updates je Fahrt) | Panel „Was weiß der Agent?“ aus `detail.facts` |
-| **Agent** | Macht aus Signalen und Gedächtnis einen fertigen Buchungsvorschlag und hält ihn aktuell | `cases/` (LLM mit Tools, Regel-Agent als Plan B), `trips.check`, `sixt.py`, `engine.py` (Triage, Zuordnung, Vorschlag aus neuen Fakten) | |
+| **Agent** | Macht aus Signalen und Gedächtnis einen fertigen Buchungsvorschlag und hält ihn aktuell | `cases/` (LLM mit Tools, kein Regel-Agent), `trips.check`, `sixt.py`, `engine.py` (Triage, Zuordnung, Vorschlag aus neuen Fakten) | |
 | **Oberfläche** | Zeigt die Buchung und holt Entscheidungen ein | Web-App: Lena (Fahrten, Chat, Buchung), Markus (Freigaben, Firmenregeln) | Slack-DM für proaktive Meldungen, Freigabe-Buttons in Slack |
 
 Regeln dazu:
@@ -89,7 +89,7 @@ Richtung und Begründung stehen in `.impeccable/surfaces/static-index-html.md`. 
 ## Konventionen
 
 - Keine langen Gedankenstriche (Em-Dash) und keine Pfeilzeichen in Code, Texten oder Folien.
-- **App-Sprache Englisch** (Oberfläche, Agent-Texte, Prompts, Demo-Daten, SIXT mit `SIXT_LANGUAGE=en`). Eingaben verstehen Regel-Agent und Regel-Parser auf Deutsch und Englisch. Code-Kommentare bleiben Deutsch. Texte kurz, mit Karten und Buttons statt Textwänden.
+- **App-Sprache Englisch** (Oberfläche, Agent-Texte, Prompts, Demo-Daten, SIXT mit `SIXT_LANGUAGE=en`). Eingaben versteht das Modell auf Deutsch und Englisch, es gibt keinen Regex-Rückfall. Code-Kommentare bleiben Deutsch. Texte kurz, mit Karten und Buttons statt Textwänden.
 - **Alle UI/UX-Komponenten mit Impeccable** (https://github.com/pbakaus/impeccable, im Projekt installiert unter `.claude/skills/impeccable`, Hook in `.claude/settings.json`). Produktkontext steht in `PRODUCT.md`. Vor UI-Arbeit `/impeccable` nutzen (z. B. `critique`, `polish`, `audit`), Slop-Check mit `npx impeccable detect static/`.
 - UI-Änderungen immer mit Playwright öffnen, Screenshot prüfen.
 - Simpel vor vollständig: Was nicht in der Demo vorkommt, wird nicht gebaut.

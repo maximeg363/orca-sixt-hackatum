@@ -7,7 +7,7 @@ import time
 from datetime import timedelta
 import httpx
 
-from .config import CLAUDE_MODEL, EMP, G, LLM_BASE, LLM_KEY, LLM_MODEL, MOCK_LLM, _claude
+from .config import CLAUDE_MODEL, EMP, G, LLM_BASE, LLM_KEY, LLM_MODEL, _claude
 from .state import _queries
 
 
@@ -54,8 +54,8 @@ def _car_line(o: dict) -> str:
 def _rank_by_need(c: dict, found: list[dict], need: str) -> list[dict] | None:
     """Interner Modellaufruf: welche der echten Angebote erfüllen einen relativen Wunsch ("größer", "mehr Platz", "sportlicher")
     gemessen am Auto, das gerade in der Buchung ist? Liefert nur passende Autos, das beste zuerst. None ohne Modell oder bei Fehler
-    (dann gilt die Regel-Variante). Das Modell wählt nur aus der Liste, über die Firmenregeln entscheidet weiter trips.check."""
-    if MOCK_LLM or not need or not found:
+    (dann bleibt die Liste ungefiltert nach Preis). Das Modell wählt nur aus der Liste, über die Firmenregeln entscheidet weiter trips.check."""
+    if not need or not found:
         return None
     use_claude = bool(_claude) and time.time() > _pause["claude_until"]
     if not use_claude and not LLM_KEY:
@@ -90,17 +90,6 @@ def _rank_by_need(c: dict, found: list[dict], need: str) -> list[dict] | None:
     if out:
         c["_need_why"] = str(data.get("why") or "")[:200]
     return out
-
-
-def _bigger_rule(c: dict, found: list[dict]) -> list[dict]:
-    """Plan B ohne Modell: mehr Platz als das Auto in der Buchung, gemessen an Koffern, Sitzen und ACRISS-Klasse."""
-    cur = c["booking"].get("offer") or {}
-    order = "MNEHCDIJSRFGPULWXO"  # ACRISS-Größenklassen, klein nach groß
-    size = lambda o: order.find((o.get("acriss") or "?")[:1])
-    seats0, bags0, cls0 = cur.get("passengers") or 0, cur.get("bags") or 0, size(cur) if cur else -1
-    out = [o for o in found if (o.get("passengers") or 0) >= seats0 and (o.get("bags") or 0) >= bags0
-           and ((o.get("bags") or 0) > bags0 or size(o) > cls0 or any(g in (o.get("group") or "") for g in ("STATION_WAGON", "SUV", "VAN")))]
-    return sorted(out, key=lambda o: (not o.get("compliant"), -(o.get("bags") or 0) - size(o), o["price_total"]))
 
 
 def tool_select(c: dict, offer_id: str) -> tuple[str, list]:
@@ -162,17 +151,15 @@ def _charge_text(ch: dict) -> str:
 
 
 def _alt_in_budget(c: dict) -> dict | None:
-    """Das Auto im Budget, das Orca statt des gewählten nennen darf: es erfüllt den erkennbaren Bedarf der Fahrt (Antworten zur Fahrt,
-    gemerkte Vorlieben, Begründung), wie beim Gegenvorschlag (_counter). None, wenn keines passt: dann wird keine Alternative genannt."""
+    """Das Auto im Budget, das Orca statt des gewählten nennen darf: es erfüllt den erkennbaren Bedarf der Fahrt (Angaben zur Fahrt,
+    gemerkte Vorlieben), wie beim Gegenvorschlag (_counter). None, wenn keines passt: dann wird keine Alternative genannt."""
     want = _wants(c)
-    seats, bags = _note_needs(c.get("note") or "")
-    want["seats"], want["bags"] = max(want["seats"], seats), max(want["bags"], bags)
     pool = [o for o in _loaded(c["booking"])[0] if o["compliant"] and _pref_ok(o, want)]
     return _choose(pool, c) if pool else None
 
 
 def _brief_reasons(c: dict) -> list[str]:
-    """Begründungen für den Chef zum Antippen, aus Termin und Auto abgeleitet (Plan B, das Modell formuliert mit approval_brief eigene)."""
+    """Begründungen für den Chef zum Antippen, aus Termin und Auto abgeleitet (Vorschläge des Codes, das Modell formuliert mit approval_brief eigene)."""
     b, e = c["booking"], c["event"]
     o = b["offer"] or {}
     title = e["title"].split(":")[0].strip()
@@ -256,5 +243,5 @@ from .offers import _fit, _rst, _safe, _station, find_station, offers_for  # noq
 from .build import _charge_out, _choose, _drive  # noqa: E402
 from .finish import _finish, _refresh  # noqa: E402
 from .returns import _trip_view  # noqa: E402
-from .booking import _loaded, _note_needs  # noqa: E402
+from .booking import _loaded  # noqa: E402
 from .prefs import _pref_ok, _wants  # noqa: E402

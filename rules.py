@@ -4,9 +4,7 @@ Der Code entscheidet, ob ein Angebot passt (trips.check). Text, PDF und LLM lief
 import io
 import json
 import os
-import re
 import threading
-import unicodedata
 import uuid
 from pathlib import Path
 
@@ -30,8 +28,8 @@ def gateway_key() -> str:
 
 
 def engine() -> str:
-    """Wer Regeln aus Text und PDF liest: eigener Anthropic-Schlüssel vor SIXT-Gateway vor Regel-Parser."""
-    return "claude" if claude_key() else "gateway" if gateway_key() else "regeln"
+    """Wer Regeln aus Text und PDF liest: eigener Anthropic-Schlüssel vor SIXT-Gateway. "none": kein Modell, dann werden keine Regeln gelesen."""
+    return "claude" if claude_key() else "gateway" if gateway_key() else "none"
 
 KINDS = {"max_price_per_day", "electric", "exclude_group", "note"}  # electric: allow | forbid | only
 LOCK = threading.RLock()
@@ -145,60 +143,6 @@ def remove(rule_id: str) -> None:
 
 # ---------- Text und PDF in Regeln übersetzen ----------
 
-# Zweisprachig: die Demo-Richtlinie ist deutsch, Chef und UI schreiben englisch
-_GROUP_WORDS = {"suv": "SUV", "cabrio": "CONVERTIBLE", "convertible": "CONVERTIBLE", "coupé": "COUPE", "coupe": "COUPE",
-                "sportwagen": "COUPE", "sports car": "COUPE", "transporter": "VAN", "van": "VAN", "kombi": "STATION_WAGON",
-                "estate": "STATION_WAGON", "station wagon": "STATION_WAGON", "limousine": "SEDAN", "sedan": "SEDAN", "saloon": "SEDAN"}
-_NO = r"(kein\w*|nicht|verboten|ausgeschlossen|untersagt|unzulässig|\bno\b|\bnot\b|\bnever\b|forbidden|prohibited|excluded|banned)"
-# hinter dem Wort zählt "kein"/"no" nicht: es gehört zum nächsten ("reicht ein Kombi, keine SUVs")
-_NO_AFTER = r"(nicht|verboten|ausgeschlossen|untersagt|unzulässig|\bnot\b|forbidden|prohibited|excluded|banned)"
-_ELEC = r"(e-?autos?|elektro\w*|electric\w*|\be-?cars?\b|\bevs?\b)"
-_ONLY = r"\b(nur|ausschließlich|ausschliesslich|only|exclusively)\b"
-
-
-def _parse_rules(text: str) -> list[tuple[str, object]]:
-    """Regel-Parser ohne LLM, deutsch und englisch: Budget, E-Auto, Fahrzeuggruppen. Unklare Sätze über Mietwagen werden Hinweise."""
-    out: list[tuple[str, object]] = []
-    # PDF-Zeilen zusammenfügen, Überschriften (kurze Zeilen ohne Satzende) weglassen
-    lines = [ln.strip() for ln in unicodedata.normalize("NFKC", text).splitlines()]
-    text = " ".join(ln for ln in lines if ln and (len(ln.split()) > 4 or ln[-1] in ".!?;:"))
-    for sent in re.split(r"(?<=[.!?;])\s+", text):
-        s = sent.strip().lower()
-        if not s:
-            continue
-        hit = False
-        m = re.search(r"(\d{2,4})(?:[.,]\d{1,2})?\s*(?:€|eur\b|euro)|€\s*(\d{2,4})", s)
-        if m and re.search(r"\btag|täglich|/\s*tag|\bdays?\b|daily", s):
-            out.append(("max_price_per_day", float(m.group(1) or m.group(2))))
-            hit = True
-        if re.search(_ONLY + r"\s+" + _ELEC + r"|" + _ELEC + r"\s+(cars?\s+)?only\b", s):
-            out.append(("electric", "only"))
-            hit = True
-        elif re.search(_NO + r".{0,30}" + _ELEC + r"|" + _ELEC + r".{0,30}" + _NO_AFTER, s):
-            out.append(("electric", "forbid"))
-            hit = True
-        elif re.search(_ELEC + r".{0,40}(erwünscht|bevorzugt|erlaubt|gewünscht|allowed|preferred|welcome|permitted|encouraged)", s):
-            out.append(("electric", "allow"))
-            hit = True
-        for word, group in _GROUP_WORDS.items():
-            if not re.search(r"\b" + word, s):
-                continue
-            # "Kombis nur bei Messen", "estates only for trade fairs": Einschränkung, kein Verbot. Wird ein Hinweis.
-            part = next((p for p in re.split(r",|\s-\s", sent) if re.search(r"\b" + word, p.lower())), "")
-            if re.search(_ONLY, part.lower()):
-                note = " ".join(part.split())
-                if note and ("note", note[:1].upper() + note[1:]) not in out:
-                    out.append(("note", note[:1].upper() + note[1:]))
-                hit = True
-            elif re.search(_NO + r".{0,40}\b" + word + r"|\b" + word + r"\w*.{0,40}" + _NO_AFTER, s):
-                out.append(("exclude_group", group))
-                hit = True
-        if not hit and len(s) > 15 and re.search(r"mietwagen|fahrzeug|\bauto|pkw|buchung|\bkm\b|schutz|selbstbeteiligung|"
-                                                 r"rental|vehicle|\bcars?\b|booking|protection|insurance|excess|deductible", s):
-            out.append(("note", " ".join(sent.split())))
-    return out
-
-
 def _parse_llm(text: str) -> list[tuple[str, object]]:
     prompt = (
         "Extract rental car rules from the text. The text may be German or English. Reply with JSON only: "
@@ -222,13 +166,13 @@ def _parse_llm(text: str) -> list[tuple[str, object]]:
 
 
 def parse(text: str) -> tuple[list[tuple[str, object]], str]:
-    """(Regeln, Verfahren). Mit eigenem Anthropic-Schlüssel über Claude, sonst über den SIXT-Gateway, sonst Regel-Parser."""
-    if engine() != "regeln":
-        try:
-            return _parse_llm(text), "llm"
-        except Exception:
-            pass
-    return _parse_rules(text), "regeln"
+    """(Regeln, Verfahren). Das Modell liest den Text (Claude, sonst SIXT-Gateway). ValueError, wenn keines erreichbar ist."""
+    if engine() == "none":
+        raise ValueError("No language model configured: rules can only be read from text with ORCA_ANTHROPIC_API_KEY or LLM_GW_API_KEY")
+    try:
+        return _parse_llm(text), "llm"
+    except Exception as err:
+        raise ValueError(f"The language model could not read the rules right now ({type(err).__name__}). Try again in a moment.") from err
 
 
 def pdf_text(data: bytes) -> str:
@@ -247,19 +191,6 @@ reset()
 
 
 if __name__ == "__main__":
-    got = _parse_rules("Mietwagen dürfen höchstens 80 € pro Tag kosten. SUVs und Cabrios sind nicht erlaubt. Keine E-Autos. "
-                       "Bei Fahrten über 300 km bitte die Bahn prüfen. Das Kantinenessen kostet 5 €.")
-    assert ("max_price_per_day", 80.0) in got and ("exclude_group", "SUV") in got and ("exclude_group", "CONVERTIBLE") in got, got
-    assert ("electric", "forbid") in got and any(k == "note" and "300 km" in v for k, v in got) and len(got) == 5, got
-    en = _parse_rules("Rental cars may cost at most 80 euros per day. SUVs and convertibles are not allowed. No electric cars. "
-                      "For trips over 300 km please check the train first. Lunch in the canteen costs 5 €.")
-    assert ("max_price_per_day", 80.0) in en and ("exclude_group", "SUV") in en and ("exclude_group", "CONVERTIBLE") in en, en
-    assert ("electric", "forbid") in en and any(k == "note" and "300 km" in v for k, v in en) and len(en) == 5, en
-    one = _parse_rules("Max 70 euros per day, no SUVs, estates only for trade fairs.")
-    assert one == [("max_price_per_day", 70.0), ("exclude_group", "SUV"), ("note", "Estates only for trade fairs.")], one
-    assert _parse_rules("Electric cars only.") == [("electric", "only")] and _parse_rules("Only electric cars please.") == [("electric", "only")]
-    assert _parse_rules("No electric cars.") == [("electric", "forbid")] and _parse_rules("Nur E-Autos.") == [("electric", "only")]
-    assert ("max_price_per_day", 70.0) in _parse_rules("Höchstens 70 € pro Tag, keine SUVs, Kombis nur bei Messen.")
     add_many("lena", [("max_price_per_day", 60), ("exclude_group", "SUV")])
     g = guidelines("lena")
     assert g["max_price_per_day"] == 60 and "SUV" in g["exclude_groups"] and guidelines("tobias")["max_price_per_day"] == 100

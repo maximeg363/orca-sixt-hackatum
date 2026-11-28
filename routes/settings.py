@@ -16,12 +16,10 @@ router = APIRouter()
 
 
 def llm_mode() -> dict:
-    """Welches Gehirn arbeitet gerade: { mode: claude | paused | gateway | mock | none, model, until }. Nie ein Schlüsselwert."""
-    if cases.MOCK_LLM:
-        return {"mode": "mock", "model": None, "until": None}
+    """Welches Gehirn arbeitet gerade: { mode: claude | paused | gateway | none, model, until }. Nie ein Schlüsselwert."""
     if cases._claude:
         until = cases._pause["claude_until"]
-        if until > time.time():  # Schlüssel abgelehnt oder Limit erreicht: solange antwortet der Regel-Agent (oder der Gateway)
+        if until > time.time():  # Schlüssel abgelehnt oder Limit erreicht: solange antwortet der Gateway, ohne Gateway meldet Orca den Ausfall
             return {"mode": "paused", "model": cases.CLAUDE_MODEL, "until": datetime.fromtimestamp(until, BERLIN).strftime("%H:%M")}
         return {"mode": "claude", "model": cases.CLAUDE_MODEL, "until": None}
     if cases.LLM_KEY:
@@ -72,15 +70,13 @@ def llm_status():
             return None
         return ".env in diesem Ordner" if in_file.get(name) == v else "Umgebung (Shell, Terminal oder das Programm, das den Server gestartet hat)"
     keys = {n: origin(n) for n in ("ORCA_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY", "LLM_GW_API_KEY")}
-    if cases.MOCK_LLM:
-        chat = "Regel-Agent (MOCK_LLM=1)"
-    elif cases._claude:
+    if cases._claude:
         chat = f"Claude via the Anthropic API ({cases.CLAUDE_MODEL}), key from {'ORCA_ANTHROPIC_API_KEY' if keys['ORCA_ANTHROPIC_API_KEY'] else 'ANTHROPIC_API_KEY'}"
     elif cases.LLM_KEY:
         chat = f"SIXT gateway ({cases.LLM_MODEL})"
     else:
-        chat = "Rule agent, no key found"
-    return {"chat": chat, **llm_mode(), "regeln_aus_text_und_pdf": {"claude": "Claude via the Anthropic API", "gateway": "SIXT gateway"}.get(rules.engine(), "Rule parser without a model"),
+        chat = "No model: no key found, Orca cannot read messages"
+    return {"chat": chat, **llm_mode(), "regeln_aus_text_und_pdf": {"claude": "Claude via the Anthropic API", "gateway": "SIXT gateway"}.get(rules.engine(), "No model: rules can only be added one by one"),
             "schluessel": {n: (o or "nicht gesetzt") for n, o in keys.items()},
             "modell_seit_start": cases.STATS}  # wie oft das Modell Eröffnungen und Antworttexte geschrieben hat, aus dem Cache kam oder die Vorlage galt
 

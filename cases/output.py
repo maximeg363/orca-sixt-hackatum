@@ -4,7 +4,7 @@ import memory
 import rules
 import trips
 
-from .config import EMP, G, LLM_KEY, MOCK_LLM, _claude
+from .config import EMP, G, LLM_KEY, _claude
 from .state import CASES, LOCK, _offers, _pool
 
 
@@ -32,7 +32,7 @@ def detail(c: dict) -> dict:
         b["self_approve"] = bool(MANDATE["on"] and (b.get("check") or {}).get("compliant") and total <= MANDATE["per_trip"] and MANDATE["used"] + total <= MANDATE["per_month"])
     return {**summary(c), "event": c["event"], "plan_note": c["plan"]["note"], "booking": b, "messages": c["messages"],
             "approval": c["approval"], "employee": EMP, "note": c.get("note"), "adjustments": c.get("adjustments") or [], "tolerance": TOLERANCE,
-            "agent": "claude" if _claude else "gateway" if LLM_KEY and not MOCK_LLM else "regeln", "agent_error": c.get("llm_error"),
+            "agent": "claude" if _claude else "gateway" if LLM_KEY else "none", "agent_error": c.get("llm_error"),
             "preferences": preferences(), "update_list": memory.updates_for(c["id"]), "facts": memory.facts_for(c["id"])}
 
 

@@ -17,7 +17,7 @@ def rules_state() -> dict:
         p["count"] = sum(1 for r in rules.RULES if r["scope"] == p["id"])
     return {"company": COMPANY["company"], "approver": COMPANY["employee"]["approver"], "people": people, "rules": rules.RULES,
             "effective": {p["id"]: rules.effective(p["id"])["lines"] for p in COMPANY["team"]},
-            "groups": trips.GROUPS, "parser": "llm" if rules.engine() != "regeln" else "regeln"}
+            "groups": trips.GROUPS, "parser": "llm" if rules.engine() != "none" else "none"}
 
 
 @router.get("/api/rules")
@@ -56,8 +56,8 @@ async def add_rules_pdf(request: Request, scope: str = "company", name: str = "P
         raise HTTPException(400, "The PDF could not be read")
     if len(text.strip()) < 20:
         raise HTTPException(400, "The PDF has no readable text (scanned?)")
-    items, how = rules.parse(text)
     try:
+        items, how = rules.parse(text)
         added = rules.add_many(scope, items, "pdf")
     except ValueError as err:
         raise HTTPException(400, str(err))

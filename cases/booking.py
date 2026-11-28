@@ -3,7 +3,6 @@
 import json
 import os
 import random
-import re
 import threading
 import time
 from pathlib import Path
@@ -202,24 +201,10 @@ def _loaded(b: dict) -> tuple[list[dict], bool]:
     return (hit[1], False) if hit else (offers_for(b), False)
 
 
-def _note_needs(text: str) -> tuple[int, int]:
-    """Sitze und Koffer, die eine Begründung nennt ("wir sind zu fünft", "mit zwei Kollegen und drei Koffern", "viel Material",
-    englisch "there are five of us", "three big suitcases")."""
-    t = (text or "").lower()
-    num = {**_NUM, "fünf": 5, "sechs": 6, "sieben": 7, "acht": 8, "five": 5, "six": 6, "seven": 7, "eight": 8, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9}
-    words = "|".join(sorted(num, key=len, reverse=True))
-    n, many = _passengers_in(t)
-    m = (re.search(rf"\b({words})\s*(?:sitze|sitzplätze|plätze|personen|leute|mann|fahrgäste|seats|people|persons|passengers)", t)
-         or re.search(rf"\bzu\s+({words})\b", t) or re.search(rf"\b({words})\s+of\s+us\b", t))
-    n = max(n or 0, num[m.group(1)] if m else 0, next((v for w, v in (("zu sechst", 6), ("zu siebt", 7), ("zu acht", 8)) if w in t), 0))
-    k = re.search(rf"\b({words})\s*(?:große[nr]?\s+|schwere[nr]?\s+|big\s+|large\s+|heavy\s+)?(?:koffer|taschen|kisten|kartons|suitcases|bags|cases|boxes)", t)
-    return (5 if n == 4 else n), (num[k.group(1)] if k else 3 if many else 0)
-
-
 def _counter(c: dict) -> dict | None:
     """Gegenvorschlag zu einer Anfrage über den Firmenregeln: das Auto, das Orca innerhalb der Regeln vorschlagen würde und das
-    die erkennbaren Anforderungen der Fahrt erfüllt (Sitze und Koffer aus den Antworten zur Fahrt, aus gemerkten Vorlieben und
-    aus der Begründung). Der Preis rechnet Schutz, Kilometer und Extras der Anfrage mit. None, wenn es kein sinnvolles gibt."""
+    die erkennbaren Anforderungen der Fahrt erfüllt (Sitze und Koffer aus den Angaben zur Fahrt, die das Modell mit trip_details
+    festhält, und aus gemerkten Vorlieben). Der Preis rechnet Schutz, Kilometer und Extras der Anfrage mit. None, wenn es kein sinnvolles gibt."""
     b = c["booking"]
     cur, days = b["offer"], max(1, b["days"])
     want, info, src = _wants(c), c.get("trip_info") or {}, []
@@ -227,10 +212,6 @@ def _counter(c: dict) -> dict | None:
         src.append("trip answers")
     if any(_need(c)[k] for k in ("automatic", "bags", "seats")):
         src.append("remembered preferences")
-    seats, bags = _note_needs(c.get("note") or "")
-    if seats > want["seats"] or bags > want["bags"]:
-        src.append("reason")
-        want["seats"], want["bags"] = max(want["seats"], seats), max(want["bags"], bags)
     rest = b["price_total"] - cur["price_total"]  # Schutz, Kilometerpaket und Extras bleiben, wie sie angefragt sind
     limit = G.get("max_price_per_day")
     pool = [o for o in _loaded(b)[0] if o["compliant"] and o["id"] != cur["id"] and _pref_ok(o, want)
@@ -285,5 +266,4 @@ from .offers import _okey, _safe, offers_for  # noqa: E402
 from .build import _choose  # noqa: E402
 from .finish import _finish, _num, _refresh, _snap  # noqa: E402
 from .tools import _alt_in_budget  # noqa: E402
-from .questions import _NUM, _passengers_in  # noqa: E402
 from .prefs import _need, _pref_ok, _wants  # noqa: E402

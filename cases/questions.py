@@ -1,7 +1,6 @@
-"""Fragen pro Fahrt: Mitfahrer und Gepäck, Projekt, Begründung; Antworten per Chip oder Freitext."""
+"""Fragen pro Fahrt: Mitfahrer und Gepäck, Projekt, Begründung. Antworten per Chip, Freitext liest das Modell (trip_details, answer_question)."""
 
 import re
-from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 from .config import EMP
@@ -26,8 +25,6 @@ def _pax_question(text: str = "Are you travelling alone?") -> dict:
 
 def _trip_questions(c: dict) -> list[dict]:
     b, info, qs = c["booking"], c.setdefault("trip_info", {}), []
-    if "project" not in info and _customer(c["event"].get("title", "")):
-        info["project"] = f"Client {_customer(c['event']['title'])}"  # steht im Termin, keine Frage nötig
     b["project"] = info.get("project")
     if "passengers" not in info:
         # soft: Orca nimmt "allein, normales Gepäck" an. Die Frage steht im Chat, sperrt aber den Buchen-Knopf nicht.
@@ -83,87 +80,14 @@ def _trip_answer(c: dict, key: str, value: str) -> tuple[str, list]:
     return f"Then I'll take the **{pick['title']}** with {pick['passengers']} seats and {pick['bags']} bags, {eur(b['price_total'])} in total.", []
 
 
-def _passengers_in(t: str) -> tuple[int | None, bool]:
-    t = t.lower()
-    bags = bool(re.search(r"gepäck|koffer|material|messestand|muster|luggage|baggage|suitcase|\bbags\b|equipment|samples|trade fair|booth", t) and not re.search(r"\bnur (laptop|handgepäck)|\b(?:just|only) (?:a |my )?laptop", t))
-    m = re.search(r"mit\s+(einem|einer|zwei|drei|vier|\d)\s+kolleg|with\s+(a|an|one|two|three|four|\d)\s+(?:colleague|coworker|co-worker)", t)
-    en = re.search(r"\b(two|three|four|five)\s+of\s+us\b|\b(two|three|four|five|\d)\s+(?:people|persons)\b", t)
-    if m:
-        w = m.group(1) or m.group(2)
-        n = ({"a": 1, "an": 1}.get(w) or _NUM.get(w, 1)) + 1
-    elif re.search(r"\ballein|\balone\b|by myself|on my own|just me", t):
-        n = 1
-    elif en:
-        w = en.group(1) or en.group(2)
-        n = int(w) if w.isdigit() else _GROUP[w]
-    else:
-        n = next((v for w, v in (("zu zweit", 2), ("zu dritt", 3), ("zu viert", 4), ("zu fünft", 5)) if w in t), None)
-    return n, bags
-
-
 def _who(n: int) -> str:
     return "alone" if n == 1 else f"{n} people"
 
 
-def _event_trip_info(e: dict) -> dict | None:
-    """Mitfahrer und Gepäck aus Titel und Beschreibung des Termins. None, wenn dort nichts dazu steht."""
-    raw = f"{e.get('title') or ''}. {e.get('description') or ''}"
-    n, bags = _passengers_in(raw)
-    # "Thomas fährt mit", "Anna und Jan kommen mit", "Thomas is coming along", "Anna and Jan are joining"
-    m = (re.search(r"\b([A-ZÄÖÜ][a-zäöüß]+(?:(?:,\s*|\s+und\s+)[A-ZÄÖÜ][a-zäöüß]+)*)\s+(?:fährt|fahren|kommt|kommen)\s+(?:auch\s+)?mit\b", raw)
-         or re.search(r"\b([A-Z][a-z]+(?:(?:,\s*|\s+and\s+)[A-Z][a-z]+)*)\s+(?:is|are)\s+(?:also\s+)?(?:coming(?:\s+along|\s+with\s+me)?|joining)\b", raw))
-    if n is None and m:
-        n = 1 + len(re.split(r",\s*|\s+und\s+|\s+and\s+", m.group(1)))
-    if n is None and not bags:
-        return None
-    bulky = bool(re.search(r"messestand|rollbanner|theke|musterkoffer|material|booth|roll-?up|banner|sample case|equipment", raw.lower()))
-    n = n or 1
-    who = _who(n)
-    return {"passengers": n, "bags": bags or n >= 4, "bulky": bulky, "from_event": True,
-            "label": f"From the meeting: {who}" + (", with equipment" if bulky else ", with luggage" if bags else "")}
-
-
-# "eine Stunde früher abholen", "30 Minuten später zurückgeben", "pick up an hour earlier", "return 30 minutes later"
-SHIFT = re.compile(r"(\d+|eine?r?|halbe|an?|half an?)\s*(stunden?|std|minuten|min|hours?|minutes?|mins?)\s+(früher|später|earlier|later)\s+(ab\w*|zurück\w*|rückgabe|bringen)"
-                   r"|(pick(?:\s*up|\s+it\s+up)?|return|drop\s+off|bring\s+it\s+back)\s+(?:the car\s+|it\s+)?(\d+|an?|half an?)\s*(hours?|minutes?|mins?)\s+(earlier|later)")
-AGREE = re.compile(r"\b(passt|ok|okay|in ordnung|reicht|geht klar|kein problem|komme (?:\w+ )?später|bin (?:\w+ )?zurück"
-                   r"|fine|that works|no problem|i'?ll (?:be|arrive) (?:a bit |a little )?late|i'?ll be back)\b")
-
-
-def _typed_answer(c: dict, text: str) -> tuple[str, list] | None:
-    """Freitext als Antwort auf die gerade offene Frage pro Fahrt. Sonst None, dann übernimmt der Agent."""
-    keys = [x["key"] for x in c.get("questions") or []]
-    q = keys[0] if keys else None
-    low = text.lower()
-    m = SHIFT.search(low)
-    if m:
-        amount, unit, way, what = (m.group(1), m.group(2), m.group(3), m.group(4)) if m.group(1) else (m.group(6), m.group(7), m.group(8), m.group(5))
-        half = amount in ("halbe", "half a", "half an")
-        n = 30 if half else int(amount) if amount.isdigit() else 1
-        mins = n * (60 if unit.startswith(("stunde", "std", "hour")) and not half else 1) * (-1 if way in ("früher", "earlier") else 1)
-        b = c["booking"]
-        if what.startswith(("ab", "pick")):
-            return tool_times(c, _iso(_dt(b["pickup"]) + timedelta(minutes=mins)), None)
-        return tool_times(c, None, _iso(_dt(b["return"]) + timedelta(minutes=mins)))
-    if q in ("pickup_late", "return_early") and "?" not in text and AGREE.search(low):
-        return _ack(c, q), []
-    if "passengers" in keys:  # Mitfahrer werden erkannt, egal welche Frage gerade oben steht
-        n, bags = _passengers_in(text)
-        if n or bags:
-            return _trip_answer(c, "passengers", "bags" if bags and (n or 1) < 4 else str(n or 2))
-    if q == "project" and "?" not in text and len(text) <= 80:
-        return _trip_answer(c, "project", "" if re.search(r"\b(keins|kein projekt|nur kostenstelle|none|no project|cost center only|just the cost center|only the cost center)\b", text.lower()) else text)
-    if q == "reason" and "?" not in text:
-        return _trip_answer(c, "reason", text)
-    return None
-
-
 # Querverweise am Ende: so dürfen sich Module gegenseitig aufrufen (alle def stehen beim Import schon)
-from .util import _dt, _iso, eur  # noqa: E402
+from .util import eur  # noqa: E402
 from .offers import _safe, offers_for  # noqa: E402
 from .build import _choose  # noqa: E402
 from .finish import _finish, _snap  # noqa: E402
-from .tools import tool_note, tool_times  # noqa: E402
-from .actions import _ack  # noqa: E402
-from .agent_rules import _GROUP  # noqa: E402
+from .tools import tool_note  # noqa: E402
 from .prefs import _need  # noqa: E402

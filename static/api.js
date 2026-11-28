@@ -122,7 +122,7 @@ export const demoReturned = (caseId) => post('/api/demo/returned', { case_id: ca
 
 // ---------- Firmenregeln (Chef) ----------
 // Antwort jeweils: { company, approver, people: [{id, name, role, count}], rules: [{id, scope, kind, value, text, source}],
-//   effective: {personId: [Zeile]}, groups, parser: 'llm' | 'regeln' }, nach dem Hinzufügen zusätzlich added und how.
+//   effective: {personId: [Zeile]}, groups, parser: 'llm' | 'none' }, nach dem Hinzufügen zusätzlich added und how.
 export const loadRules = () => json('/api/rules');
 export const addRule = (scope, kind, value) => post('/api/rules', { scope, kind, value });
 export const addRuleText = (scope, text) => post('/api/rules', { scope, text });

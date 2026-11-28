@@ -8,7 +8,7 @@ Die Engine kennt keine Quelle, nur das Signal-Format aus sources.py. Ablauf pro 
    info = still übernommen, action = Vorschlag mit Chips, confirm = Zuordnung unsicher, Frage im Chat.
 
 Das Modell ordnet zu und extrahiert. Was eine Änderung an Auto, Zeit und Preis bedeutet und ob sie zur Richtlinie passt,
-rechnet der Code (cases.*, trips.check). Ohne Modell (MOCK_LLM=1 oder kein Key) übernehmen Regeln, gleicher Ablauf.
+rechnet der Code (cases.*, trips.check). Ohne Modell wird nichts zugeordnet: das Signal bleibt sichtbar "nicht zugeordnet", geraten wird nicht.
 """
 
 import json
@@ -112,9 +112,7 @@ def _batch(adapter, sigs):
 # ---------- Modell ----------
 
 def _ask(prompt: str, max_tokens: int = 600) -> dict | None:
-    """Ein Aufruf an das kleine Modell, Antwort als JSON. None, wenn kein Modell da ist oder es scheitert (dann Regeln)."""
-    if cases.MOCK_LLM:
-        return None
+    """Ein Aufruf an das kleine Modell, Antwort als JSON. None, wenn kein Modell da ist oder es scheitert."""
     use_claude = bool(cases._claude) and time.time() > cases._pause["claude_until"]
     if not use_claude and not cases.LLM_KEY:
         return None
@@ -168,11 +166,8 @@ def _triage(sigs: list[dict]) -> dict:
         for it in got.get("items") or []:
             if isinstance(it, dict) and it.get("id"):
                 out[it["id"]] = it
-    for s in sigs:  # Regeln für alles, was das Modell nicht beantwortet hat
-        if s["id"] not in out:
-            head = f"{s.get('title', '')} {s.get('snippet', '')}"
-            hit = TRAVEL.search(head) or any(_place_hit(c, head) for c in _open_cases())
-            out[s["id"]] = {"relevant": bool(hit), "why": f"Keyword \"{hit.group(0)}\"" if hasattr(hit, "group") else "Place of a trip" if hit else "not about travel"}
+    for s in sigs:  # das Modell hat nicht geantwortet: nicht raten, sondern ehrlich vermerken
+        out.setdefault(s["id"], {"relevant": False, "why": "language model not reachable, not sorted"})
     return out
 
 
@@ -268,23 +263,20 @@ def _route(adapter, sig: dict):
               'Reply with JSON only: {"trip_id": ..., "confidence": 0.0, "summary": "...", "facts": [{"key": "...", "value": ..., "quote": "..."}], "new_trip": null}')
     got = _ask(prompt, 700)
     ids = {c["id"] for _, _, c in cands}
-    if got and (got.get("trip_id") in ids or got.get("trip_id") in ("new", None)):
+    if not got or not (got.get("trip_id") in ids or got.get("trip_id") in ("new", None)):
+        # kein Modell oder unbrauchbare Antwort: nichts raten. Nur eine Flugnummer aus der Buchungsbestätigung ordnet eindeutig zu
+        facts = _structured_facts(structured)
+        if not hard:
+            memory.set_signal(sig["id"], status="unassigned", summary=_summary(sig, facts) if facts else "Language model not reachable, not assigned", facts=facts)
+            return
+        tid, conf, summary, new_trip = hard["id"], 0.95, "", None
+    else:
         tid, conf = got.get("trip_id"), float(got.get("confidence") or 0)
         facts = [f for f in got.get("facts") or [] if isinstance(f, dict) and f.get("key") in KEYS]
         summary, new_trip = (got.get("summary") or "").strip(), got.get("new_trip")
-        facts = _merge(facts, _rule_facts(body, structured))  # strukturierte Daten schlagen die Lesart des Modells
-    else:
-        best = cands[0] if cands and cands[0][0] >= 3 else None
-        tid, conf = (best[2]["id"], min(1.0, best[0] / 6)) if best else (None, 0.0)
-        facts, summary, new_trip = _rule_facts(body, structured), "", None
-        if not best:
-            new_trip = _rule_new_trip(sig, text)
-            tid = "new" if new_trip else None
+        facts = _merge(facts, _structured_facts(structured))  # strukturierte Daten (JSON-LD der Buchungsbestätigung) schlagen die Lesart des Modells
     if hard:
         tid, conf = hard["id"], max(conf, 0.95)
-    elif tid in (None, "new") and cands and cands[0][0] >= 6 and (len(cands) < 2 or cands[1][0] < 6):
-        # Datum und Ort passen eindeutig zu einer Fahrt: der Code entscheidet, auch wenn das Modell zögert
-        tid, conf, new_trip = cands[0][2]["id"], max(conf if tid else 0.0, HIGH), None
     summary = summary or _summary(sig, facts)
     if tid == "new" and new_trip:
         return _new_trip(sig, new_trip, summary, facts)
@@ -295,17 +287,17 @@ def _route(adapter, sig: dict):
     _attach(c, sig, facts, summary, conf)
 
 
-def _merge(model: list, rules: list) -> list:
+def _merge(model: list, structured: list) -> list:
     by = {f["key"]: f for f in model}
-    for f in rules:
+    for f in structured:
         if f["key"] in ("flight", "hotel") or f["key"] not in by:
             by[f["key"]] = f
     return list(by.values())
 
 
-# ---------- Regeln (ohne Modell, und als Netz unter dem Modell für strukturierte Daten) ----------
+# ---------- Strukturierte Daten (JSON-LD aus Buchungsbestätigungen): exakt, kein Freitext ----------
 
-def _rule_facts(text: str, structured) -> list[dict]:
+def _structured_facts(structured) -> list[dict]:
     out = []
     st = structured if isinstance(structured, dict) else {}
     if st.get("@type") == "FlightReservation":
@@ -317,63 +309,7 @@ def _rule_facts(text: str, structured) -> list[dict]:
         city = ((st.get("reservationFor") or {}).get("address") or {}).get("addressLocality")
         out.append({"key": "hotel", "value": {"city": city, "checkin": st["checkinDate"][:16], "checkout": (st.get("checkoutDate") or "")[:16]},
                     "quote": f"Check-in {st['checkinDate'][:10]}, check-out {(st.get('checkoutDate') or '')[:10]}"})
-    names = re.findall(r"\b([A-ZÄÖÜ][a-zäöüß]+)\s+(?:kommt|fährt)\s+mit\b|\b([A-Z][a-z]+)\s+(?:is coming|comes|is joining|joins)\b", text)
-    names = {a or b for a, b in names}
-    n, bags = cases._passengers_in(text)
-    n_en, bags_en = _passengers_en(text)
-    n, bags = n or n_en, bags or bags_en
-    if names and not n:
-        n = 1 + len(names)
-    if n and n > 1:
-        m = re.search(r"[^.:\n]*\b(?:kommt|kommen|fährt|fahren)\s+mit[^.\n]*|[^.:\n]*\bzu (?:zweit|dritt|viert)[^.\n]*|"
-                      r"[^.:\n]*\b(?:is coming|are coming|comes|is joining|joins|of us)\b[^.\n]*", text)
-        out.append({"key": "passengers", "value": n, "quote": (m.group(0) if m else text[:120]).strip()})
-    if bags:
-        m = re.search(r"[^.,:\n]*(?:gepäck|koffer|material|messestand|muster|luggage|suitcase|sample|booth)[^.\n]*", text, re.I)
-        out.append({"key": "bags", "value": True, "quote": (m.group(0) if m else "").strip()})
-    m = re.search(r"(?:[Pp]rojekt|[Pp]roject)\s+([A-Z]{1,4}-?\d+(?:\s+[A-ZÄÖÜ][a-zäöü]+\s+\d+)?)", text)
-    if m:
-        out.append({"key": "project", "value": m.group(1).strip(), "quote": m.group(0)})
     return out
-
-
-_NUM_EN = {"two": 2, "three": 3, "four": 4, "five": 5}
-
-
-def _passengers_en(text: str) -> tuple[int | None, bool]:
-    """Englische Gegenstücke zu cases._passengers_in: "the two of us", "with two colleagues", "on my own", Gepäck und Material."""
-    t = text.lower()
-    bags = bool(re.search(r"luggage|suitcase|sample case|samples|material|booth|trade fair stand", t))
-    m = re.search(r"\b(two|three|four|five|\d) of us\b", t)
-    if m:
-        return _NUM_EN.get(m.group(1)) or int(m.group(1)), bags
-    m = re.search(r"\bwith\s+(a|one|two|three|four|\d)\s+colleague", t)
-    if m:
-        return ({"a": 1, "one": 1}.get(m.group(1)) or _NUM_EN.get(m.group(1)) or int(m.group(1))) + 1, bags
-    return (1 if re.search(r"\b(alone|on my own|by myself)\b", t) else None), bags
-
-
-def _rule_new_trip(sig: dict, text: str) -> dict | None:
-    if not re.search(r"termin|einladung|besuch|meeting|invitation|visit|appointment", text, re.I):
-        return None
-    city = cases._city(text, skip=cases.COMPANY["home_city"].lower())
-    d = sorted(_dates(text, None))
-    t = re.search(r"\bum\s+(\d{1,2})(?:[:.](\d{2}))?\s*Uhr", text)
-    hour = int(t.group(1)) if t else None
-    if not t:  # englisch: "at 1 pm", "at 13:00"
-        t = re.search(r"\bat\s+(\d{1,2})(?:[:.](\d{2}))?\s*([ap])\.?m\b", text, re.I) or re.search(r"\bat\s+(\d{1,2})[:.](\d{2})\b", text)
-        if t and t.lastindex == 3:
-            hour = int(t.group(1)) % 12 + (12 if t.group(3).lower() == "p" else 0)
-        elif t:
-            hour = int(t.group(1))
-    if not (city and d and t):
-        return None
-    start = f"{hour:02d}:{t.group(2) or '00'}"
-    end = f"{min(hour + 2, 22):02d}:{t.group(2) or '00'}"
-    title = re.sub(r"^(einladung|termin|invitation|meeting|re|aw|fw|fwd):\s*", "", sig.get("title") or "", flags=re.I)
-    title = re.sub(r"\s+am\s+\d{1,2}\.\d{1,2}\.\d{4}$", "", title)
-    title = re.sub(r"\s+on\s+(?:\w+day,?\s+)?(?:" + _MON_EN + r")\.?\s+\d{1,2},?\s+\d{4}$", "", title, flags=re.I) or f"Meeting in {city.title()}"
-    return {"title": title, "city": city.title(), "date": d[0].isoformat(), "start": start, "end": end}
 
 
 NUM_WORD = {2: "two", 3: "three", 4: "four", 5: "five"}

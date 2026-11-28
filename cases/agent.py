@@ -1,11 +1,10 @@
 """Chat: Einstieg chat, TOOLS (Tool-Schema fürs Modell), Systemprompt, Claude- und Gateway-Agent, _run_tool."""
 
 import json
-import re
 import time
 import httpx
 
-from .config import CLAUDE_EFFORT, CLAUDE_MODEL, COMPANY, EMP, G, LLM_BASE, LLM_KEY, LLM_MODEL, MOCK_LLM, _claude
+from .config import CLAUDE_EFFORT, CLAUDE_MODEL, COMPANY, EMP, G, LLM_BASE, LLM_KEY, LLM_MODEL, _claude
 from .state import LOCK, MORE_TOOLS, STEP_LABELS
 from .tool_schema import TOOLS
 
@@ -21,50 +20,35 @@ def chat(c: dict, text: str) -> dict:
 
 
 def _chat(c: dict, text: str) -> dict:
+    """Freitext gehört immer dem Modell: Claude direkt, bei Schlüssel- oder Limitproblem der SIXT-Gateway.
+    Ist kein Modell erreichbar, sagt Orca das ehrlich. Es gibt keinen Regel-Agenten, der stattdessen rät."""
     with LOCK:
         c["messages"].append(_msg("user", text))
         before = _snap(c["booking"])
         c["alert"] = False
-        # Freitext gehört dem Modell, sobald eins da ist: es versteht auch "zwei Kollegen, ein Messestand, und abends noch nach Ulm" in einem Satz
-        # (trip_details, add_stop, answer_question, note_for_approver). Die Regex-Abkürzung _typed_answer greift nur noch ohne Modell.
-        # eine Gewohnheit ("immer den Messekoffer dabei") ist mehr als die Antwort auf die offene Frage: der Agent merkt sie sich
-        model_on = (bool(_claude) and time.time() > _pause["claude_until"]) or bool(LLM_KEY and not MOCK_LLM)
-        typed = None if model_on or _habit(text) else _typed_answer(c, text)
-        # Sofort-Fall, der Code bleibt: "Auto ist zurück" bei einer reservierten Fahrt ist ein Zustandswechsel mit Beleg, kein Gespräch
-        typed = typed or _said_returned(c, text)
-        if typed:
-            return _reply(c, before, typed[0], typed[1])
     out = None
     c["llm_error_now"] = False
     c["_chips"] = None
     use_claude = bool(_claude) and time.time() > _pause["claude_until"]
-    if use_claude or (LLM_KEY and not MOCK_LLM):
+    if use_claude or LLM_KEY:
         try:
             out = _agent_claude(c, text) if use_claude else _agent_llm(c, text)
-        except Exception as err:  # Modell nicht erreichbar oder Limit: Plan B antwortet
+        except Exception as err:  # Modell nicht erreichbar oder Limit: einmal über den Gateway, sonst ehrlich melden
             c["llm_error"] = f"{type(err).__name__}: {str(err)[:200]}"
-            c["llm_error_now"] = True
             code = getattr(err, "status_code", 0)
             limit = "usage limits" in str(err)
             if use_claude and (code in (401, 403, 429) or limit):
                 _pause["claude_until"] = time.time() + (600 if code in (401, 403) or limit else 30)  # Key oder Limit: nicht bei jeder Nachricht erneut versuchen
-                if LLM_KEY and not MOCK_LLM:
-                    out = _safe(lambda: _agent_llm(c, text))
-    if out is None:
-        saved = _save(c)
-        try:
-            if model_on and not _habit(text):  # das Modell ist gerade ausgefallen: jetzt darf die Regex-Abkürzung doch antworten
-                with LOCK:
-                    out = _typed_answer(c, text)
-            out = out or _agent_rules(c, text)
-        except (httpx.HTTPError, RuntimeError) as err:
-            out = (_restore(c, saved, err), [])
+            if use_claude and LLM_KEY:
+                out = _safe(lambda: _agent_llm(c, text))
     with LOCK:
-        by_model = (use_claude or bool(LLM_KEY and not MOCK_LLM)) and not c.get("llm_error_now")
-        chips = out[2] if len(out) > 2 else None
-        if by_model:
-            chips = c.get("_chips") or []
-        return _reply(c, before, out[0], out[1], chips, by_model=by_model)
+        if out is None:
+            c["llm_error_now"] = True
+            msg = ("I can't reach my language model right now, so I can't read your message properly. Try again in a moment."
+                   if (_claude or LLM_KEY) else "No language model is configured on this server (ORCA_ANTHROPIC_API_KEY or LLM_GW_API_KEY in .env).")
+            chips = [{"label": "Try again", "action": {"type": "say", "text": text[:200]}}] if (_claude or LLM_KEY) else []
+            return _reply(c, before, msg, [], chips)
+        return _reply(c, before, out[0], out[1], c.get("_chips") or [], by_model=True)
 
 
 def _system(c: dict) -> str:
@@ -191,7 +175,7 @@ def _agent_claude(c: dict, text: str) -> tuple:
             c["saying"] = False
         except Exception:
             c["saying"] = False
-            if results_seen:  # Tools haben die Buchung schon geändert: nicht noch einmal über den Regel-Agenten anwenden
+            if results_seen:  # Tools haben die Buchung schon geändert: nicht noch einmal über den Gateway anwenden
                 c["say"] = spoken  # ein abgerissener Satz bleibt nicht stehen
                 return spoken or last or "I've updated the booking. Check on the right that everything fits.", widgets
             c["say"] = ""
@@ -306,8 +290,6 @@ def _run_tool(c: dict, name: str, a: dict) -> tuple[str, list]:
         if need and found:
             _step("Matching offers against your wish")
             ranked = _rank_by_need(c, found, need)
-            if ranked is None and re.search(r"größer|grösser|platz|geräumig|kofferraum|bigger|larger|more space", need.lower()):
-                ranked = _bigger_rule(c, found)
             if ranked is not None:
                 found = ranked
             if not found:
@@ -363,13 +345,10 @@ from .util import _dt, _msg, _when  # noqa: E402
 from .offers import _fit, _rst, _safe  # noqa: E402
 from .build import _drive  # noqa: E402
 from .finish import _finish, _snap  # noqa: E402
-from .tools import _bigger_rule, _offers_widget, _rank_by_need, _search, tool_brief, tool_select, tool_station, tool_times  # noqa: E402
+from .tools import _offers_widget, _rank_by_need, _search, tool_brief, tool_select, tool_station, tool_times  # noqa: E402
 from .returns import tool_return, tool_returns  # noqa: E402
 from .options import tool_ev, tool_extra, tool_extras, tool_mileage, tool_protection, tool_savings, tool_show, tool_stop  # noqa: E402
 from .actions import _act, _reply, _restore, _save  # noqa: E402
-from .agent_rules import _agent_rules  # noqa: E402
 from .booking import TOLERANCE  # noqa: E402
-from .questions import _typed_answer  # noqa: E402
-from .prefs import _habit, _prefs_line  # noqa: E402
-from .receipt import _said_returned  # noqa: E402
+from .prefs import _prefs_line  # noqa: E402
 from .llm import UI_TOOLS  # noqa: E402

@@ -75,9 +75,7 @@ def _build(c: dict):
             _step(f"Calculating the route to {dest.title()}")
             _measure(c, st)
         _fit_drive(c, b, st)
-        info = c.setdefault("trip_info", {})
-        if "passengers" not in info:
-            info.update(_event_trip_info(c["event"]) or {})  # "Thomas fährt mit, drei Musterkoffer": steht im Termin, keine Frage nötig
+        c.setdefault("trip_info", {})  # Mitfahrer, Gepäck und Projekt aus dem Termin liest das Modell in der Eröffnung (trip_details)
         _step("Getting offers from SIXT")
         offers = offers_for(b)
         b["offer"] = _choose(offers, c)
@@ -232,7 +230,7 @@ from .finish import _finish, _intro  # noqa: E402
 from .chain import _chain_offer, _chain_pairs  # noqa: E402
 from .options import _km_check  # noqa: E402
 from .actions import _soft_seen  # noqa: E402
-from .questions import TZ, _event_trip_info  # noqa: E402
+from .questions import TZ  # noqa: E402
 from .adhoc import _apply_wish  # noqa: E402
 from .output import DISMISSED  # noqa: E402
 from .prefs import _pref_ok, _wants  # noqa: E402
