@@ -760,6 +760,18 @@ button { font: inherit; color: inherit; }
 .approval.is-done .approval-main { padding: 16px 20px; gap: 10px; align-content: center; }
 .approval.is-done .approval-title { font-size: 17px; letter-spacing: 0; }
 .approval.is-done .approval-total { font-size: 28px; }
+/* Spielraum: nach der Freigabe geändert, unter der Grenze geblieben. Auskunft ohne Knopf. Neu: oranger Punkt (läuft gerade ein) und kurze Tönung. */
+.approval-adj { position: relative; isolation: isolate; display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; align-items: start; color: var(--ink-2); font-size: 15px; line-height: 1.4; }
+.approval-adj b { color: var(--ink); }
+.approval-adj svg { margin-top: 2px; justify-self: center; color: var(--ink-3); }
+.approval-adj small { font-size: 13px; color: var(--ink-3); white-space: nowrap; }
+.adj-live { position: relative; justify-self: center; width: 8px; height: 8px; margin-top: 7px; border-radius: 50%; background: var(--orange); }
+.adj-live::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--orange); animation: pulse 1.5s var(--out) 4; }
+.approval-adj.is-new { color: var(--ink); }
+.approval-adj.is-new::after { content: ""; position: absolute; inset: -5px -10px; z-index: -1; border-radius: var(--radius-sm); background: var(--orange-soft); animation: tint 3.2s ease-out both; }
+@media (prefers-reduced-motion: reduce) {
+  .approval-adj.is-new::after { animation: tint 3.2s step-end both !important; animation-duration: 3.2s !important; }
+}
 .empty { text-align: center; color: var(--ink-2); padding: 56px 20px; background: var(--surface); border: 1px dashed var(--line-strong); border-radius: var(--radius); margin-top: 24px; text-wrap: balance; }
 
 /* ---------- Firmenregeln (Chef) ---------- */
@@ -817,6 +829,38 @@ button { font: inherit; color: inherit; }
 .drop:focus-within { outline: 2px solid var(--orange); outline-offset: 2px; }
 .rule-feedback { min-height: 1.4em; font-size: 15px; font-weight: 700; color: var(--ink-2); }
 .rule-feedback:empty { display: none; }
+/* Schutz-Entscheid: eine Aussage als Zahl, darunter die Pakete nebeneinander, alle gleich gewichtet (auch "Kein Extra-Schutz").
+   Spalten mit Haarlinien statt Karten in der Karte. Nur der gewählte Firmenstandard trägt Orange: die verbindliche Entscheidung dieser Ansicht. */
+.protect-slot:empty { display: none; }
+.protect .verdict { padding-top: 10px; }
+.protect-lede { padding: 6px 16px 0; color: var(--ink-2); font-size: 15px; line-height: 1.45; max-width: 64ch; text-wrap: pretty; }
+.protect-opts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 16px; border-top: 1px solid var(--line); }
+.protect-opt { grid-row: span 4; display: grid; grid-template-rows: subgrid; row-gap: 0; justify-items: start; min-width: 0; padding: 14px 16px 16px; border: 0; background: transparent; text-align: left; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background-color .12s ease-out; }
+.protect-opt + .protect-opt { border-left: 1px solid var(--line); }
+.protect-opt:hover { background: var(--ground); }
+.protect-opt:active { background: var(--line); }
+.protect-opt:focus-visible { outline-offset: -3px; border-radius: 10px; }
+.protect-opt[aria-pressed="true"], .protect-opt[aria-busy="true"] { cursor: default; background: transparent; }
+.protect-name { font-weight: 700; font-size: 15px; line-height: 1.3; overflow-wrap: anywhere; }
+.protect-text { margin-top: 2px; color: var(--ink-2); font-size: 13px; line-height: 1.4; }
+.protect-sum { display: grid; gap: 4px; margin-top: 14px; align-content: start; }
+.protect-sum b { font-family: var(--display); font-weight: 900; font-stretch: condensed; font-size: 26px; line-height: 1; letter-spacing: .012em; white-space: nowrap; }
+.protect-sum small { color: var(--ink-2); font-size: 13px; line-height: 1.4; }
+.protect-pick { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; margin-top: 14px; padding: 0 13px; border-radius: var(--pill); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink); font-size: 13px; font-weight: 700; white-space: nowrap; transition: background-color .15s ease-out, box-shadow .15s ease-out, transform .12s ease-out; }
+.protect-opt:hover .protect-pick { box-shadow: inset 0 0 0 1px var(--ink); }
+.protect-opt:active .protect-pick { transform: scale(.96); }
+.protect-opt[aria-pressed="true"] .protect-pick { padding-left: 10px; background: var(--orange); box-shadow: none; color: var(--black); transform: none; }
+.protect-opt[aria-busy="true"] .protect-pick { background: var(--ground); box-shadow: none; color: var(--ink-2); transform: none; }
+.protect-pick .spinner { width: 12px; height: 12px; opacity: 1; }
+.protect-opt.is-set .protect-pick { animation: pop .4s var(--out) both; }
+.protect-note { padding: 12px 16px 14px; border-top: 1px solid var(--line); font-size: 15px; font-weight: 700; line-height: 1.4; color: var(--ink); }
+.protect-note:empty { display: none; }
+.protect-note:not(:empty) + .w-note { border-top: 0; padding-top: 0; }
+@container (max-width: 620px) {
+  .protect-opts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .protect-opt:nth-child(odd) { border-left: 0; }
+  .protect-opt:nth-child(n + 3) { border-top: 1px solid var(--line); }
+}
 
 /* ---------- Einstellungen: Konnektoren ---------- */
 .roles.is-away::before { opacity: 0; }
@@ -872,6 +916,115 @@ button { font: inherit; color: inherit; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .chat-head { background: var(--ground); backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+
+/* ---------- Entscheidungs-Stapel ---------- */
+/* Steht in der Mitte anstelle des Chats: genau die Fragen, die Orca nicht selbst entscheiden darf, quer über alle Fahrten.
+   Eine Karte, ein Tipp. Die Empfehlung ist schwarz und liegt auf Enter. Orange trägt nur der Knopf "Alle buchen" am Ende.
+   Die Karte verlässt den Stapel in Richtung der gewählten Antwort (app.js, flyOut), die nächste rückt von unten nach. */
+.stack { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; align-content: safe center; justify-items: center; padding: 32px 32px 40px; }
+.stack-in { width: 100%; max-width: 640px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+.stack-head { display: grid; gap: 10px; }
+.stack-head h2 { font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase; font-size: 40px; line-height: .96; letter-spacing: .008em; text-wrap: balance; font-variant-numeric: tabular-nums; }
+.stack-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; color: var(--ink-2); font-size: 17px; line-height: 1.45; max-width: 56ch; text-wrap: pretty; }
+.stack-prep { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-3); font-size: 15px; }
+.stack-error { color: var(--danger); font-size: 15px; font-weight: 700; }
+/* Der Stapel: zwei leere Karten schauen unter der obersten hervor, solange noch etwas folgt */
+.deck { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); margin-bottom: 18px; }
+.deck:focus { outline: none; }
+.deck > * { grid-area: 1 / 1; }
+.deck-ghost { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-1); transform-origin: 50% 100%; pointer-events: none; transition: opacity .3s ease-out, transform .5s var(--spring); }
+.deck-ghost[data-depth="1"] { transform: translateY(9px) scale(.965); opacity: .82; }
+.deck-ghost[data-depth="2"] { transform: translateY(18px) scale(.93); opacity: .55; }
+.deck[data-more="0"] .deck-ghost, .deck[data-more="1"] .deck-ghost[data-depth="2"] { opacity: 0; transform: none; }
+.dcard { position: relative; z-index: 1; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-2); transform-origin: 50% 100%; }
+.dcard.is-leaving { position: absolute; inset: 0 0 auto; z-index: 2; pointer-events: none; will-change: transform, opacity; }
+.dcard-head { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+.dcard-car { width: 72px; height: 46px; border-radius: var(--radius-sm); background: var(--black); background-image: var(--stage); color: var(--on-black-3); display: grid; place-items: center; overflow: hidden; }
+.dcard-car img { width: 100%; height: 100%; padding: 3px; object-fit: contain; filter: drop-shadow(0 5px 4px rgb(0 0 0 / .5)); }
+.dcard-trip { display: grid; gap: 1px; min-width: 0; }
+.dcard-title { font-weight: 700; font-size: 15px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dcard-meta { color: var(--ink-2); font-size: 13px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.dcard-step { color: var(--ink-3); font-size: 13px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dcard-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 20px 20px 22px; }
+.dcard-q { margin: 0; font-size: 22px; font-weight: 700; line-height: 1.25; letter-spacing: -.01em; text-wrap: balance; font-variant-numeric: tabular-nums; }
+.dcard-advice { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; align-items: start; color: var(--ink-2); font-size: 17px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.dcard-advice .avatar { width: 24px; height: 24px; border-radius: 6px; }
+/* Antworten: Pillen wie die Chips im Chat, eine Stufe größer. Gedrückt antworten sie sofort, gewählt bleiben sie schwarz, bis die Karte weg ist. */
+.answers { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.answer { display: inline-flex; align-items: center; gap: 10px; min-height: 48px; padding: 7px 18px 7px 8px; border: 1px solid var(--line-strong); border-radius: var(--pill); background: var(--surface); color: var(--ink); font-size: 17px; font-weight: 600; line-height: 1.25; text-align: left; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background-color .15s ease-out, color .15s ease-out, border-color .15s ease-out, transform .14s var(--spring); }
+.answer:hover { border-color: var(--ink); }
+.answer:active, .answer.is-picked { background: var(--black); border-color: var(--black); color: var(--on-black); }
+.answer:active { transform: scale(.96); transition-duration: .05s; }
+.answer:focus-visible { border-radius: var(--pill); }
+.answer.is-rec { background: var(--black); border-color: var(--black); color: var(--on-black); font-weight: 700; }
+.answer.is-rec:hover { background: var(--black-3); border-color: var(--black-3); }
+.answer-chat { display: inline-flex; color: var(--ink-3); }
+.answer:active .answer-chat, .answer.is-picked .answer-chat { color: var(--on-black-3); }
+/* Tastenkürzel: die Zahl vorn wählt direkt, Enter nimmt die Empfehlung */
+.key { flex: none; display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 6px; background: var(--ground); color: var(--ink-2); font-size: 13px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; transition: background-color .15s ease-out, color .15s ease-out; }
+.answer > .key:first-child { width: 32px; height: 32px; padding: 0; border-radius: 50%; }
+.answer .key-enter { margin: 0 -8px 0 2px; }
+.answer.is-rec .key, .answer:active .key, .answer.is-picked .key { background: var(--black-3); color: var(--on-black); }
+.stack-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 40px; color: var(--ink-3); font-size: 13px; line-height: 1.4; }
+.stack-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+.stack-keys > span { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.stack-keys .key { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.stack-chat { margin-left: auto; min-height: 40px; padding: 8px 12px; font-size: 15px; gap: 8px; }
+/* Nach der letzten Karte: Summe und der eine verbindliche Knopf, gebaut wie der Fuß der Buchung */
+.dcard-sum .dcard-body { gap: 14px; padding-top: 22px; }
+.dcard-sum .total { margin: 0; }
+.dcard-sum .cta .key { background: rgb(26 26 26 / .14); color: var(--black); }
+.dcard-sum .btn-large { justify-self: start; }
+.sum-lede { color: var(--ink-2); font-size: 17px; line-height: 1.45; max-width: 52ch; text-wrap: pretty; }
+.dcard-wait .live-now { min-height: 48px; font-size: 17px; }
+/* Rechte Spalte am Ende: die Fahrten, die der Knopf bucht */
+.sum-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; animation: fade .24s ease-out both; }
+.sum-head { flex: none; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 20px 20px 12px; border-bottom: 1px solid var(--line); }
+.sum-head h2 { font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase; font-size: 20px; letter-spacing: .04em; line-height: 1; }
+.sum-head p { color: var(--ink-3); font-size: 13px; }
+.sum-list { flex: 1; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 6px 8px 16px; }
+.sum-list li + li { border-top: 1px solid var(--line); }
+.sum-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 12px; align-items: center; width: 100%; margin: 4px 0; padding: 10px 12px; border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background-color .15s ease-out, transform .12s ease-out; }
+.sum-row:hover { background: var(--ground); }
+.sum-row:active { transform: scale(.985); }
+.sum-price { font-weight: 700; font-size: 15px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sum-tag { display: inline-flex; align-items: center; gap: 6px; margin-top: 3px; color: var(--ink); font-size: 13px; font-weight: 700; line-height: 1.2; }
+.sum-tag.is-wait { color: var(--orange-ink); }
+.sum-tag.is-wait .spinner { width: 12px; height: 12px; color: var(--orange); opacity: 1; }
+.sum-tag.is-done { color: var(--ok); }
+.sum-tag.is-no { color: var(--danger); }
+/* Schiene: der Stapel als Eintrag ganz oben, die Fahrt der aktuellen Karte ist leise hinterlegt, fertige Fahrten tragen einen Haken */
+.case-stack .case-date svg { color: var(--on-black-3); margin-bottom: 1px; transition: color .2s ease-out; }
+.case-stack[aria-current="true"] .case-date svg { color: var(--ink-3); }
+.case.is-at:not([aria-current="true"]) { background: var(--black-2); }
+.case.is-at::before, .case.is-at + .case::before { opacity: 0; }
+.tag-ready { color: var(--on-black); }
+.case[aria-current="true"] .tag-ready { color: var(--ink); }
+.tag-ready.is-new svg { animation: pop .5s var(--out) both; }
+@media (hover: none) {
+  .answer { padding-left: 18px; }
+  .answer .key, .dcard-sum .cta .key, .stack-keys { display: none; }
+}
+@media (max-height: 800px) {
+  .stack { padding-block: 20px 24px; }
+  .stack-in { gap: 18px; }
+  .stack-head { gap: 8px; }
+  .stack-head h2 { font-size: 34px; }
+  .dcard-head { padding-block: 12px; }
+  .dcard-body { padding-block: 16px 18px; }
+}
+@media (max-width: 1240px) {
+  .stack { padding-inline: 20px; }
+}
+@media (max-width: 960px) {
+  .stack { align-content: start; padding: 16px 16px 24px; }
+  .stack-head h2 { font-size: 28px; }
+  .dcard-head { grid-template-columns: 56px minmax(0, 1fr) auto; padding-inline: 16px; }
+  .dcard-car { width: 56px; height: 38px; }
+  .dcard-body { padding-inline: 16px; }
+  .dcard-q { font-size: 20px; }
+  .booking:has(.sum-panel) { display: none; }
 }
 
 /* ---------- Schmaler ---------- */

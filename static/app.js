@@ -51,6 +51,8 @@ const fmtMonth = new Intl.DateTimeFormat('de-DE', { month: 'short' });
 const SPIN = '<span class="spinner" aria-hidden="true"></span>';
 const LINKED = svg('<path d="M9.500 14.500 14.500 9.500"/><path d="m11 6.500 1.200-1.200a4.200 4.200 0 0 1 6 6L17 12.500"/><path d="m13 17.500-1.200 1.200a4.200 4.200 0 0 1-6-6L7 11.500"/>', 15);
 const rail = { html: '', shown: null }; // zuletzt gezeichnete Liste und zuletzt in Sicht gerollte Fahrt
+// Entscheidungs-Stapel (Logik weiter unten): offene Grundfragen aller Fahrten, je eine Karte in der Mitte anstelle des Chats.
+const stack = { open: false, data: null, items: [], done: 0, sending: 0, queue: Promise.resolve(), caseId: null, sig: '', card: '', side: '', booked: null, busy: false, error: '', shownAt: 0, ready: new Set(), fresh: new Map() };
 
 // Statuszeile einer Fahrt: immer Zeichen plus Text, rechts der Preis.
 function caseLine(c) {
@@ -63,6 +65,7 @@ function caseLine(c) {
   if (c.status === 'approved') return `<span class="tag tag-done">${I.check(13, 3)}Reserviert</span>${price}`;
   if (c.status === 'declined') return `<span class="tag tag-no">${I.x(13)}Abgelehnt</span>${price}`;
   if (c.open_questions) return `<span class="tag tag-ask"><i></i>${c.open_questions === 1 ? 'Eine Frage offen' : `${c.open_questions} Fragen offen`}</span>${price}`;
+  if (stackReady(c)) return `<span class="tag tag-ready${stackFresh(c.id) ? ' is-new' : ''}" title="${esc(c.car)}">${I.check(13, 3)}Fertig</span>${price}`; // im Stapel geklärt
   return `<span class="case-car">${I.car(14)}<span>${esc(c.car || '')}</span></span>${price}`;
 }
 
@@ -92,7 +95,7 @@ function renderRail() {
   const rows = state.cases.filter((c) => c.status !== 'linked' || !ids.has(c.linked_to));
   const n = state.cases.filter((c) => c.status !== 'linked').length;
   $('count').textContent = n === 1 ? '1 anstehend' : `${n} anstehend`;
-  const html = rows.length ? rows.map(caseRow).join('') : '<p class="rail-loading">In den nächsten vier Wochen steht kein Auswärtstermin an.</p>';
+  const html = rows.length ? stackRow() + rows.map(caseRow).join('') : '<p class="rail-loading">In den nächsten vier Wochen steht kein Auswärtstermin an.</p>';
   if (html !== rail.html) {
     const focus = list.contains(document.activeElement) ? document.activeElement.dataset.id : null;
     rail.html = html;
@@ -100,6 +103,7 @@ function renderRail() {
     if (focus) [...list.querySelectorAll('button.case')].find((b) => b.dataset.id === focus)?.focus({ preventScroll: true });
   }
   list.querySelectorAll('button.case').forEach((b) => b.setAttribute('aria-current', b.dataset.id === state.selected));
+  markStackRail(list);
   if (state.selected !== rail.shown) {
     const cur = list.querySelector('.case[aria-current="true"]');
     if (cur) {
@@ -192,53 +196,145 @@ function kmCheck(w) {
     </div>`;
 }
 
-// Karte im Chat: OpenStreetMap-Kacheln (über /api/tile, gecacht) und die Route als SVG, ohne Kartenbibliothek.
-// m = { line: [[lat, lon], ...], points: [{ kind, label, lat, lon }], real }
-function mapSvg(m) {
-  const Wd = 640;
-  const Hd = 300;
-  const PAD = 52;
-  const pts = m.line.length > 1 ? m.line : m.points.map((p) => [p.lat, p.lon]);
-  const mx = (lon, z) => ((lon + 180) / 360) * 256 * 2 ** z;
-  const my = (lat, z) => {
-    const r = (lat * Math.PI) / 180;
-    return ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * 256 * 2 ** z;
+// Kartenbühne im Chat: dunkle OpenStreetMap-Kacheln (über /api/tile, gecacht), darauf die Route in Orange, ohne Kartenbibliothek.
+// Zwei Ebenen: Kacheln und Route skalieren mit der Breite (viewBox). Marker und Pillen sitzen in Prozent darüber
+// und bleiben bei jeder Breite gleich groß (13px Schrift auch auf dem Beamer). Darunter die Kennzahlen in der Display-Schrift.
+// m = { line: [[lat, lon], ...], real, points: [{ kind, label, lat, lon, time }], legs: [{ line, real }], stops: [{ lat, lon, near, near_km, km, at }] }
+// o = { label (Text für Screenreader), figs: [[Beschriftung, Wert als HTML]], head (HTML über der Karte) }
+const MAP = { w: 640, h: 320, l: 60, r: 60, t: 54, b: 50 };
+const mapDur = (min) => `${min >= 60 ? `${Math.floor(min / 60)}<small>h</small>` : ''}${min >= 60 ? String(min % 60).padStart(2, '0') : min % 60}<small>min</small>`;
+const mapText = (() => {
+  let ctx;
+  return (text, weight) => {
+    ctx ??= document.createElement('canvas').getContext('2d');
+    ctx.font = `${weight} 13px "Helvetica Neue", Helvetica, Arial, sans-serif`;
+    return ctx.measureText(text).width;
   };
-  const lats = pts.map((p) => p[0]);
-  const lons = pts.map((p) => p[1]);
-  const box = { n: Math.max(...lats), s: Math.min(...lats), w: Math.min(...lons), e: Math.max(...lons) };
-  let z = 12;
-  while (z > 4 && (mx(box.e, z) - mx(box.w, z) > Wd - 2 * PAD || my(box.s, z) - my(box.n, z) > Hd - 2 * PAD)) z -= 1;
-  const x0 = (mx(box.w, z) + mx(box.e, z)) / 2 - Wd / 2;
-  const y0 = (my(box.n, z) + my(box.s, z)) / 2 - Hd / 2;
-  const X = (lon) => mx(lon, z) - x0;
-  const Y = (lat) => my(lat, z) - y0;
+})();
+
+function mapSvg(m, o = {}) {
+  const { w: Wd, h: Hd } = MAP;
+  const main = m.line.length > 1 ? m.line : m.points.map((p) => [p.lat, p.lon]);
+  const legs = (m.legs || []).filter((g) => g.line?.length > 1);
+  const wx = (lon) => (lon + 180) / 360;
+  const wy = (lat) => {
+    const r = (lat * Math.PI) / 180;
+    return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2;
+  };
+  // Ausschnitt: stufenloser Maßstab, die ganze Fahrt füllt das Feld innerhalb der Ränder (Platz für die Pillen). Kurze Strecken höchstens wie Zoomstufe 12.
+  const all = [...main, ...legs.flatMap((g) => g.line), ...m.points.map((p) => [p.lat, p.lon])];
+  const xs = all.map((p) => wx(p[1]));
+  const ys = all.map((p) => wy(p[0]));
+  const box = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+  const iw = Wd - MAP.l - MAP.r;
+  const ih = Hd - MAP.t - MAP.b;
+  const S = Math.min(iw / Math.max(box.x1 - box.x0, 1e-9), ih / Math.max(box.y1 - box.y0, 1e-9), 256 * 2 ** 12);
+  const ox = ((box.x0 + box.x1) / 2) * S - (MAP.l + iw / 2);
+  const oy = ((box.y0 + box.y1) / 2) * S - (MAP.t + ih / 2);
+  const X = (lon) => wx(lon) * S - ox;
+  const Y = (lat) => wy(lat) * S - oy;
+  // Kacheln: die Zoomstufe, bei der ein Kachelpixel etwa ein Gerätepixel trifft. So bleibt die Karte auf Retina und auf dem Beamer scharf.
+  const z = Math.max(3, Math.min(14, Math.round(Math.log2(S / 256) + Math.log2(Math.min(2, window.devicePixelRatio || 1)))));
+  const ts = S / 2 ** z;
   let tiles = '';
-  for (let tx = Math.floor(x0 / 256); tx <= Math.floor((x0 + Wd) / 256); tx += 1) {
-    for (let ty = Math.floor(y0 / 256); ty <= Math.floor((y0 + Hd) / 256); ty += 1) {
-      tiles += `<image href="/api/tile/${z}/${tx}/${ty}.png" x="${(tx * 256 - x0).toFixed(1)}" y="${(ty * 256 - y0).toFixed(1)}" width="256.6" height="256.6"/>`;
+  for (let tx = Math.max(0, Math.floor(ox / ts)); tx <= Math.min(2 ** z - 1, Math.floor((ox + Wd) / ts)); tx += 1) {
+    for (let ty = Math.max(0, Math.floor(oy / ts)); ty <= Math.min(2 ** z - 1, Math.floor((oy + Hd) / ts)); ty += 1) {
+      tiles += `<image href="/api/tile/${z}/${tx}/${ty}.png" x="${(tx * ts - ox).toFixed(2)}" y="${(ty * ts - oy).toFixed(2)}" width="${(ts + 0.4).toFixed(2)}" height="${(ts + 0.4).toFixed(2)}"/>`;
     }
   }
-  const d = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p[1]).toFixed(1)} ${Y(p[0]).toFixed(1)}`).join('');
-  const marks = m.points.map((p) => {
-    const x = X(p.lon);
-    const y = Y(p.lat);
-    const end = x > Wd * 0.62;
-    const below = y < 40;
-    return `<circle class="${p.kind === 'pickup' ? 'map-a' : 'map-b'}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="8"/><text class="map-label" x="${(x + (end ? -14 : 14)).toFixed(1)}" y="${(y + (below ? 22 : -12)).toFixed(1)}" text-anchor="${end ? 'end' : 'start'}">${esc(p.label)}</text>`;
-  }).join('');
-  const names = m.points.map((p) => p.label).join(' nach ');
-  return `<svg class="map" viewBox="0 0 ${Wd} ${Hd}" role="img" aria-label="Karte der Strecke ${esc(names)}"><g class="map-tiles">${tiles}</g><path class="map-casing" d="${d}"/><path class="map-route${m.real ? '' : ' is-guess'}" d="${d}" pathLength="1"/>${marks}</svg>`;
+  const dOf = (line) => line.map((p, i) => `${i ? 'L' : 'M'}${X(p[1]).toFixed(1)} ${Y(p[0]).toFixed(1)}`).join('');
+  const d = dOf(main);
+  const line = (cls) => `<path class="map-line ${cls}" d="${d}" pathLength="1"/>`;
+  const more = legs.map((g, i) => `<path class="map-leg${i === legs.length - 1 ? ' is-back' : ''}" d="${dOf(g.line)}"/>`).join('');
+  // Der Punkt fährt die Fahrt einmal ab: hin und auf demselben Weg zurück, bei mehreren Zielen die Runde, bei der E-Route nur hin.
+  const once = !!m.stops || legs.length > 0;
+  const dRun = dOf(m.stops ? main : legs.length ? [...main, ...legs.flatMap((g) => g.line)] : [...main, ...[...main].reverse()]);
+  const run = m.real ? `<path class="map-run is-halo${once ? ' is-once' : ''}" d="${dRun}" pathLength="1"/><path class="map-run${once ? ' is-once' : ''}" d="${dRun}" pathLength="1"/>` : '';
+
+  // Marker: Station (Schlüssel), Termine (Nadel), Ladestopps (Blitz). Dieselben Zeichen wie in der Zeitleiste darunter.
+  const marks = [
+    ...m.points.map((p, i) => ({ kind: p.kind === 'pickup' ? 'a' : 'b', x: X(p.lon), y: Y(p.lat), r: 11, name: p.label, extra: p.time || '', when: i === 0 ? '' : i === 1 ? ' is-end' : ' is-late' })),
+    ...(m.stops || []).map((s) => ({ kind: 'c', x: X(s.lon), y: Y(s.lat), r: 10, name: s.near_km <= 25 ? `Laden bei ${s.near}` : 'Laden', extra: `km ${s.km}`, at: Math.min(9, Math.max(1, Math.round(s.at * 10))) })),
+  ];
+  // Pillen setzen: acht Lagen je Marker, geprüft bei schmaler und voller Breite. Nie abgeschnitten, nie über einem anderen Marker
+  // oder einer anderen Pille, und möglichst nicht über der Route.
+  const samples = [main, ...legs.map((g) => g.line)].flatMap((l) => l.map((p) => [X(p[1]), Y(p[0])]));
+  const LH = 26;
+  const hit = (ax, ay, aw, ah, bx, by, bw, bh) => ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
+  const placed = [];
+  marks.forEach((k) => {
+    const lw = Math.ceil(mapText(k.name, 700) + (k.extra ? 8 + mapText(k.extra, 500) : 0)) + 24;
+    const off = k.r + 6;
+    let best = null;
+    [[off, -LH / 2], [-off - lw, -LH / 2], [-lw / 2, -off - LH], [-lw / 2, off], [-k.r, -off - LH], [k.r - lw, -off - LH], [-k.r, off], [k.r - lw, off]].forEach(([dx, dy], i) => {
+      let cost = i < 2 ? 0 : i < 4 ? 2 : 4;
+      [340, 640].forEach((width) => {
+        const s = width / Wd;
+        const x = k.x * s + dx;
+        const y = k.y * s + dy;
+        if (x < 8 || y < 8 || x + lw > width - 8 || y + LH > Hd * s - 8) cost += 1e6;
+        marks.forEach((q) => { if (q !== k && hit(x - 4, y - 4, lw + 8, LH + 8, q.x * s - q.r, q.y * s - q.r, 2 * q.r, 2 * q.r)) cost += 1e4; });
+        placed.forEach((q) => { if (hit(x - 4, y - 4, lw + 8, LH + 8, q.k.x * s + q.dx, q.k.y * s + q.dy, q.lw, LH)) cost += 1e4; });
+        cost += 3 * samples.filter(([px, py]) => px * s > x - 3 && px * s < x + lw + 3 && py * s > y - 3 && py * s < y + LH + 3).length;
+      });
+      if (!best || cost < best.cost) best = { cost, dx, dy };
+    });
+    placed.push({ k, lw, dx: best.dx, dy: best.dy });
+  });
+  const icon = { a: I.key(13), b: I.pin(13), c: '<svg width="13" height="13" viewBox="-7 -8 14 16" aria-hidden="true"><path class="map-bolt" d="M1.500-7.500-4.500 1.500h4l-1 6 6-9h-4Z"/></svg>' };
+  const pins = placed.map(({ k, lw, dx, dy }) => `<svg class="map-mark is-${k.kind}${k.when || ''}" x="${((k.x / Wd) * 100).toFixed(2)}%" y="${((k.y / Hd) * 100).toFixed(2)}%"${k.at ? ` data-at="${k.at}"` : ''}>
+      ${k.kind === 'b' ? `<circle class="map-ping" r="${k.r}"/>` : ''}<g class="map-pin"><circle r="${k.r}"/><svg x="-6.500" y="-6.500" width="13" height="13">${icon[k.kind]}</svg></g>
+      <g class="map-tag"><rect x="${dx}" y="${dy}" width="${lw}" height="${LH}" rx="${LH / 2}"/><text x="${dx + 12}" y="${dy + 17.5}">${esc(k.name)}${k.extra ? `<tspan dx="8">${esc(k.extra)}</tspan>` : ''}</text></g></svg>`).join('');
+
+  const geo = `viewBox="0 0 ${Wd} ${Hd}" preserveAspectRatio="xMidYMid slice" aria-hidden="true"`;
+  const figs = (o.figs || []).map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join('');
+  return `<orca-map class="w-map${m.real ? '' : ' is-guess'}">${o.head || ''}
+    <div class="map-view" role="img" aria-label="${esc(o.label || `Karte der Strecke ${m.points.map((p) => p.label).join(' nach ')}`)}">
+      <svg class="map-tiles" ${geo}>${tiles}</svg>
+      <svg class="map-geo" ${geo}>${more}${line('is-shadow')}${line('is-glow')}${line('is-ink')}${run}</svg>
+      <svg class="map-marks" aria-hidden="true">${pins}</svg>
+    </div>${figs ? `<dl class="map-hud">${figs}</dl>` : ''}</orca-map>`;
+}
+
+// Bewegung der Karte: beginnt, sobald die Karte im Bild ist, läuft einmal und endet bei Klick oder Taste sofort im fertigen Bild.
+// Der Grundzustand im CSS ist das fertige Bild: so steht es bei reduzierter Bewegung und ohne dieses Element sofort da.
+if (!customElements.get('orca-map')) {
+  customElements.define('orca-map', class extends HTMLElement {
+    connectedCallback() {
+      if (this.dataset.ready || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      this.dataset.ready = '1';
+      this.classList.add('is-wait');
+      const start = () => {
+        this.classList.replace('is-wait', 'is-run');
+        setTimeout(() => this.classList.add('is-done'), 7000);
+      };
+      if (!('IntersectionObserver' in window)) { start(); return; }
+      const io = new IntersectionObserver((entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        io.disconnect();
+        start();
+      }, { threshold: 0.2 });
+      io.observe(this);
+    }
+  });
+  ['pointerdown', 'keydown'].forEach((type) => addEventListener(type, () => {
+    document.querySelectorAll('orca-map.is-run:not(.is-done)').forEach((n) => n.classList.add('is-done'));
+  }, true));
 }
 
 const W = {
   trip: (w) => {
     const m = w.map;
-    const drive = m?.minutes ? `, etwa ${Math.floor(m.minutes / 60) ? `${Math.floor(m.minutes / 60)} h ` : ''}${String(m.minutes % 60).padStart(2, '0')} min Fahrt` : '';
-    const note = m?.real
-      ? `${m.km} km einfache Strecke${drive}. Karte und Route: OpenStreetMap.`
-      : w.distance_km ? `Rund ${w.distance_km} km einfache Strecke (Schätzung über die Luftlinie).` : '';
-    return `<div class="widget w-trip" role="group" aria-label="Tagesablauf">${m ? `<div class="w-map">${mapSvg(m)}</div>` : ''}${timeline(w.stops.map((s) => ({ time: s.time, label: s.label, sub: s.sub, cls: s.kind === 'meeting' ? 'is-stop' : '', icon: s.kind === 'pickup' ? I.key(13) : s.kind === 'return' ? I.back(13) : I.pin(13) })))}${note ? `<p class="w-note">${esc(note)}</p>` : ''}</div>`;
+    const km = (n) => `${n}<small>km</small>`;
+    const many = m?.legs?.length > 0;
+    // Kennzahlen auf der Kartenbühne: Strecke, Fahrzeit, ganze Fahrt. Ohne echte Route nur die geschätzte Strecke.
+    const figs = !m ? [] : m.real
+      ? [[many ? 'Bis zum ersten Termin' : 'Einfache Strecke', km(m.km)], m.minutes && ['Fahrzeit', mapDur(m.minutes)], m.total_km && [many ? 'Ganze Fahrt' : 'Hin und zurück', km(m.total_km)]].filter(Boolean)
+      : [['Einfache Strecke, geschätzt', km(w.distance_km ?? m.km ?? '')]];
+    const label = m ? `Karte der Fahrt: ${m.points.map((p) => p.label).join(', ')}${m.km ? `. ${m.km} Kilometer einfache Strecke` : ''}` : '';
+    const note = !m ? (w.distance_km ? `Rund ${w.distance_km} km einfache Strecke (Schätzung über die Luftlinie).` : '')
+      : m.real ? 'Karte und Route: OpenStreetMap. Fahrzeit ohne Verkehr.' : 'Schätzung über die Luftlinie, die Route war gerade nicht abrufbar. Karte: OpenStreetMap.';
+    return `<div class="widget w-trip" role="group" aria-label="Tagesablauf">${m ? mapSvg(m, { label, figs }) : ''}${timeline(w.stops.map((s) => ({ time: s.time, label: s.label, sub: s.sub, cls: s.kind === 'meeting' ? 'is-stop' : '', icon: s.kind === 'pickup' ? I.key(13) : s.kind === 'return' ? I.back(13) : I.pin(13) })))}${note ? `<p class="w-note">${esc(note)}</p>` : ''}</div>`;
   },
   offers: (w, d) => {
     const n = w.offers.length === 1 ? 'Ein Auto' : `${w.offers.length} Autos`;
@@ -253,6 +349,17 @@ const W = {
   },
   ev: (w) => {
     const stat = (label, value) => `<div><dt>${label}</dt><dd>${value}</dd></div>`;
+    // Mit Karte: Urteil, echte Strecke mit den Ladestopps und die Kennzahlen stehen zusammen auf der Kartenbühne.
+    if (w.map) {
+      const n = w.stops.length;
+      const figs = [['Strecke', `${w.map.km}<small>km</small>`], [n ? 'Fahrzeit mit Laden' : 'Fahrzeit', mapDur(w.drive_min)], ['Ladestopps', n ? `${n}<small>je 25 min</small>` : '0'], ['Reichweite', `${w.range_km}<small>km</small>`]];
+      const label = `Karte der Strecke von ${w.from} nach ${w.to}, ${w.map.km} Kilometer, ${n === 1 ? 'ein Ladestopp' : `${n} Ladestopps`}`;
+      const src = w.map.real ? 'Karte und Route: OpenStreetMap.' : 'Strecke: Schätzung über die Luftlinie. Karte: OpenStreetMap.';
+      return `<div class="widget w-ev" role="group" aria-label="Elektrisch auf dieser Strecke">
+      ${mapSvg(w.map, { label, figs, head: `<div class="verdict">${esc(w.verdict)}</div>` })}
+      <p class="w-note">Schätzung für ${esc(w.car)}. Reichweite und Ladepunkte sind Beispielwerte, keine Live-Daten. ${src}</p>
+    </div>`;
+    }
     return `<div class="widget w-ev" role="group" aria-label="Elektrisch auf dieser Strecke">
       <div class="verdict">${esc(w.verdict)}</div>
       ${routeSvg(w)}
@@ -787,6 +894,7 @@ function applyDetail(d, full = false) {
 
 async function select(id) {
   if (state.busy) return;
+  leaveStack(); // eine Fahrt zu öffnen schließt den Entscheidungs-Stapel
   state.selected = id;
   history.replaceState(null, '', `${location.pathname}${location.search}#${encodeURIComponent(id)}`);
   $('chat-empty').hidden = true;
@@ -863,7 +971,8 @@ async function run(label, call) {
 
 $('list').addEventListener('click', (ev) => {
   const b = ev.target.closest('button.case');
-  if (b) select(b.dataset.id);
+  if (b?.matches('[data-stack]')) openStack();
+  else if (b) select(b.dataset.id);
 });
 
 $('thread').addEventListener('click', (ev) => {
@@ -1026,10 +1135,25 @@ $('thread').addEventListener('error', (ev) => {
 // ---------- Freigaben (Chef) ----------
 
 const known = new Map(); // Freigaben, die schon zu sehen waren (id und Status): nur Neues bewegt sich
+const knownAdj = new Map(); // je Fahrt: wie viele Änderungen im Spielraum schon zu sehen waren
+
+// Spielraum: Änderungen nach der Freigabe, die unter der Grenze blieben (d.adjustments, Grenze d.tolerance in Euro).
+// Reine Auskunft für den Chef, ohne Knopf. Die letzten newAdj Zeilen sind eben erst dazugekommen und fallen kurz auf.
+function adjustLines(d, newAdj = 0) {
+  const list = d.adjustments || [];
+  const first = esc(d.employee.name.split(' ')[0]);
+  const room = d.tolerance != null ? `im Spielraum von ${esc(eurFlat(d.tolerance))}` : 'im Spielraum';
+  return list.map((x, i) => {
+    const v = Number(x.delta) || 0;
+    const cost = Math.abs(v) < 0.005 ? 'ohne Mehrkosten' : `${v > 0 ? 'plus' : 'minus'} ${eur.format(Math.abs(v))}`;
+    const isNew = i >= list.length - newAdj;
+    return `<p class="approval-adj${isNew ? ' is-new' : ''}">${isNew ? '<i class="adj-live" aria-hidden="true"></i><span class="sr-only">Neu: </span>' : I.clock(16)}<span><b>${first} hat unterwegs geändert:</b> ${esc(x.text)}, <span class="num">${cost}</span>, ${room}. <small>Keine Freigabe nötig.</small></span></p>`;
+  }).join('');
+}
 
 // Eine Anfrage. Lesereihenfolge: wofür und wer, der Preis als führende Zahl, Regelstatus, Begründung, Fakten, dann die Entscheidung.
 // limit: Tagesbudget aus den Firmenregeln, was: 'new' (eben eingetroffen) oder 'fresh' (eben entschieden).
-function approvalCard(d, limit, was = '') {
+function approvalCard(d, limit, was = '', newAdj = 0) {
   const b = d.booking;
   const o = b.offer;
   const a = d.approval;
@@ -1047,7 +1171,7 @@ function approvalCard(d, limit, was = '') {
     const result = a.decision === 'approved'
       ? `<div class="approval-result">${I.check(18)}<span>Freigegeben · Reservierung ${esc(a.reservation)}</span></div>`
       : `<div class="approval-result is-no">${I.x(18)}<span>Abgelehnt${a.comment ? `: ${esc(a.comment)}` : ''}</span></div>`;
-    return `<article class="approval is-done${was === 'fresh' ? ' is-fresh' : ''}" data-id="${esc(d.id)}">${stage}<div class="approval-main">${top}${result}</div></article>`;
+    return `<article class="approval is-done${was === 'fresh' ? ' is-fresh' : ''}" data-id="${esc(d.id)}">${stage}<div class="approval-main">${top}${result}${a.decision === 'approved' ? adjustLines(d, newAdj) : ''}</div></article>`;
   }
   return `<article class="approval${was === 'new' ? ' is-new' : ''}" data-id="${esc(d.id)}">
     ${stage}
@@ -1071,7 +1195,7 @@ function approvalCard(d, limit, was = '') {
 }
 
 function renderApprovals(data) {
-  const key = data.approvals.map((d) => `${d.id}:${d.status}:${d.seq}`).join('|');
+  const key = data.approvals.map((d) => `${d.id}:${d.status}:${d.seq}:${(d.adjustments || []).length}`).join('|');
   if (key === state.approvalsKey) return;
   state.approvalsKey = key;
   const open = data.approvals.filter((d) => d.status === 'pending');
@@ -1081,11 +1205,15 @@ function renderApprovals(data) {
   if (state.bossView === 'approvals') $('approvals-lede').textContent = open.length ? `${open.length === 1 ? 'Eine Buchung wartet' : `${open.length} Buchungen warten`} auf dich.${limit}` : 'Gerade wartet nichts auf dich.';
   const first = !known.size;
   const was = (d) => (!known.has(d.id) ? (first ? '' : 'new') : known.get(d.id) !== d.status ? 'fresh' : '');
-  const card = (d) => approvalCard(d, max, was(d));
+  const grew = (d) => (knownAdj.has(d.id) ? Math.max(0, (d.adjustments || []).length - knownAdj.get(d.id)) : 0);
+  const card = (d) => approvalCard(d, max, was(d), grew(d));
   $('approval-list').innerHTML = (open.length || done.length)
     ? `${open.map(card).join('')}${done.length ? `<h2 class="approvals-sub">Entschieden</h2>${done.map(card).join('')}` : ''}`
     : '<div class="empty">Sobald jemand aus deinem Team bucht, erscheint die Anfrage hier.</div>';
-  data.approvals.forEach((d) => known.set(d.id, d.status));
+  data.approvals.forEach((d) => {
+    known.set(d.id, d.status);
+    knownAdj.set(d.id, (d.adjustments || []).length);
+  });
   $('approval-count').hidden = !open.length;
   $('approval-count').textContent = open.length;
 }
@@ -1154,6 +1282,7 @@ function renderRulesMain() {
   const eff = isCompany ? '' : `<div class="widget rules-card"><div class="w-head"><span class="w-title">Das gilt für ${esc(p.name.split(' ')[0])} insgesamt</span></div><ul class="rule-list">${d.effective[state.person].map((l) => `<li>${I.check(16)}<span>${esc(l)}</span></li>`).join('')}</ul><p class="w-note">Firmenregeln plus persönliche Regeln. Persönliche Regeln gehen vor.</p></div>`;
   $('rules-main').innerHTML = `
     <header class="rules-head"><h2>${esc(p.name)}</h2><p class="row-sub">${isCompany ? `Gilt für alle bei ${esc(d.company)}` : `${esc(p.role)} · persönliche Regeln`}</p></header>
+    ${isCompany ? '<section class="protect-slot" id="protect" aria-label="Schutz für anstehende Fahrten"></section>' : ''}
     <div class="widget rules-card"><div class="w-head"><span class="w-title">${isCompany ? 'Firmenregeln' : 'Persönliche Regeln'}</span><span class="row-sub num">${own.length}</span></div>${list}</div>
     ${eff}
     <div class="widget rules-card">
@@ -1186,6 +1315,7 @@ function renderRules() {
   $('approvals-lede').textContent = `${n === 1 ? 'Eine Regel' : `${n} Regeln`} aktiv. Orca prüft jede Buchung dagegen, Abweichungen landen bei dir zur Freigabe.`;
   renderPeople();
   renderRulesMain();
+  renderProtect();
 }
 
 async function ruleAction(call, describe) {
@@ -1261,6 +1391,89 @@ $('rules-main').addEventListener('drop', (ev) => {
   uploadPdf(ev.dataTransfer.files[0]);
 });
 
+// ---------- Schutz-Entscheid (Chef, bei den Firmenregeln der ganzen Firma) ----------
+// Eine Aussage als Zahl (wie viele anstehende Fahrten ohne Schutz), darunter die Pakete nebeneinander, alle gleich gewichtet.
+// Ein Klick setzt den Firmenstandard und gilt für alle offenen Fahrten. Solange der Endpunkt fehlt (loadProtection liefert null), gibt es keine Karte.
+import { loadProtection, setProtection } from './api.js';
+const protect = { data: null, busy: '', set: '', note: '' };
+
+function protectHtml(p) {
+  const n = (v, one, many) => `${v} ${v === 1 ? one : many}`;
+  const cur = p.options.find((o) => o.key === p.current);
+  const none = p.options.find((o) => o.key === 'none');
+  const scope = `${n(p.trips, 'Fahrt', 'Fahrten')}, ${n(p.days, 'Miettag', 'Miettage')}`;
+  const all = p.trips === 1 ? '' : 'alle ';
+  const claim = !p.trips ? 'Gerade steht keine Fahrt an'
+    : p.uncovered >= p.trips ? `${scope}, ${all}ohne Schutz`
+      : p.uncovered > 0 ? `${scope}, ${p.uncovered} davon ohne Schutz` : `${scope}, ${all}mit Schutz`;
+  const risk = riskText(none?.text).replace(/^bis Fahrzeugwert$/i, 'bis zum Fahrzeugwert');
+  const lede = !p.trips ? 'Der Firmenstandard gilt für jede Fahrt, die neu dazukommt.'
+    : p.uncovered > 0 ? `Bei einem Schaden haftet die Fahrerin${risk && risk !== 'nichts' ? ` ${risk}` : ' selbst'}.`
+      : cur ? `Firmenstandard ist ${cur.title}. ${cur.text || ''}`.trim() : '';
+  const opt = (o) => {
+    const on = o.key === p.current;
+    const busy = o.key === protect.busy;
+    const pick = busy ? `${SPIN}Wird gesetzt` : on ? `${I.check(13, 3)}Firmenstandard` : 'Als Standard wählen';
+    const sum = Number(o.total) > 0.005
+      ? `<b class="num">${eur.format(o.total)}</b><small class="num">für ${n(p.days, 'Miettag', 'Miettage')}, im Schnitt ${eur.format(o.per_day)} pro Tag</small>`
+      : `<b class="num">${eur.format(0)}</b><small>ohne Aufpreis</small>`;
+    return `<button type="button" class="protect-opt${o.key === protect.set ? ' is-set' : ''}" data-protect="${esc(o.key)}" aria-pressed="${on}"${busy ? ' aria-busy="true"' : ''}>
+      <span class="protect-name">${esc(o.title)}</span><span class="protect-text">${esc(o.text || '')}</span><span class="protect-sum">${sum}</span><span class="protect-pick">${pick}</span>
+    </button>`;
+  };
+  const source = p.real === true
+    ? `Echte SIXT-Preise aus den Entwürfen der anstehenden Fahrten: pro Tag im Schnitt, die Summe über alle ${n(p.days, 'Miettag', 'Miettage')}.`
+    : 'Die Preise sind Demo-Werte, keine SIXT-Preise.';
+  return `<div class="widget rules-card protect">
+    <div class="w-head"><span class="w-title">Schutz für anstehende Fahrten</span>${p.approver ? `<span class="w-meta">Entscheidet ${esc(p.approver)}</span>` : ''}</div>
+    <div class="verdict">${esc(claim)}</div>
+    ${lede ? `<p class="protect-lede">${esc(lede)}</p>` : ''}
+    <div class="protect-opts" role="group" aria-label="Firmenstandard für den Schutz wählen">${p.options.map(opt).join('')}</div>
+    <p class="protect-note" role="status">${esc(protect.note)}</p>
+    <p class="w-note">${source} Dein Klick setzt den Firmenstandard und gilt sofort für alle offenen Fahrten.</p>
+  </div>`;
+}
+
+function renderProtect() {
+  const slot = $('protect');
+  if (!slot) return;
+  const focus = slot.contains(document.activeElement) ? document.activeElement.dataset.protect : null;
+  slot.innerHTML = protect.data ? protectHtml(protect.data) : '';
+  if (focus) slot.querySelector(`[data-protect="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+}
+
+async function refreshProtect() {
+  try {
+    const p = await loadProtection();
+    protect.data = Array.isArray(p?.options) && p.options.length ? p : null;
+  } catch {
+    protect.data = null; // Der Schutz-Entscheid ist ein Zusatz: ohne Antwort bleibt die Ansicht, wie sie war.
+  }
+  renderProtect();
+}
+
+$('rules-main').addEventListener('click', async (ev) => {
+  const b = ev.target.closest('[data-protect]');
+  if (!b || protect.busy || b.getAttribute('aria-pressed') === 'true') return;
+  const level = b.dataset.protect;
+  protect.busy = level;
+  protect.set = '';
+  protect.note = '';
+  renderProtect();
+  try {
+    const p = await setProtection(level);
+    if (Array.isArray(p?.options)) protect.data = p;
+    const now = protect.data.options.find((o) => o.key === protect.data.current);
+    protect.set = protect.data.current;
+    protect.note = now ? `${now.title} ist jetzt Firmenstandard und gilt für alle offenen Fahrten.` : '';
+  } catch (err) {
+    protect.note = `Das hat nicht geklappt: ${err.message}. Der Firmenstandard ist unverändert.`;
+  }
+  protect.busy = '';
+  renderProtect();
+  protect.set = '';
+});
+
 async function setBossView(view) {
   state.bossView = view;
   document.querySelectorAll('#boss-nav button').forEach((b) => b.setAttribute('aria-selected', b.dataset.view === view));
@@ -1272,6 +1485,7 @@ async function setBossView(view) {
   if (view === 'rules') {
     state.rules = await loadRules();
     renderRules();
+    refreshProtect();
   } else {
     state.approvalsKey = '';
     tick();
@@ -1527,7 +1741,8 @@ async function tick() {
       if (state.busy || state.selected !== fresh.id) return; // inzwischen läuft eine Nachricht oder die Fahrt wurde gewechselt
       applyDetail(fresh, state.detail.status === 'preparing' || state.detail.status === 'error');
     }
-    if (!state.selected && !state.busy) {
+    await syncStack(); // Entscheidungs-Stapel: offene Grundfragen nachladen, beim Start steht er in der Mitte
+    if (!state.selected && !state.busy && !stackHolds()) {
       const first = state.cases.find((c) => c.status === 'open' && !c.open_questions) || state.cases.find((c) => c.status !== 'linked');
       const wanted = decodeURIComponent(location.hash.slice(1));
       const pick = state.cases.find((c) => c.id === wanted && c.status !== 'linked') || first;

@@ -65,6 +65,17 @@ export const sendAction = (id, action, label) => post(`/api/cases/${encodeURICom
 // One-Click-Checkout: bucht und schickt die Freigabe an den Chef.
 export const checkout = (id) => sendAction(id, { type: 'checkout' });
 
+// ---------- Entscheidungs-Stapel ----------
+// Offene Grundfragen aller Fahrten in Reihenfolge der Termine:
+// { decisions: [{ case_id, title, start, all_day, location, car, image, price_total, key, label, text, advice, question,
+//   options: [{ label, action, chat }], recommended }], trips, total, ready: { count, total, cases: [summary] }, preparing }
+// text ist die Lage in einem Satz, advice Orcas Empfehlung, recommended der Index der empfohlenen Antwort.
+// options[].chat: die Antwort öffnet nur eine Auswahl im Chat der Fahrt. Beantwortet wird mit sendAction(case_id, action, label).
+export const loadDecisions = () => json('/api/decisions');
+
+// Bucht alle fertigen Fahrten auf einmal: { booked: [summary], count, total }
+export const checkoutAll = () => post('/api/checkout-all');
+
 export const retryCase = (id) => post(`/api/cases/${encodeURIComponent(id)}/retry`);
 
 // Freigaben für den Chef: { approver, guidelines, approvals: [case] }

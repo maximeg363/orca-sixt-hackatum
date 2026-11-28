@@ -150,11 +150,12 @@ def road(a, b) -> dict | None:
         out = None
         try:
             r = httpx.get(f"https://router.project-osrm.org/route/v1/driving/{a[1]:.5f},{a[0]:.5f};{b[1]:.5f},{b[0]:.5f}",
-                          params={"overview": "simplified", "geometries": "geojson"}, timeout=6, headers={"User-Agent": "orca-demo"})
+                          params={"overview": "full", "geometries": "geojson"}, timeout=6, headers={"User-Agent": "orca-demo"})
             rt = r.json()["routes"][0]
+            # volle Geometrie, auf rund 320 Punkte ausgedünnt: die Linie folgt der Straße auf der Karte, bleibt aber klein
             line = [[round(q[1], 5), round(q[0], 5)] for q in rt["geometry"]["coordinates"]]
-            if len(line) > 220:
-                line = line[::len(line) // 200] + [line[-1]]
+            if len(line) > 340:
+                line = line[:-1:len(line) // 320] + [line[-1]]
             out = {"km": rt["distance"] / 1000, "min": rt["duration"] / 60, "line": line}
         except Exception:
             out = None
@@ -364,23 +365,42 @@ def _range(title: str, when: str | None = None) -> int:
 
 
 def ev_plan(title: str, a, b, from_label: str, to_label: str) -> dict:
-    dist = _km(a, b)
+    r = road(a, b)  # echte Route für Strecke, Fahrzeit und Karte, sonst Luftlinie mal 1,25
+    dist = r["km"] if r else _km(a, b)
+    line = r["line"] if r else [list(a), list(b)]
     rng = _range(title)
     leg = rng * 0.75 * 0.85  # Autobahn-Abschlag und Reserve
     n = max(0, math.ceil(dist / leg) - 1)
+    # Die Ladestopps sitzen auf der Linie: Position über den Anteil der Streckenlänge interpoliert
+    seg = [_km(p, q) for p, q in zip(line, line[1:])]
+    total = sum(seg) or 1
+
+    def at(f: float) -> tuple:
+        want, done = f * total, 0.0
+        for p, q, s in zip(line, line[1:], seg):
+            if s and done + s >= want:
+                t = (want - done) / s
+                return (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
+            done += s
+        return tuple(line[-1])
+
     stops = []
     for i in range(1, n + 1):
         f = i / (n + 1)
-        pt = (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)
+        pt = at(f)
         near = min(PLACES, key=lambda k: _km(pt, PLACES[k]))
-        stops.append({"km": round(dist * f / 10) * 10, "near": near.title(), "minutes": 25})
-    drive = dist / 105 * 60
+        stops.append({"km": round(dist * f / 10) * 10, "near": near.title(), "minutes": 25, "lat": round(pt[0], 5), "lon": round(pt[1], 5),
+                      "at": round(f, 3), "near_km": round(_km(pt, PLACES[near]) / 1.25)})
+    drive = r["min"] if r else dist / 105 * 60
     if n == 0:
         verdict = f"Ja. Die rund {round(dist / 10) * 10} km schafft der Wagen ohne Laden."
     else:
         verdict = f"Ja, mit {n} Ladestopp{'s' if n > 1 else ''} von je etwa 25 Minuten."
     return {"type": "ev", "from": from_label, "to": to_label, "car": title, "distance_km": round(dist / 10) * 10, "range_km": rng,
-            "leg_km": round(leg / 10) * 10, "stops": stops, "drive_min": round(drive + n * 25), "verdict": verdict}
+            "leg_km": round(leg / 10) * 10, "stops": stops, "drive_min": round(drive + n * 25), "verdict": verdict,
+            "map": {"line": line, "real": bool(r), "km": round(dist), "minutes": round(drive + n * 25), "stops": stops,
+                    "points": [{"kind": "pickup", "label": from_label, "lat": a[0], "lon": a[1]},
+                               {"kind": "meeting", "label": to_label, "lat": b[0], "lon": b[1]}]}}
 
 
 # ---------- Case anlegen und Vorschlag bauen ----------
@@ -704,10 +724,32 @@ def _trip_widget(c: dict) -> dict:
     out = {"type": "trip", "stops": stops, "distance_km": round(km / 5) * 5 if km else None}
     rt = c.get("route")
     if rt and b["station"].get("lat") and abs(rt["from"][0] - b["station"]["lat"]) < 0.01:
+        home = rt["from"]
+        points = [{"kind": "pickup", "label": b["station"]["title"], "lat": home[0], "lon": home[1], "time": b["pickup"][11:16], "until": b["return"][11:16]},
+                  {"kind": "meeting", "label": (c.get("dest") or "").title(), "lat": rt["to"][0], "lon": rt["to"][1],
+                   "time": "" if e.get("all_day") else e["start"][11:16]}]
+        # Weitere Ziele derselben Fahrt (zweiter Termin am selben Tag, Ziele aus dem Chat): je ein Abschnitt, am Ende der Rückweg zur Station
+        more = []
+        if m and m["state"] == "yes":
+            k = _city(((CASES.get(m.get("event_id")) or {}).get("event") or {}).get("location") or "")
+            if k:
+                more.append((k, m["start"][11:16]))
+        more += [(k, "") for k in c.get("stops") or [] if k in PLACES]
+        legs, last, seen = [], rt["to"], {c.get("dest")}
+        for k, at in more:
+            if k in seen:
+                continue
+            seen.add(k)
+            legs.append((last, list(PLACES[k])))
+            last = list(PLACES[k])
+            points.append({"kind": "meeting", "label": k.title(), "lat": last[0], "lon": last[1], "time": at})
+        if legs:
+            legs.append((last, home))
+        legs = [{"line": r["line"] if r else [p, q], "real": bool(r), "km": round(r["km"] if r else _km(p, q)),
+                 "minutes": round(r["min"]) if r else None} for p, q in legs for r in [road(p, q)]]
         out["map"] = {"line": rt["line"], "real": rt["real"], "km": round(km) if km else None,
-                      "minutes": int(c["drive_min"]) if c.get("drive_min") else None,
-                      "points": [{"kind": "pickup", "label": b["station"]["title"], "lat": rt["from"][0], "lon": rt["from"][1]},
-                                 {"kind": "meeting", "label": (c.get("dest") or "").title(), "lat": rt["to"][0], "lon": rt["to"][1]}]}
+                      "minutes": int(c["drive_min"]) if c.get("drive_min") else None, "points": points, "legs": legs,
+                      "total_km": round(km + sum(g["km"] for g in legs)) if legs else round(km * 2) if km else None}
     return out
 
 
