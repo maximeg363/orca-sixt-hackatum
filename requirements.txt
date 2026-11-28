@@ -3,3 +3,4 @@ uvicorn
 httpx
 pypdf
 anthropic
+brotlicffi>=1.1  # ältere Versionen lassen das Anthropic-SDK beim Entpacken abstürzen (APIConnectionError)

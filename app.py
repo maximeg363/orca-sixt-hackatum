@@ -563,7 +563,7 @@ def llm_status():
         chat = f"SIXT-Gateway ({cases.LLM_MODEL})"
     else:
         chat = "Regel-Agent, kein Schlüssel gefunden"
-    return {"chat": chat, "regeln_aus_text_und_pdf": "SIXT-Gateway" if rules.LLM_KEY else "Regel-Parser ohne Modell",
+    return {"chat": chat, "regeln_aus_text_und_pdf": {"claude": "Claude über die Anthropic API", "gateway": "SIXT-Gateway"}.get(rules.engine(), "Regel-Parser ohne Modell"),
             "schluessel": {n: (o or "nicht gesetzt") for n, o in keys.items()},
             "modell_seit_start": cases.STATS}  # wie oft das Modell Eröffnungen und Antworttexte geschrieben hat, aus dem Cache kam oder die Vorlage galt
 
@@ -588,7 +588,7 @@ def rules_state() -> dict:
         p["count"] = sum(1 for r in rules.RULES if r["scope"] == p["id"])
     return {"company": COMPANY["company"], "approver": COMPANY["employee"]["approver"], "people": people, "rules": rules.RULES,
             "effective": {p["id"]: rules.effective(p["id"])["lines"] for p in COMPANY["team"]},
-            "groups": trips.GROUPS, "parser": "llm" if rules.LLM_KEY else "regeln"}
+            "groups": trips.GROUPS, "parser": "llm" if rules.engine() != "regeln" else "regeln"}
 
 
 @app.get("/api/rules")

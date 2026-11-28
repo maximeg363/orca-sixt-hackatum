@@ -16,9 +16,22 @@ import trips
 
 COMPANY = json.loads(Path(__file__).with_name("demo").joinpath("company.json").read_text())
 TEAM = {p["id"]: p for p in COMPANY["team"]}
-LLM_KEY = os.environ.get("LLM_GW_API_KEY", "")
 LLM_BASE = os.environ.get("LLM_GW_BASE_URL", "https://llm.orange.sixt.com/v1")
 LLM_MODEL = os.environ.get("LLM_MODEL", "claude-haiku-5.5")
+
+
+# Schlüssel erst beim Aufruf lesen: rules wird in app.py vor dem .env-Loader importiert.
+def claude_key() -> str:
+    return os.environ.get("ORCA_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY", "")
+
+
+def gateway_key() -> str:
+    return os.environ.get("LLM_GW_API_KEY", "")
+
+
+def engine() -> str:
+    """Wer Regeln aus Text und PDF liest: eigener Anthropic-Schlüssel vor SIXT-Gateway vor Regel-Parser."""
+    return "claude" if claude_key() else "gateway" if gateway_key() else "regeln"
 
 KINDS = {"max_price_per_day", "electric", "exclude_group", "note"}  # electric: allow | forbid | only
 LOCK = threading.RLock()
@@ -176,17 +189,24 @@ def _parse_llm(text: str) -> list[tuple[str, object]]:
         "kind ist max_price_per_day (value: Zahl in Euro), electric (value: allow, forbid oder only), "
         f"exclude_group (value: einer von {list(trips.GROUPS)}) oder note (value: kurzer deutscher Satz, nur für "
         "Mietwagen-Regeln, die in keine andere Art passen). Ignoriere alles, was nicht Mietwagen betrifft.\n\nText:\n" + text[:12000])
-    r = httpx.post(f"{LLM_BASE}/chat/completions", timeout=60, headers={"Authorization": f"Bearer {LLM_KEY}"},
-                   json={"model": LLM_MODEL, "messages": [{"role": "user", "content": prompt}], "max_tokens": 800, "temperature": 0})
-    r.raise_for_status()
-    raw = r.json()["choices"][0]["message"]["content"]
+    if claude_key():
+        import anthropic  # nur hier gebraucht
+        client = anthropic.Anthropic(api_key=claude_key(), timeout=60.0, max_retries=1)
+        msg = client.messages.create(model=os.environ.get("ANTHROPIC_MODEL", "claude-haiku-5-5"), max_tokens=800,
+                                     messages=[{"role": "user", "content": prompt}])
+        raw = "".join(getattr(b, "text", "") for b in msg.content)
+    else:
+        r = httpx.post(f"{LLM_BASE}/chat/completions", timeout=60, headers={"Authorization": f"Bearer {gateway_key()}"},
+                       json={"model": LLM_MODEL, "messages": [{"role": "user", "content": prompt}], "max_tokens": 800, "temperature": 0})
+        r.raise_for_status()
+        raw = r.json()["choices"][0]["message"]["content"]
     data = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
     return [(x["kind"], x["value"]) for x in data.get("rules", []) if x.get("kind") in KINDS]
 
 
 def parse(text: str) -> tuple[list[tuple[str, object]], str]:
-    """(Regeln, Verfahren). Mit LLM-Key über den SIXT-Gateway, sonst Regel-Parser."""
-    if LLM_KEY:
+    """(Regeln, Verfahren). Mit eigenem Anthropic-Schlüssel über Claude, sonst über den SIXT-Gateway, sonst Regel-Parser."""
+    if engine() != "regeln":
         try:
             return _parse_llm(text), "llm"
         except Exception:
