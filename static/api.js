@@ -135,6 +135,21 @@ export const loadProtection = () => json('/api/protection').catch((err) => {
 // Setzt den Firmenstandard und wendet ihn auf alle offenen Fahrten an. Antwort wie loadProtection.
 export const setProtection = (level) => post('/api/protection', { level });
 
+// ---------- Einmal sagen reicht (Chef) ----------
+// Macht aus einem Ablehnungsgrund eine Regel über das Regel-API (scope: 'company' oder die ID der Person) und sagt, was daraus wurde:
+// { state, texts: [Regeltext] } mit state 'rule' (prüfbare Regel angelegt), 'note' (nur als Hinweis gespeichert, wird nicht geprüft),
+// 'exists' (der Satz ist verstanden, die Regel gilt schon) oder 'none' (nicht verstanden, nichts angelegt).
+// Offene Fahrten prüft der Server nach jeder neuen Regel von selbst neu.
+export async function ruleFromComment(scope, comment) {
+  const t = String(comment || '').trim();
+  const res = await addRuleText(scope, /[.!?;:]$/.test(t) ? t : `${t}.`); // der Parser liest ganze Sätze, eine kurze Zeile ohne Satzende hält er für eine Überschrift
+  const added = res.added || [];
+  const hard = added.filter((r) => r.kind !== 'note');
+  if (hard.length) return { state: 'rule', texts: hard.map((r) => r.text) };
+  if (added.length) return { state: 'note', texts: added.map((r) => r.text) };
+  return { state: res.understood ? 'exists' : 'none', texts: [] };
+}
+
 // ---------- Vollmacht mit Deckel (Chef, standardmäßig aus) ----------
 // { on, per_trip, per_month, used (seit dem Start, es gibt keine Historie), open (anstehende Fahrten), covered (davon ohne Chef),
 //   covered_total, exceptions (über den Firmenregeln), over_trip, over_month (passen nicht in den Betrag), booked_by_orca, approver }.

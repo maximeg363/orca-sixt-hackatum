@@ -1670,6 +1670,7 @@ function renderApprovals(data) {
   const key = data.approvals.map((d) => `${d.id}:${d.status}:${d.seq}:${(d.adjustments || []).length}`).join('|');
   protectTick();
   mandateTick();
+  state.approvalsData = data; // für Antworten an einer Karte ("Künftig gelten lassen?"), die keinen Abruf brauchen
   if (key === state.approvalsKey) return;
   state.approvalsKey = key;
   const open = data.approvals.filter((d) => d.status === 'pending');
@@ -1734,9 +1735,88 @@ $('approval-list').addEventListener('keydown', (ev) => {
 
 // ---------- Einmal sagen reicht (Chef) ----------
 // Ein Ablehnungsgrund wird auf Wunsch zur Regel: unter der abgelehnten Karte steht die Frage, für wen der Satz künftig gilt.
-function ruleAsk() {
-  return '';
+// "Für alle" und "Nur für <Vorname>" legen die Regel über das Regel-API an, der Server prüft offene Fahrten danach neu.
+// Was daraus wurde, steht danach an der Karte, auch wenn der Satz keine prüfbare Regel ergibt.
+// Die Antwort gehört zu genau dieser Ablehnung (Fahrt und Zeitpunkt) und bleibt im Browser gemerkt, damit die Frage nicht wiederkommt.
+import { ruleFromComment } from './api.js';
+const ruleAnswers = new Map();
+const RULE_STORE = 'orca-rule-answers';
+try {
+  Object.entries(JSON.parse(localStorage.getItem(RULE_STORE) || '{}')).forEach(([k, v]) => ruleAnswers.set(k, v));
+} catch {
+  // ohne Speicher im Browser gilt die Antwort nur bis zum Neuladen
 }
+const ruleKey = (d) => `${d.id}:${d.approval.decided_at}`;
+
+function ruleAsk(d) {
+  const a = d.approval;
+  if (a.decision !== 'declined' || !a.comment) return '';
+  const first = esc(d.employee.name.split(' ')[0]);
+  const r = ruleAnswers.get(ruleKey(d));
+  if (!r) {
+    return `<div class="rule-ask" role="group" aria-label="Ablehnungsgrund als Regel übernehmen"><span class="rule-ask-q">Künftig gelten lassen?</span>
+      <button type="button" class="chip" data-rule-scope="company">Für alle</button>
+      <button type="button" class="chip" data-rule-scope="${esc(d.employee.id)}">Nur für ${first}</button>
+      <button type="button" class="chip" data-rule-scope="once">Nur dieses Mal</button></div>`;
+  }
+  if (r.state === 'busy') return `<p class="rule-told" role="status">${SPIN}<span>Regel wird angelegt</span></p>`;
+  if (r.state === 'once') return '<p class="rule-told is-quiet"><span>Gilt nur für diese Buchung.</span></p>';
+  const who = r.scope === 'company' ? 'für alle' : `nur für ${first}`;
+  const link = '<button type="button" class="rule-told-link" data-open-rules>Firmenregeln ansehen</button>';
+  if (r.state === 'rule') return `<p class="rule-told is-ok" role="status">${I.check(16)}<span><b>Als Regel ${who} angelegt:</b> ${esc(r.texts.join(', '))}. Offene Fahrten sind neu geprüft. ${link}</span></p>`;
+  if (r.state === 'exists') return `<p class="rule-told" role="status">${I.check(16)}<span><b>Das gilt schon ${who}.</b> Es wurde keine weitere Regel angelegt. ${link}</span></p>`;
+  if (r.state === 'note') return `<p class="rule-told" role="status">${I.alert(16)}<span><b>Das kann ich noch nicht als prüfbare Regel anlegen.</b> Der Satz ist ${who} als Hinweis für Orca gespeichert, automatisch geprüft wird er nicht. ${link}</span></p>`;
+  if (r.state === 'none') return `<p class="rule-told" role="status">${I.alert(16)}<span><b>Das kann ich noch nicht als prüfbare Regel anlegen.</b> Es wurde nichts angelegt. Prüfbar sind bisher ein Budget pro Tag, E-Autos und Fahrzeuggruppen. ${link}</span></p>`;
+  return `<p class="rule-told" role="alert">${I.alert(16)}<span><b>Das hat nicht geklappt:</b> ${esc(r.error || '')} <button type="button" class="rule-told-link" data-rule-retry>Noch einmal fragen</button></span></p>`;
+}
+
+$('approval-list').addEventListener('click', async (ev) => {
+  const card = ev.target.closest('.approval');
+  if (!card) return;
+  if (ev.target.closest('[data-open-rules]')) {
+    state.person = 'company';
+    openSettings('rules');
+    return;
+  }
+  const data = state.approvalsData?.approvals.find((x) => x.id === card.dataset.id);
+  const pick = ev.target.closest('[data-rule-scope]');
+  const retry = ev.target.closest('[data-rule-retry]');
+  if (!data || (!pick && !retry)) return;
+  const key = ruleKey(data);
+  const redraw = () => {
+    state.approvalsKey = '';
+    renderApprovals(state.approvalsData);
+  };
+  const keep = () => {
+    try {
+      localStorage.setItem(RULE_STORE, JSON.stringify(Object.fromEntries([...ruleAnswers].filter(([, v]) => v.state !== 'busy' && v.state !== 'error'))));
+    } catch {
+      // siehe oben
+    }
+  };
+  if (retry) {
+    ruleAnswers.delete(key);
+    redraw();
+    return;
+  }
+  const scope = pick.dataset.ruleScope;
+  if (scope === 'once') {
+    ruleAnswers.set(key, { state: 'once' });
+    keep();
+    redraw();
+    return;
+  }
+  ruleAnswers.set(key, { state: 'busy', scope });
+  redraw();
+  try {
+    ruleAnswers.set(key, { ...(await ruleFromComment(scope, data.approval.comment)), scope });
+    keep();
+  } catch (err) {
+    ruleAnswers.set(key, { state: 'error', scope, error: err.message });
+  }
+  state.approvalsKey = '';
+  renderApprovals(await loadApprovals()); // das Limit im Kopf und die Karten zeigen den neuen Stand
+});
 
 // ---------- Firmenregeln (Chef) ----------
 

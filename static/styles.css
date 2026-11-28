@@ -719,7 +719,6 @@ button { font: inherit; color: inherit; }
   .cmp thead th, .cmp tbody td { padding-inline: 12px; }
   .cmp tbody th { padding-left: 12px; }
   .cmp .policy-car { height: 56px; }
-  .cmp-name { font-size: 18px; }
 }
 
 /* Eingabe */
@@ -1030,6 +1029,19 @@ button { font: inherit; color: inherit; }
 .counter-price small { color: var(--ok); font-size: 13px; font-weight: 700; white-space: nowrap; }
 .approval-error { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; align-items: start; color: var(--danger); font-size: 15px; font-weight: 700; line-height: 1.4; }
 .approval-error svg { margin-top: 2px; }
+/* Einmal sagen reicht: unter einer Ablehnung mit Grund die Frage, für wen der Satz künftig gilt. Drei gleich gewichtete Antworten als Pillen,
+   danach steht an derselben Stelle, was daraus wurde. */
+.rule-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.rule-ask-q { margin-right: 6px; font-size: 15px; font-weight: 700; }
+.rule-ask .chip { min-height: 36px; padding: 6px 14px; }
+.rule-told { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; align-items: start; padding-top: 12px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: 15px; line-height: 1.45; max-width: 76ch; }
+.rule-told b { color: var(--ink); }
+.rule-told svg, .rule-told .spinner { margin-top: 3px; justify-self: center; color: var(--ink-3); }
+.rule-told.is-ok svg { color: var(--ok); }
+.rule-told.is-quiet { grid-template-columns: minmax(0, 1fr); color: var(--ink-3); font-size: 13px; }
+.rule-told-link { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 700; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
+.rule-told-link:hover { text-decoration-thickness: 2px; }
+.approval.is-fresh .rule-ask { animation: rise .4s var(--out) .12s both; }
 .empty { text-align: center; color: var(--ink-2); padding: 56px 20px; background: var(--surface); border: 1px dashed var(--line-strong); border-radius: var(--radius); margin-top: 24px; text-wrap: balance; }
 
 /* ---------- Firmenregeln (Chef) ---------- */

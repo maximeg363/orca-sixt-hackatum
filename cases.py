@@ -2678,7 +2678,7 @@ def counter(c: dict, comment: str = "") -> dict:
         b["changed"] = [x for x in after if after[x] != before[x]]
         saving = round(k["requested"]["price_total"] - b["price_total"], 2)
         need = k["needs"]
-        fits = " und ".join(x for x in (f"{o['passengers']} Sitze" if need["seats"] else "", f"{o['bags']} Koffer" if need["bags"] else "") if x)
+        fits = " und ".join(x for x in (f"{o['passengers']} Sitzen" if need["seats"] else "", f"{o['bags']} Koffern" if need["bags"] else "") if x)
         why = ("Er passt zu den Firmenregeln" + (f", hat mit {fits} alles, was deine Fahrt braucht," if fits else "")
                + f" und kostet {eur(saving)} weniger." + (f" Sein Kommentar: „{comment}“." if comment else ""))
         a["countered"] = {"from": old["title"], "from_total": k["requested"]["price_total"], "to": o["title"], "saving": saving, "why": why}

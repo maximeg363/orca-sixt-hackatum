@@ -503,6 +503,34 @@ def connectors(request: Request):
     return {"connectors": connector_list(request)}
 
 
+@app.get("/api/llm")
+def llm_status():
+    """Diagnose: welches Sprachmodell antwortet auf diesem Rechner und woher der Schlüssel kommt. Zeigt nie einen Wert."""
+    in_file = {}
+    if env.exists():
+        for line in env.read_text().splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                k, v = line.split("=", 1)
+                in_file[k.strip()] = v.strip()
+
+    def origin(name: str) -> str | None:
+        v = os.environ.get(name)
+        if not v:
+            return None
+        return ".env in diesem Ordner" if in_file.get(name) == v else "Umgebung (Shell, Terminal oder das Programm, das den Server gestartet hat)"
+    keys = {n: origin(n) for n in ("ORCA_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY", "LLM_GW_API_KEY")}
+    if cases.MOCK_LLM:
+        chat = "Regel-Agent (MOCK_LLM=1)"
+    elif cases._claude:
+        chat = f"Claude über die Anthropic API ({cases.CLAUDE_MODEL}), Schlüssel aus {'ORCA_ANTHROPIC_API_KEY' if keys['ORCA_ANTHROPIC_API_KEY'] else 'ANTHROPIC_API_KEY'}"
+    elif cases.LLM_KEY:
+        chat = f"SIXT-Gateway ({cases.LLM_MODEL})"
+    else:
+        chat = "Regel-Agent, kein Schlüssel gefunden"
+    return {"chat": chat, "regeln_aus_text_und_pdf": "SIXT-Gateway" if rules.LLM_KEY else "Regel-Parser ohne Modell",
+            "schluessel": {n: (o or "nicht gesetzt") for n, o in keys.items()}}
+
+
 @app.post("/api/connectors/{cid}/disconnect")
 def disconnect(cid: str, request: Request):
     sid = session_id(request)
@@ -535,15 +563,17 @@ def list_rules():
 def add_rule(body: dict = Body(...)):
     """Body: { scope, kind, value } für eine Regel oder { scope, text } für einen Satz in eigenen Worten."""
     scope = body.get("scope") or "company"
+    understood = 1
     try:
         if (body.get("text") or "").strip():
             items, how = rules.parse(body["text"].strip()[:2000])
+            understood = len(items)  # 0: der Satz ergab keine Regel. Größer als added: die Regel gilt schon
             added = rules.add_many(scope, items, "text")
         else:
             added, how = rules.add_many(scope, [(body.get("kind"), body.get("value"))]), "manuell"
     except (ValueError, TypeError) as err:
         raise HTTPException(400, str(err))
-    return {**rules_state(), "added": added, "how": how}
+    return {**rules_state(), "added": added, "how": how, "understood": understood}
 
 
 @app.post("/api/rules/pdf")
@@ -735,9 +765,7 @@ def image(u: str):
     return Response(body, media_type=ctype, headers={"Cache-Control": "public, max-age=86400"})
 
 
-# Kartenkacheln über den eigenen Server: gecacht, damit die Karte im Chat auch bei schwachem WLAN steht.
-# Quelle: Esri "World Dark Gray Base" (dunkle Grundkarte ohne Ortsnamen, ohne Schlüssel). Die wenigen Ortsnamen setzt die UI selbst.
-# Die Route kommt weiter von OpenStreetMap (OSRM, cases.road).
+# Kartenkacheln von OpenStreetMap über den eigenen Server: gecacht, damit die Karte im Chat auch bei schwachem WLAN steht.
 TILE_CACHE: dict[str, bytes] = {}
 
 
@@ -749,12 +777,10 @@ def tile(z: int, x: int, y: int):
     key = f"{z}/{x}/{y}"
     if key not in TILE_CACHE:
         try:
-            r = httpx.get(f"https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-                          timeout=6, headers={"User-Agent": "orca-hackathon-demo"})
+            r = httpx.get(f"https://tile.openstreetmap.org/{key}.png", timeout=6, headers={"User-Agent": "orca-hackathon-demo"})
         except httpx.HTTPError:
             raise HTTPException(502, "Karte nicht verfügbar")
-        if r.status_code != 200 or not r.headers.get("content-type", "").startswith("image/"):
+        if r.status_code != 200:
             raise HTTPException(502, "Karte nicht verfügbar")
         TILE_CACHE[key] = r.content
-    # die Kacheln sind JPEG, der Pfad endet aus Gewohnheit auf .png: der Browser richtet sich nach dem Inhalt
-    return Response(TILE_CACHE[key], media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
+    return Response(TILE_CACHE[key], media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
