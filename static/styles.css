@@ -198,7 +198,7 @@ button { font: inherit; color: inherit; }
   .chat-meta { margin-top: 2px; }
   .chat-meta span + span { display: none; }
 }
-.thread-scroll { flex: 1; min-height: 0; overflow-y: auto; scroll-behavior: smooth; overscroll-behavior: contain; }
+.thread-scroll { flex: 1; min-height: 0; overflow-y: auto; scroll-behavior: smooth; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; } /* Platz für die Scrollleiste immer frei: der Chat springt nicht, wenn sie bei langen Chats erscheint */
 .thread { max-width: calc(var(--lane) + 64px); margin: 0 auto; padding: calc(var(--chat-head-h) + 24px) 32px 132px; display: grid; gap: 28px; }
 .chat:has(#suggest:not([hidden])) .thread { padding-bottom: 188px; }
 .thread.is-swap { animation: fade .24s ease-out both; }
