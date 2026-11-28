@@ -4182,7 +4182,7 @@ def demand(today, days: int = 28, ids=None) -> dict:
 import hashlib  # noqa: E402
 
 _minds = ThreadPoolExecutor(max_workers=12)  # Modellaufrufe im Hintergrund, parallel über die Fahrten (dazu das Vorladen der Angebotslisten, _warm)
-MIND_VERSION = "3"  # hochzählen, wenn sich die Aufgaben unten ändern: alte Cache-Einträge gelten dann nicht mehr
+MIND_VERSION = "5"  # hochzählen, wenn sich die Aufgaben unten ändern: alte Cache-Einträge gelten dann nicht mehr
 INTRO_LIMIT = float(os.environ.get("ORCA_INTRO_LIMIT", "15"))  # Sekunden je Vorschlag, danach gilt die Vorlage
 VOICE_LIMIT = float(os.environ.get("ORCA_VOICE_LIMIT", "6"))   # Sekunden je Antworttext, danach gilt die Vorlage
 VOICE_FIRST = 3.0  # kommt bis dahin kein erstes Wort, gilt die Vorlage: niemand wartet auf einen Satz
@@ -4192,7 +4192,7 @@ _cache_mem: dict = {}
 _cache_read = False
 STATS = {"eroeffnung_modell": 0, "eroeffnung_cache": 0, "eroeffnung_vorlage": 0, "text_modell": 0, "text_vorlage": 0}  # Zähler seit dem Start, für GET /api/llm
 UI_TOOLS = ("quick_replies", "ask_open_question")  # setzen nur Antwortknöpfe, das Modell erfährt daraus nichts Neues
-INTRO_TOOLS = ("find_cars", "select_car", "change_trip", "set_mileage", *UI_TOOLS)
+INTRO_TOOLS = ("trip_details", "find_cars", "select_car", "change_trip", "set_mileage", *UI_TOOLS)
 VOICED = {"select_offer", "set_times", "set_station", "set_return", "set_protection", "set_mileage", "set_extra", "answer", "apply_replan"}
 
 
@@ -4406,8 +4406,11 @@ def _think_intro(c: dict) -> dict | None:
             "und schreib die Eröffnungsnachricht an die Reisende.)\n"
             f"{_event_brief(c)}\n"
             f"Entwurf des Codes, alle Zahlen darin stimmen: {draft}\n\n"
-            "Erstens: Passt der Vorschlag zu genau diesem Termin? Verlangt der Termin erkennbar mehr (Messestand oder Material, mehrere Mitfahrende, "
-            "sehr lange Strecke), darfst du ihn anpassen: find_cars mit budget_only=true und select=true für ein anderes Auto (bei Material group STATION_WAGON), "
+            "Erstens: Passt der Vorschlag zu genau diesem Termin? Nennt der Termin oder seine Beschreibung Mitfahrende, viel Gepäck oder Material "
+            "oder das Projekt, halte das zuerst mit trip_details fest (auch 'ich fahre allein' ist people=1): der Code richtet danach die Größe des Autos, "
+            "und die Frage danach entfällt. Bei sperrigem Material (Messestand, Rollbanner, Theke, Werkzeugkisten) ist die Kofferzahl kein Maß: "
+            "nimm danach zusätzlich mit find_cars (group STATION_WAGON, budget_only=true, select=true) einen Kombi. "
+            "Verlangt der Termin darüber hinaus erkennbar mehr (sehr lange Strecke, anderes Auto nötig), darfst du ihn anpassen: find_cars mit budget_only=true und select=true für ein anderes Auto (bei Material group STATION_WAGON), "
             "set_mileage für die Kilometer, change_trip für die Zeiten. Nur innerhalb der Firmenregeln und der gemerkten Vorlieben und nur mit einem Grund, "
             "der im Termin steht. Im Zweifel änderst du nichts und fragst lieber. Brauchst du mehrere Tools, ruf sie zusammen in einem Zug auf.\n"
             "Zweitens die Nachricht, höchstens 30 Wörter, im knappen Ton des Entwurfs: Auto und Gesamtpreis, dann der eine Punkt, den sie zu genau "
@@ -4417,7 +4420,8 @@ def _think_intro(c: dict) -> dict | None:
             "Nichts erfinden: Beträge, Uhrzeiten und Kilometer nur aus dem Stand, dem Entwurf oder Tool-Ergebnissen. Probleme mit Zeiten und Öffnungszeiten "
             "erkennt der Code: nenne nur, was im Entwurf oder unter 'Offene Fragen' steht, und rechne keine Wochentage oder Uhrzeiten selbst aus. "
             "Zähl keine Kennzahlen auf (Sitze, Fahrzeit, Kilometer), außer genau eine davon ist der Grund oder das Problem. "
-            "Kein Füllsatz wie 'das passt zu deinem Termin', keine Begrüßung, kein Hinweis auf den Buchen-Knopf.")
+            "Kein Füllsatz wie 'das passt zu deinem Termin', keine Begrüßung, kein Hinweis auf den Buchen-Knopf. Sprich nicht über deine Prüfung oder "
+            "deine Quellen ('laut Beschreibung', 'laut Prüfung', 'ich ändere nichts', 'der Vorschlag passt'): sag einfach, was gilt und warum.")
     # Schlüssel aus allem, was das Modell sieht (Termin, Vorschlag, Regeln, Vorlieben, Aufgabe): gleiche Eingaben nach einem Neustart kosten keinen
     # neuen Aufruf. Die Liste der buchbaren Extras bleibt draußen: SIXT Stage liefert sie bei jedem Entwurf in anderer Auswahl und Reihenfolge.
     seen_by_model = re.sub(r"\nExtras: \[.*?\]\.\n", "\n", _system(c), flags=re.S)
