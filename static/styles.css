@@ -271,7 +271,8 @@ button { font: inherit; color: inherit; }
 .widget .timeline > li:last-child { padding-bottom: 0; }
 .t-time { display: grid; align-content: start; justify-items: end; padding-top: 2px; text-align: right; font-variant-numeric: tabular-nums; line-height: 1.3; }
 .t-time b { font-size: 15px; font-weight: 700; }
-.t-time small { font-size: 13px; color: var(--ink-3); white-space: nowrap; }
+.widget .timeline > li.t-day { display: block; padding: 0 0 10px; color: var(--ink-3); font-size: 13px; font-weight: 700; }
+.widget .timeline > li.t-day + li { padding-top: 0; }
 .t-rail { position: relative; display: grid; justify-items: center; align-content: start; }
 .t-rail::after { content: ""; position: absolute; top: 28px; bottom: -12px; left: 50%; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--line); }
 .timeline > li:last-child .t-rail::after { display: none; }
@@ -282,7 +283,6 @@ button { font: inherit; color: inherit; }
 .t-sub { color: var(--ink-3); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
 @container (max-width: 380px) {
   .widget .timeline > li { grid-template-columns: 64px 24px minmax(0, 1fr); }
-  .t-time small { white-space: normal; }
 }
 
 /* Autoauswahl: ohne weißen Rahmen, die dunklen Fahrzeugkarten stehen direkt auf dem Grund.
@@ -372,7 +372,7 @@ button { font: inherit; color: inherit; }
 .row:hover { background: var(--ground); }
 .row:active { background: var(--line); }
 .row:focus-visible { outline-offset: -3px; border-radius: 10px; }
-.row-ico { width: 32px; height: 32px; border-radius: 50%; background: var(--ground); display: grid; place-items: center; color: var(--ink-2); transition: background-color .15s ease-out, color .15s ease-out; }
+.row-ico { width: 32px; height: 32px; border-radius: 9px; background: var(--ground); display: grid; place-items: center; color: var(--ink-2); transition: background-color .15s ease-out, color .15s ease-out; }
 .row:hover .row-ico { background: var(--surface); }
 .row-main { display: grid; gap: 1px; min-width: 0; }
 .row-title { font-weight: 700; font-size: 15px; line-height: 1.3; overflow-wrap: anywhere; }
@@ -1244,11 +1244,14 @@ button { font: inherit; color: inherit; }
 .btn-quiet-ink:hover { color: var(--danger); border-color: var(--danger); background: var(--danger-soft); }
 
 /* ---------- Fahrten-Liste: Kacheln gleicher Höhe, klar getrennt, Löschen pro Eintrag ---------- */
+.rail { background: #0f0f10; }
 .rail-list { gap: 8px; padding-top: 4px; }
 .case-item { position: relative; }
 .case + .case::before, .case-item .case::before { content: none; }
-.case { height: 122px; align-items: stretch; background: var(--black-2); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .05); }
-.case:hover { background: var(--black-3); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .09); }
+.case { height: 122px; align-items: stretch; background: linear-gradient(180deg, #2a2a2d, #222225); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .08), inset 0 1px 0 rgb(255 255 255 / .06); }
+.case-date { background: rgb(255 255 255 / .06); border-radius: 10px; padding: 8px 0; align-content: center; }
+.case[aria-current="true"] .case-date { background: var(--ground); }
+.case:hover { background: linear-gradient(180deg, #333337, #2a2a2e); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14), inset 0 1px 0 rgb(255 255 255 / .08); }
 .case[aria-current="true"] { background: #fff; box-shadow: 0 10px 28px rgb(0 0 0 / .4); }
 .case-linked:hover { background: var(--black-2); }
 .case-body { display: flex; flex-direction: column; min-height: 0; }

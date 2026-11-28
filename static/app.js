@@ -359,7 +359,7 @@ function timeline(items) {
     const day = m ? m[1] : '';
     const showDay = day && day !== lastDay;
     lastDay = day || lastDay;
-    return `<li><span class="t-time"><b>${esc(m ? m[2] : s.time)}</b>${showDay ? `<small>${esc(day)}</small>` : ''}</span><span class="t-rail"><span class="t-dot ${s.cls || ''}">${s.icon || ''}</span></span><span class="t-main"><span class="t-label">${esc(s.label)}</span>${s.sub ? `<span class="t-sub">${esc(s.sub)}</span>` : ''}</span></li>`;
+    return `${showDay ? `<li class="t-day">${esc(day)}</li>` : ''}<li><span class="t-time"><b>${esc(m ? m[2] : s.time)}</b></span><span class="t-rail"><span class="t-dot ${s.cls || ''}">${s.icon || ''}</span></span><span class="t-main"><span class="t-label">${esc(s.label)}</span>${s.sub ? `<span class="t-sub">${esc(s.sub)}</span>` : ''}</span></li>`;
   }).join('')}</ol>`;
 }
 
@@ -701,7 +701,7 @@ const W = {
       : [['Einfache Strecke, geschätzt', km(w.distance_km ?? m.km ?? '')], chargeFig].filter(Boolean);
     const label = m ? `Karte der Fahrt: ${m.points.map((p) => p.label).join(', ')}${m.km ? `. ${m.km} Kilometer einfache Strecke` : ''}` : '';
     const note = (w.note ? `${w.note} ` : '') + (!m ? (w.distance_km ? 'Strecke geschätzt.' : '')
-      : (m.real ? 'Karte und Route: OpenStreetMap.' : 'Strecke: Schätzung über die Luftlinie. Karte: OpenStreetMap.') + (ch?.stops ? ' Ladestopps geschätzt.' : ''));
+      : (m.real ? '' : 'Strecke: Schätzung über die Luftlinie.') + (ch?.stops ? ' Ladestopps geschätzt.' : '')).trim();
     return `<div class="widget w-trip" role="group" aria-label="Tagesablauf">${m ? mapSvg(m, { label, figs }) : ''}${timeline(w.stops.map((s) => ({ time: s.time, label: s.label, sub: s.sub, cls: s.kind === 'meeting' ? 'is-stop' : s.kind === 'charge' ? 'is-charge' : '', icon: s.kind === 'pickup' ? I.home(13) : s.kind === 'return' ? I.back(13) : s.kind === 'charge' ? I.bolt(13) : I.pin(13) })))}${note ? `<p class="w-note">${esc(note)}</p>` : ''}</div>`;
   },
   offers: (w, d) => {
@@ -722,7 +722,7 @@ const W = {
       const n = w.stops.length;
       const figs = [['Strecke', `${w.map.km}<small>km</small>`], [n ? 'Fahrzeit mit Laden' : 'Fahrzeit', mapDur(w.drive_min)], n ? ['Ladestopps', `${n}<small>${n === 1 ? 'Stopp' : 'Stopps'}</small>`] : ['Akku am Ziel', `${w.arrive_pct}<small>%</small>`], ['Reichweite', `${w.range_km}<small>km</small>`]];
       const label = `Karte der Strecke von ${w.from} nach ${w.to}, ${w.map.km} Kilometer, ${n === 1 ? 'ein Ladestopp' : `${n} Ladestopps`}`;
-      const src = w.map.real ? 'Karte und Route: OpenStreetMap.' : 'Strecke: Schätzung über die Luftlinie. Karte: OpenStreetMap.';
+      const src = w.map.real ? '' : 'Strecke: Schätzung über die Luftlinie.';
       return `<div class="widget w-ev" role="group" aria-label="Elektrisch auf dieser Strecke">
       ${mapSvg(w.map, { label, figs })}
       <p class="w-note">Schätzung für ${esc(w.car)}. Reichweite geschätzt (Winter, Autobahn), Ladesäulen aus OpenStreetMap, Belegung nicht live. ${src}</p>

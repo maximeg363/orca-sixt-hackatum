@@ -8,7 +8,6 @@
   "music": "/Users/alexanderpetrovski/Downloads/cloudsystem-no-way-out-trap-dubstep-641420.mp3",
   "music_drop": 12.0,
   "music_volume": 0.2,
-  "subtitle_position": "top",
   "theme": {
     "bg": "#0b0b0c",
     "fg": "#ffffff",
@@ -18,10 +17,9 @@
   "scenes": [
     {
       "kind": "card",
-      "kicker": "The problem",
-      "heading": "Your travel policy is a PDF nobody reads.",
-      "subtitle_position": "bottom",
-      "say": "Your travel policy is a PDF nobody reads."
+      "kicker": "Lena, sales",
+      "heading": "Booking rental cars eats her week.",
+      "say": "Lena sells machines. But booking rental cars eats her week."
     },
     {
       "url": "/#demo-7",
@@ -29,7 +27,7 @@
         ".case-item",
         ".stage-name"
       ],
-      "say": "So budgets get blown, and nobody signs off. Meet Orca, the booking agent inside SIXT business. It reads your calendar and already has the right car waiting, inside your budget.",
+      "say": "Orca takes that off her plate. It reads her calendar, spots every trip, and already has the right car waiting, inside the company budget.",
       "steps": [
         {
           "wait": 1.2
@@ -46,7 +44,7 @@
       ]
     },
     {
-      "say": "Need something else? Just say it. Three people and a lot of luggage? Orca swaps in a bigger car on the spot.",
+      "say": "Plans change? She just says it. Three people and lots of luggage, and Orca swaps in a bigger car.",
       "steps": [
         {
           "type": {
@@ -61,7 +59,7 @@
       ]
     },
     {
-      "say": "Want the Porsche instead? Orca doesn't just say no. It flags the policy, shows the extra cost, and asks you why.",
+      "say": "Wants the Porsche? Orca flags the policy, shows the extra cost, and asks why.",
       "steps": [
         {
           "type": {
@@ -76,7 +74,7 @@
       ]
     },
     {
-      "say": "Give it a reason, and the request goes to your manager in a single click.",
+      "say": "One reason, one click, and the request goes to her manager.",
       "steps": [
         {
           "wait_for": ".chip:visible:has-text(\"Ja, bis\"):enabled",
@@ -108,7 +106,7 @@
       ]
     },
     {
-      "say": "Your manager sees the reason, the price difference and the cost center, and approves it in seconds.",
+      "say": "Her manager sees the reason, the price and the cost center, and approves in seconds.",
       "steps": [
         {
           "click": "[data-role=\"markus\"]"
@@ -129,7 +127,7 @@
       ]
     },
     {
-      "say": "And the rules themselves? Just drop in your travel policy. Orca reads the PDF, turns it into rules, and checks every booking against them.",
+      "say": "And the company rules? Drop in the travel policy PDF. Orca turns it into rules and checks every booking.",
       "steps": [
         {
           "click": "#settings-btn"
@@ -156,10 +154,10 @@
     {
       "kind": "card",
       "heading": "Orca",
-      "sub": "The rental car agent from SIXT, for companies without a travel agency.",
+      "sub": "Every business trip, booked before you ask.",
       "show_logo": true,
       "subtitle_position": "bottom",
-      "say": "Orca. Your company's rental cars, sorted before you even ask. Built at hackaTUM 2026."
+      "say": "Orca. Lena books no cars, and still has every one. Built at hackaTUM 2026."
     }
   ]
 }

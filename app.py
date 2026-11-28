@@ -526,28 +526,6 @@ def llm_mode() -> dict:
     return {"mode": "none", "model": None, "until": None}
 
 
-def llm_tile() -> dict:
-    """Kachel "Sprachmodell" bei den Konnektoren: ehrlicher Status, label ersetzt den Standardtext des Status."""
-    m = llm_mode()
-    base = {"id": "llm", "name": "Sprachmodell", "kind": "Orcas Gehirn", "connect": None}
-    setup = "Einrichten: ORCA_ANTHROPIC_API_KEY oder LLM_GW_API_KEY in die .env eintragen (siehe .env.example und README), dann den Server neu starten."
-    if m["mode"] == "claude":
-        return {**base, "status": "connected", "label": "Claude verbunden", "account": m["model"],
-                "text": "Claude versteht, was du schreibst, denkt bei jedem Vorschlag mit und formuliert Orcas Antworten. Ob eine Buchung zu den Firmenregeln passt, entscheidet immer der Code.",
-                "note": "Anthropic API. Prüfseite: /api/llm"}
-    if m["mode"] == "paused":
-        return {**base, "status": "demo", "label": "Claude pausiert", "account": m["model"],
-                "text": f"Der Schlüssel wurde abgelehnt oder das Limit ist erreicht. Bis {m['until']} Uhr antwortet Orca nach festen Regeln, danach versucht es Claude wieder.",
-                "note": "Prüfseite: /api/llm"}
-    if m["mode"] == "gateway":
-        return {**base, "status": "connected", "label": "SIXT-Gateway", "account": m["model"],
-                "text": "Ein Modell über den SIXT-LLM-Gateway versteht freie Sätze im Chat und liest Firmenregeln aus Satz und PDF. Vorschläge und Antworten auf Klicks kommen aus festen Vorlagen.",
-                "note": "Mit ORCA_ANTHROPIC_API_KEY in der .env denkt Claude auch bei den Vorschlägen mit."}
-    how = "MOCK_LLM=1 erzwingt das (Plan B für die Bühne)." if m["mode"] == "mock" else setup
-    return {**base, "status": "setup", "label": "Kein Modell", "account": None,  # die Kachel zeigt nur text: der Weg zum Modell steht deshalb dort
-            "text": f"Orca antwortet nach festen Regeln. Vorschläge, Preise und Reservierungen sind trotzdem echt. {how}", "note": how}
-
-
 def connector_list(request: Request) -> list[dict]:
     sess = SESSIONS.get(session_id(request) or "", {})
     google = bool(sess)
@@ -563,7 +541,6 @@ def connector_list(request: Request) -> list[dict]:
          "note": "Nur Lesezugriff.", "connect": "/auth/google?scope=mail"},
         {"id": "sixt", "name": "SIXT", "kind": "Mietwagen", "status": "connected", "account": "Stage-Server (Hackathon)",
          "text": "Stationen, Öffnungszeiten, Fahrzeuge und Preise kommen live über den SIXT MCP-Server.", "note": None, "connect": None},
-        llm_tile(),  # welches Sprachmodell gerade arbeitet (oder keins)
         {"id": "slack", "name": "Slack", "kind": "Chat", "status": "soon", "account": None,
          "text": "Absprachen aus Channels wie „Thomas kommt mit“ landen direkt in der passenden Buchung.", "note": None, "connect": None},
         {"id": "microsoft", "name": "Microsoft 365", "kind": "Kalender und E-Mail", "status": "soon", "account": None,
