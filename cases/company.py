@@ -1,4 +1,4 @@
-"""Firmenweite Stellschrauben: Schutz-Standard, Vollmacht, Limit-Spiegel."""
+"""Firmenweite Stellschrauben: Schutz-Standard, Limit-Spiegel."""
 
 import rules
 import trips
@@ -55,39 +55,6 @@ def set_protection_level(level: str) -> dict:
     return protection_overview()
 
 
-def mandate() -> dict:
-    """Vollmacht: was Orca ohne den Chef buchen darf, und was davon diesen Monat schon genutzt ist."""
-    with LOCK:
-        ready = [c for c in CASES.values() if c.get("booking") and c["status"] in ("open", "declined") and c["booking"]["check"]["compliant"]
-                 and c["booking"]["price_total"] <= MANDATE["per_trip"]]
-        # Der Monatsbetrag deckelt mit: in Reihenfolge der Termine, bis der Rest dieses Monats aufgebraucht ist
-        left, fits = MANDATE["per_month"] - MANDATE["used"], []
-        for c in sorted(ready, key=lambda c: c["event"]["start"]):
-            if c["booking"]["price_total"] <= left + 0.005:
-                fits.append(c)
-                left -= c["booking"]["price_total"]
-        todo = [c["booking"] for c in CASES.values() if c.get("booking") and c["status"] in ("open", "declined")]
-        rest = {"exceptions": sum(1 for b in todo if not b["check"]["compliant"]),  # Ausnahme von den Firmenregeln
-                "over_trip": sum(1 for b in todo if b["check"]["compliant"] and b["price_total"] > MANDATE["per_trip"]),
-                "over_month": len(ready) - len(fits)}
-        ready = fits
-        by_orca = [c for c in CASES.values() if (c.get("approval") or {}).get("by") == "orca"]
-        return {**MANDATE, **rest, "covered": len(ready), "covered_total": round(sum(c["booking"]["price_total"] for c in ready), 2),
-                "open": len([c for c in CASES.values() if c.get("booking") and c["status"] in ("open", "declined")]),
-                "booked_by_orca": len(by_orca), "approver": EMP["approver"]}
-
-
-def set_mandate(on: bool | None = None, per_trip: float | None = None, per_month: float | None = None) -> dict:
-    with LOCK:
-        if on is not None:
-            MANDATE["on"] = bool(on)
-        if per_trip is not None and 0 < per_trip <= 5000:
-            MANDATE["per_trip"] = float(per_trip)
-        if per_month is not None and 0 < per_month <= 100000:
-            MANDATE["per_month"] = float(per_month)
-    return mandate()
-
-
 def limit_preview(mx: float, scope: str = "company") -> dict:
     """Limit-Spiegel für das Budgetfeld der Firmenregeln: was ein Tagesbudget von mx Euro an echten SIXT-Angeboten erlaubt.
     Gerechnet wird über die anstehenden Fahrten, nur mit bereits geladenen Angeboten (_loaded). Ob ein Auto passt, prüft trips.check
@@ -126,5 +93,5 @@ def limit_preview(mx: float, scope: str = "company") -> dict:
 from .util import _msg, eur  # noqa: E402
 from .offers import _safe  # noqa: E402
 from .finish import _finish, _level, _snap  # noqa: E402
-from .booking import MANDATE, PROTECT, _loaded  # noqa: E402
+from .booking import PROTECT, _loaded  # noqa: E402
 from .prefs import _pref_ok, _wants  # noqa: E402

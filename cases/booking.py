@@ -1,4 +1,4 @@
-"""Checkout und Freigabe: echte Testreservierung bei SIXT, Spielraum, Vollmacht-Zustand, Gegenvorschlag des Chefs."""
+"""Checkout und Freigabe: echte Testreservierung bei SIXT, Spielraum, Gegenvorschlag des Chefs."""
 
 import json
 import os
@@ -33,17 +33,9 @@ def checkout(c: dict) -> dict:
                          "reservation": None, "alternative": alt, "counter": counter}
         b["changed"] = []
         c["seq"] += 1
-        total = b["price_total"]
-        auto = (MANDATE["on"] and b["check"]["compliant"] and total <= MANDATE["per_trip"] and MANDATE["used"] + total <= MANDATE["per_month"])
-        if not auto:
-            c["messages"].append(_msg("agent", f"Requested. Approval is now with **{EMP['approver']}**, I'll let you know as soon as he has decided.",
-                                      [{"type": "status", "state": "pending", "approver": EMP["approver"]}]))
-            return c
-        MANDATE["used"] = round(MANDATE["used"] + total, 2)
-    out = decide(c, True, by="orca")  # im Budget und innerhalb der Vollmacht: Orca reserviert selbst, der Chef wird nur informiert
-    if c["status"] != "approved":  # SIXT hat den Preis erhöht, die Fahrt wartet wieder: der Betrag zählt nicht zur Vollmacht
-        MANDATE["used"] = round(max(0.0, MANDATE["used"] - total), 2)
-    return out
+        c["messages"].append(_msg("agent", f"Requested. Approval is now with **{EMP['approver']}**, I'll let you know as soon as he has decided.",
+                                  [{"type": "status", "state": "pending", "approver": EMP["approver"]}]))
+        return c
 
 
 REAL_BOOKING = os.environ.get("SIXT_REAL_BOOKING", "1") == "1"  # echte TEST-Reservierung auf SIXT Stage, 0 = simulierte Nummer
@@ -56,7 +48,6 @@ RESERVATIONS: list[dict] = json.loads(RES_FILE.read_text()) if RES_FILE.exists()
 
 def _save_reservations():
     _safe(lambda: RES_FILE.write_text(json.dumps(RESERVATIONS)))
-MANDATE = {"on": False, "per_trip": 150.0, "per_month": 1000.0, "used": 0.0}  # Vollmacht: Orca bucht im Rahmen selbst
 PROTECT = {"level": None}       # Firmenstandard für den Schutz: none, basic, smart, all
 
 

@@ -36,7 +36,7 @@ Regel: keine Fachlogik hier. Ein Endpunkt prüft Eingaben, ruft `cases.*` / `rul
 | `auth.py` | `/auth/google`, `/auth/callback`, `/auth/logout` | Google-Login, Scopes, Sessions (`SESSIONS`, `access_token`, `gmail_token`) |
 | `events.py` | `/api/events`, `/api/events/{id}/offer` | Termine holen (Google oder `MOCK_CALENDAR`), `fetch_events` |
 | `case_api.py` | `/api/cases*`, `/api/approvals*`, `/api/decisions`, `/api/checkout-all` | Fahrten-Liste, Chat-Nachrichten, Freigabe |
-| `policy.py` | `/api/rules*`, `/api/protection`, `/api/mandate`, `/api/limit-preview` | Firmenregeln des Chefs |
+| `policy.py` | `/api/rules*`, `/api/protection`, `/api/limit-preview` | Firmenregeln des Chefs |
 | `settings.py` | `/api/connectors*`, `/api/llm`, `/api/preferences*` | Konnektoren-Kacheln, Modell-Diagnose, Gewohnheiten |
 | `signals.py` | `/api/signals*`, `/api/cases/{id}/seen`, `/api/demo/signals` | Quellen-Objekte und Poller-Start |
 | `demo.py` | `/api/demo/*` (reset, flight-cancelled, returned, reservations) | versteckte Demo-Steuerung |
@@ -72,7 +72,7 @@ Neue Funktion aus einem anderen Modul nutzen: Namen in dessen `from .x import ..
 | `agent.py` | Getippte Nachricht: Systemprompt, Claude- und Gateway-Agent, Tool-Ausführung, ehrliche Meldung bei Modellausfall | `chat`, `_system`, `_agent_claude`, `_run_tool` |
 | `questions.py` | Fragen pro Fahrt (Mitfahrer, Projekt, Begründung), Antworten per Chip | `_trip_questions`, `_trip_answer` |
 | `booking.py` | Checkout, Freigabe, echte Testreservierung, Spielraum, Gegenvorschlag | `checkout`, `decide`, `counter`, `_book_real`, `RESERVATIONS` |
-| `company.py` | Firmenweite Stellschrauben | `protection_overview`, `set_mandate`, `limit_preview` |
+| `company.py` | Firmenweite Stellschrauben | `protection_overview`, `limit_preview` |
 | `output.py` | JSON für die API, Neuprüfung bei Regeländerung, Löschen, Reset | `summary`, `detail`, `recheck`, `dismiss`, `reset` |
 | `decision_stack.py` | Entscheidungs-Stapel über alle Fahrten | `decisions`, `checkout_all` |
 | `prefs.py` | Wie immer: Gewohnheiten merken, anwenden, vergessen | `tool_remember`, `forget`, `preferences` |

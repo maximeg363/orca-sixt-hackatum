@@ -29,8 +29,6 @@ def detail(c: dict) -> dict:
         b["station"] = {k: v for k, v in c["booking"]["station"].items() if not k.startswith("_")}
         rs = c["booking"].get("return_station")  # nur bei Einweg gesetzt, sonst None: Rückgabe an der Abholstation
         b["return_station"] = {k: v for k, v in rs.items() if not k.startswith("_")} if rs else None
-        total = b.get("price_total") or 0  # self_approve: mit Vollmacht reserviert Orca diese Buchung selbst (gleiche Bedingung wie in checkout)
-        b["self_approve"] = bool(MANDATE["on"] and (b.get("check") or {}).get("compliant") and total <= MANDATE["per_trip"] and MANDATE["used"] + total <= MANDATE["per_month"])
     return {**summary(c), "event": c["event"], "plan_note": c["plan"]["note"], "booking": b, "messages": c["messages"],
             "approval": c["approval"], "employee": EMP, "note": c.get("note"), "adjustments": c.get("adjustments") or [], "tolerance": TOLERANCE,
             "agent": "claude" if _claude else "gateway" if LLM_KEY else "none", "agent_error": c.get("llm_error"),
@@ -104,7 +102,6 @@ def reset():
         DISMISSED.clear()
         CASES.clear()
         _offers.clear()
-        MANDATE["used"] = 0.0
         PREFS.clear()
 
 
@@ -112,6 +109,6 @@ def reset():
 from .util import _msg  # noqa: E402
 from .build import _build  # noqa: E402
 from .finish import _finish  # noqa: E402
-from .booking import MANDATE, RESERVATIONS, TOLERANCE, _cancel_real  # noqa: E402
+from .booking import RESERVATIONS, TOLERANCE, _cancel_real  # noqa: E402
 from .prefs import PREFS, preferences  # noqa: E402
 from .llm import _voice  # noqa: E402

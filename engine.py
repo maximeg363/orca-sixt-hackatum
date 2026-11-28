@@ -545,8 +545,6 @@ def _act_cancel_trip(c: dict, a: dict) -> tuple[str, list]:
             cases._cancel_real(ap["reservation"])
         text = (f"Done, reservation {ap['reservation']} is cancelled." if c["status"] == "approved" and ap.get("reservation")
                 else f"Done, the request to {cases.EMP['approver']} is withdrawn.") + " You can delete the trip from your list."
-        if c["status"] == "approved" and ap.get("by") == "orca":  # selbst gebucht: der Betrag zählt nicht mehr zur Vollmacht
-            cases.MANDATE["used"] = round(max(0.0, cases.MANDATE["used"] - (ap.get("total") or 0)), 2)
         c["status"], c["approval"] = "open", None
     u["state"], u["seen"] = "applied", True
     memory.set_facts(u["signal_id"], c["id"], "applied")

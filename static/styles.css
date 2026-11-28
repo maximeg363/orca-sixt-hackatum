@@ -1134,7 +1134,7 @@ button { font: inherit; color: inherit; }
 .drop:focus-within { outline: 2px solid var(--orange); outline-offset: 2px; }
 .rule-feedback { min-height: 1.4em; font-size: 15px; font-weight: 700; color: var(--ink-2); }
 .rule-feedback:empty { display: none; }
-/* Schutz-Standard (Einstellungen, bei den Firmenregeln der ganzen Firma zwischen Regeln und Vollmacht): eine Aussage als Satz, darunter die Pakete,
+/* Schutz-Standard (Einstellungen, bei den Firmenregeln der ganzen Firma unter den Regeln): eine Aussage als Satz, darunter die Pakete,
    alle gleich gewichtet (auch "Kein Extra-Schutz"). Haarlinien statt Karten in der Karte. Der gewählte Firmenstandard ist schwarz wie jede Auswahl.
    Wie die Pakete in der Spalte der Einstellungen stehen (als Zeilen), regelt der Block "Chef und Einstellungen: ein Ort" am Ende. */
 .protect-slot { margin-top: 20px; }
@@ -1178,43 +1178,6 @@ button { font: inherit; color: inherit; }
 .limit-foot { margin: 0; color: var(--ink-3); font-size: 13px; line-height: 1.45; }
 .limit-mirror:empty, .limit-foot:empty { display: none; }
 
-/* ---------- Vollmacht mit Deckel (Einstellungen, bei den Firmenregeln der ganzen Firma) ---------- */
-/* Eine Karte, durch Haarlinien geteilt: Schalter, die zwei Beträge, die Wirkung als Satz, der Pegel.
-   Der Schalter ist an schwarz wie jeder Schalter, Orange trägt nur der Live-Punkt neben "Erteilt". */
-.mandate-slot:empty { display: none; }
-.live-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); }
-.mandate-switch { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 20px; align-items: center; width: 100%; padding: 12px 16px 16px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background-color .12s ease-out; }
-.mandate-switch:hover { background: var(--ground); }
-.mandate-switch:focus-visible { outline-offset: -3px; border-radius: 10px; }
-.mandate-switch .row-title { display: block; font-size: 17px; }
-.mandate-switch .row-sub { display: block; margin-top: 3px; max-width: 62ch; color: var(--ink-2); font-size: 15px; line-height: 1.45; text-wrap: pretty; }
-.mandate-switch:active .switch::after { width: 24px; }
-.mandate-switch[aria-checked="true"] .switch { background: var(--black); }
-.mandate-switch[aria-checked="true"] .switch::after { transform: translateX(18px); }
-.mandate-switch[aria-checked="true"]:active .switch::after { transform: translateX(14px); }
-.mandate-caps { display: flex; flex-wrap: wrap; gap: 12px 32px; padding: 14px 16px; border-top: 1px solid var(--line); }
-.mandate-cap { display: inline-flex; align-items: center; gap: 12px; font-size: 15px; font-weight: 700; }
-.mandate-cap input { width: 84px; }
-.mandate-live { display: grid; gap: 6px; padding: 16px 16px 18px; border-top: 1px solid var(--line); }
-.mandate-effect { max-width: 58ch; font-size: 17px; font-weight: 700; line-height: 1.35; letter-spacing: -.005em; text-wrap: balance; }
-.mandate-rest { max-width: 68ch; color: var(--ink-2); font-size: 15px; line-height: 1.45; text-wrap: pretty; }
-.mandate-level { display: grid; gap: 8px; margin-top: 14px; }
-.mandate-level-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
-.mandate-level-label { font-size: 15px; font-weight: 700; }
-.mandate-level-num { color: var(--ink-2); font-size: 15px; white-space: nowrap; }
-.mandate-level-num b { margin-right: 3px; color: var(--ink); font-family: var(--display); font-weight: 900; font-stretch: condensed; font-size: 24px; line-height: 1; letter-spacing: .012em; }
-.meter { position: relative; height: 8px; overflow: hidden; border-radius: var(--pill); background: var(--line); }
-.meter i { position: absolute; inset: 0; border-radius: var(--pill); background: var(--ink); transform: translateX(calc((var(--fill, 0) - 1) * 100%)); transition: transform .6s var(--out); }
-.mandate-level-sub { max-width: 78ch; color: var(--ink-3); font-size: 13px; line-height: 1.45; text-wrap: pretty; }
-.mandate-note { margin-top: 8px; font-size: 15px; font-weight: 700; line-height: 1.4; }
-.mandate-note:empty { display: none; }
-/* Der Stand der Vollmacht in der Chef-Ansicht steht in der Zeile "Deine Vorgaben" (.standing, Block "Chef und Einstellungen: ein Ort") */
-@media (max-width: 640px) {
-  .mandate-cap { flex: 1 1 100%; justify-content: space-between; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .meter i { transition: none; }
-}
 
 /* ---------- Einstellungen: Konnektoren ---------- */
 .roles.is-away::before { opacity: 0; }
@@ -1697,7 +1660,7 @@ button { font: inherit; color: inherit; }
 @media (prefers-reduced-motion: reduce) { .workspace, .rail-toggle svg { transition: none; } }
 
 /* ---------- Chef und Einstellungen: ein Ort ----------
-   Die Chef-Ansicht ist eine Arbeitsliste (offen, dann entschieden). Alles Stehende (Regeln, Schutz-Standard, Vollmacht) liegt bei den
+   Die Chef-Ansicht ist eine Arbeitsliste (offen, dann entschieden). Alles Stehende (Regeln, Schutz-Standard) liegt bei den
    Firmenregeln in den Einstellungen und erscheint beim Chef nur als Zeile "Deine Vorgaben" mit Sprung an die richtige Stelle.
    In den Einstellungen gibt es keine orange Fläche: gewählt ist schwarz, Orange bleibt dem Freigeben und dem Live-Punkt. */
 
@@ -1739,9 +1702,9 @@ button { font: inherit; color: inherit; }
 .settings-nav .settings-crumb { padding-bottom: 4px; }
 
 /* Abschnitte der Firmenregeln: jeder mit demselben Kopf (Bereichstitel links, Stand rechts) über genau einer Karte.
-   Regeln, Schutz-Standard, Vollmacht. Mehr Abstand über dem Kopf als darunter, damit Kopf und Karte zusammengehören. */
+   Regeln, Schutz-Standard. Mehr Abstand über dem Kopf als darunter, damit Kopf und Karte zusammengehören. */
 .rules-sec { display: grid; gap: 12px; min-width: 0; scroll-margin-top: 24px; }
-.rules-main > .rules-sec, .rules-main > .mandate-slot { margin-top: 16px; }
+.rules-main > .rules-sec { margin-top: 16px; }
 .rules-main > .rules-head + .rules-sec { margin-top: 8px; }
 .sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 0 2px; }
 .sec-head h3 { font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase; font-size: 20px; line-height: 1; letter-spacing: .04em; }
@@ -1749,8 +1712,7 @@ button { font: inherit; color: inherit; }
 .sec-head h3:focus-visible { outline: 2px solid var(--orange); outline-offset: 4px; }
 .sec-meta { display: inline-flex; align-items: center; gap: 7px; color: var(--ink-2); font-size: 13px; font-weight: 700; white-space: nowrap; }
 .sec-meta:empty { display: none; }
-.mandate.is-on .sec-meta { color: var(--ink); }
-/* Aussage einer Karte: ein Satz in 17, darunter die Erklärung in 15. Gleich bei Schutz-Standard, Vollmacht und im leeren Zustand. */
+/* Aussage einer Karte: ein Satz in 17, darunter die Erklärung in 15. Gleich bei Schutz-Standard und im leeren Zustand. */
 .sec-lead { display: grid; gap: 6px; padding: 16px 16px 18px; }
 .sec-claim { max-width: 58ch; font-size: 17px; font-weight: 700; line-height: 1.35; letter-spacing: -.005em; text-wrap: balance; }
 .sec-rest { max-width: 68ch; color: var(--ink-2); font-size: 15px; line-height: 1.45; text-wrap: pretty; }
@@ -1783,7 +1745,6 @@ button { font: inherit; color: inherit; }
   .rules-sec .protect-opt { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto; }
   .rules-sec .protect-pick { grid-area: 3 / 1 / 4 / 3; justify-self: start; margin-top: 10px; }
 }
-.rules-sec .mandate-switch { padding-top: 16px; }
 .rule-row.is-leaving { opacity: .45; transition: opacity .15s ease-out; }
 
 /* Meine Gewohnheiten: dieselbe Zeile wie eine Firmenregel (Zeichen, Text, Wirkung, Kreuz) */

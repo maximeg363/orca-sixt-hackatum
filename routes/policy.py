@@ -1,4 +1,4 @@
-"""Firmenregeln des Chefs: Regeln (einzeln, als Satz, per PDF), Schutz-Standard, Vollmacht, Limit-Spiegel."""
+"""Firmenregeln des Chefs: Regeln (einzeln, als Satz, per PDF), Schutz-Standard, Limit-Spiegel."""
 
 from fastapi import APIRouter, Body, HTTPException, Request
 
@@ -86,19 +86,6 @@ def set_protection(body: dict = Body(...)):
         return cases.set_protection_level(str(body.get("level")))
     except ValueError as err:
         raise HTTPException(400, str(err))
-
-
-@router.get("/api/mandate")
-def get_mandate():
-    """Vollmacht: { on, per_trip, per_month, used, covered, covered_total, open, booked_by_orca }"""
-    return cases.mandate()
-
-
-@router.post("/api/mandate")
-def post_mandate(body: dict = Body(...)):
-    """Body: { on?, per_trip?, per_month? }. Mit Vollmacht reserviert Orca regelkonforme Fahrten im Rahmen selbst."""
-    num = lambda k: float(body[k]) if isinstance(body.get(k), (int, float)) else None
-    return cases.set_mandate(body.get("on") if isinstance(body.get("on"), bool) else None, num("per_trip"), num("per_month"))
 
 
 @router.get("/api/limit-preview")
