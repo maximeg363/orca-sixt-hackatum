@@ -314,9 +314,9 @@ const W = {
       <div class="policy-top">${I.alert(20)}<span><b>${esc(w.offer.title)}: ${esc(w.reason)}</b>${esc(w.rule)}</span></div>
       ${w.alternative ? `<div class="policy-alt"><span class="policy-car${w.alternative.image ? '' : ' is-noimg'}">${w.alternative.image ? `<img src="${esc(w.alternative.image)}" alt="">` : I.car(28)}</span><span class="row-main"><span class="row-title">${esc(w.alternative.title)}</span><span class="row-sub">${eur.format(w.alternative.price_total)} gesamt${w.saving > 0 ? `, spart ${eur.format(w.saving)}` : ''}</span></span><button type="button" class="w-action" ${act({ type: 'select_offer', offer_id: w.alternative.id }, `Lieber ${w.alternative.title}`)}>Stattdessen nehmen</button></div>` : ''}
     </div>`,
-  status: (w) => {
+  status: (w, d) => {
     // "Freigabe läuft" bekommt kein eigenes Widget: Der Satz darüber und der Verlauf unten rechts sagen es schon.
-    const t = { approved: ['Reserviert', `Reservierung ${w.reservation} (Testbuchung, simuliert)`, I.check(20)], declined: ['Abgelehnt', `Entschieden von ${w.approver}`, I.x(20)] }[w.state];
+    const t = { approved: ['Reserviert', `Reservierung ${w.reservation} (${(w.real ?? d?.approval?.real) === true ? 'Testreservierung bei SIXT, Stage' : 'Testbuchung, simuliert'})`, I.check(20)], declined: ['Abgelehnt', `Entschieden von ${w.approver}`, I.x(20)] }[w.state];
     if (!t) return '';
     return `<div class="widget w-status is-${w.state}"><span class="status-ico">${t[2]}</span><span class="status-main"><b>${t[0]}</b><span>${esc(t[1])}</span></span></div>`;
   },
@@ -612,6 +612,84 @@ function priceParts(b) {
 
 const checkHtml = (b, text, extra = '') => `<div class="check${b.check.compliant ? '' : ' is-over'}">${b.check.compliant ? I.check(16) : I.alert(16)}<span>${esc(b.check.compliant ? 'Passt zu den Firmenregeln' : text)}</span>${extra}</div>`;
 
+// ---------- Abholpass (rechts, sobald die Fahrt freigegeben ist) ----------
+// Die Spalte wechselt vom Konfigurator zur Karte für den Reisetag: wann, wo, welche Nummer, was gilt.
+// Alle Zeiten kommen aus dem Plan der Buchung und laufen gegen die Uhr des Geräts. Einen Live-Status vom Fahrzeug gibt es nicht.
+const eurFlat = (v) => (Number.isInteger(Number(v)) ? `${Number(v)} €` : eur.format(v));
+function until(iso, now) {
+  const t = date(iso);
+  const min = Math.round((t - now) / 60000);
+  if (min < 60) return `in ${Math.max(min, 1)} Min`;
+  if (min < 48 * 60) return `in ${Math.round(min / 60)} Std`;
+  return `in ${Math.round((new Date(t).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 864e5)} Tagen`;
+}
+// Vor der Abholung zählt der Pass zur Abholung, unterwegs zur Rückgabe.
+function passClock(b, now = new Date()) {
+  if (now < date(b.pickup)) return { what: 'Abholung', rest: until(b.pickup, now), plan: `Laut Plan: ${when(b.pickup)}` };
+  if (now < date(b.return)) return { what: 'Rückgabe', rest: until(b.return, now), plan: `Laut Plan: ${when(b.return)}` };
+  return { what: 'Fahrt', rest: 'beendet', plan: `Rückgabe laut Plan: ${when(b.return)}` };
+}
+// SIXT liefert die Adresse als "Straße, Ort, PLZ, Land": im Pass steht sie als "Straße, PLZ Ort".
+function postal(address) {
+  const p = String(address || '').split(',').map((x) => x.trim()).filter(Boolean);
+  return p.length >= 3 && /^\d{4,5}$/.test(p[2]) ? `${p[0]}, ${p[2]} ${p[1]}` : p.join(', ');
+}
+// Selbstbeteiligung als Antwort auf "Im Schadensfall zahlst du": aus "Selbstbeteiligung: bis 1.100,00 €" wird "bis 1.100,00 €".
+const riskText = (t) => (/keine selbstbeteiligung/i.test(t || '') ? 'nichts' : String(t || '').replace(/^Selbstbeteiligung:?\s*/i, ''));
+const ROUTE = svg('<path d="M6 19V9a3.500 3.500 0 0 1 3.500-3.500H18"/><path d="m14.500 2 3.500 3.500-3.500 3.500"/><circle cx="6" cy="20" r="1.600"/>', 15, 2.2);
+const BRING = svg('<rect x="3" y="5.500" width="18" height="13" rx="2.500"/><circle cx="8.500" cy="11" r="2"/><path d="M5.500 16c.500-1.500 1.600-2.200 3-2.200s2.500.700 3 2.200M14.500 10h4M14.500 13.500h3"/>', 16);
+
+// fresh: die Freigabe kam eben an (der Pass baut sich einmal auf). newAdj: so viele Änderungen am Ende der Liste sind neu und leuchten kurz.
+function passHtml(d, fresh = false, newAdj = 0) {
+  const b = d.booking;
+  const a = d.approval || {};
+  const s = b.station || {};
+  const c = passClock(b);
+  const km = b.mileage_info;
+  const prot = b.protection_info || {};
+  const risk = riskText(prot.text);
+  const days = `${b.days} ${b.days === 1 ? 'Tag' : 'Tage'}`;
+  const route = Number.isFinite(s.lat) && Number.isFinite(s.lon) ? `https://www.openstreetmap.org/?mlat=${s.lat}&mlon=${s.lon}#map=16/${s.lat}/${s.lon}` : '';
+  const row = (icon, label, value, cls = '') => `<div${cls ? ` class="${cls}"` : ''}><dt>${icon}${label}</dt><dd>${value}</dd></div>`;
+  const adj = d.adjustments || [];
+  // Änderungen nach der Freigabe, die im Spielraum lagen: Text und Betrag, ohne neue Freigabe.
+  const within = d.tolerance != null ? `Spielraum ${esc(eurFlat(d.tolerance))}` : '';
+  const changes = adj.length ? `<div class="pass-adj">
+      <p class="pass-adj-head">${I.check(15, 3)}<b>Unterwegs geändert, im Spielraum</b>${within ? `<span class="num">${within}</span>` : ''}</p>
+      <ul>${adj.map((x, i) => `<li${i >= adj.length - newAdj ? ' class="is-new"' : ''}><span>${esc(x.text)}</span>${x.delta != null ? `<b class="num">${esc(deltaText(Number(x.delta)))}</b>` : ''}</li>`).join('')}</ul>
+    </div>` : '';
+  return `<div class="pass${fresh ? ' is-fresh' : ''}">
+    <div class="pass-when"><h2 class="pass-count" id="pass-count">${esc(`${c.what} ${c.rest}`)}</h2><p class="pass-plan num" id="pass-plan">${esc(c.plan)}</p></div>
+    <div class="pass-station">
+      <span class="row-ico">${stationIcon(s.type)}</span>
+      <p><b>${esc(s.title || '')}</b>${s.address ? `<span>${esc(postal(s.address))}</span>` : ''}${s.hours_text ? `<span class="num">${esc(s.hours_text)}</span>` : ''}</p>
+      ${route ? `<a class="pass-route" href="${esc(route)}" target="_blank" rel="noopener">${ROUTE}Route zur Station</a>` : ''}
+    </div>
+    <div class="pass-res"><b class="pass-no num">${esc(a.reservation || 'Nummer folgt')}</b><span>${a.real === true ? 'Testreservierung bei SIXT (Stage)' : a.reservation ? 'Simulierte Nummer' : 'Reservierungsnummer wird noch vergeben'}</span></div>
+    <dl class="pass-rows">
+      ${row(I.tag(15), 'Vereinbarter Preis', `${eur.format(b.price_total)}<small>${esc(days)}</small>`)}
+      ${km ? row(ICO.road, 'Kilometer', `${esc(km.title)}${km.included_km != null && !km.price_total ? '<small>inklusive</small>' : ''}`) : ''}
+      ${row(I.back(15), 'Rückgabe spätestens', whenHtml(b.return))}
+      ${risk || prot.title ? row(I.shield(15), 'Im Schadensfall zahlst du', `${esc(risk || prot.title)}${risk && prot.title ? `<small>${esc(prot.title)}</small>` : ''}`, 'pass-risk') : ''}
+    </dl>
+    ${changes}
+    <p class="pass-bring">${BRING}<span><b>Mitbringen:</b> Führerschein, Ausweis, Kreditkarte<small>Allgemeiner Hinweis für jede Anmietung. Bezahlt wird bei der Abholung.</small></span></p>
+  </div>`;
+}
+
+// Die Uhr im Pass läuft weiter, auch wenn sich an der Buchung nichts ändert.
+setInterval(() => {
+  const d = state.detail;
+  if (d?.status !== 'approved' || !d.booking || !$('pass-count')) return;
+  const c = passClock(d.booking);
+  const head = `${c.what} ${c.rest}`;
+  if ($('pass-count').textContent !== head) $('pass-count').textContent = head;
+  if ($('pass-plan').textContent !== c.plan) $('pass-plan').textContent = c.plan;
+  const peek = $('pass-peek');
+  if (peek && peek.dataset.at !== head) peek.outerHTML = passPeek(c);
+}, 20000);
+const passPeek = (c) => `<p class="pass-peek" id="pass-peek" data-at="${esc(`${c.what} ${c.rest}`)}"><span>${esc(c.what)}</span><b class="num">${esc(c.rest)}</b></p>`;
+
 // Fuß der Buchung: Regelstatus, offene Punkte, Preis und der Knopf. Nach dem Buchen die Strecke Gebucht, Freigabe, Reserviert.
 function bookingFoot(d, prev = null) {
   const b = d.booking;
@@ -627,6 +705,12 @@ function bookingFoot(d, prev = null) {
     const ok = d.status === 'approved';
     const fresh = prev && prev.status !== d.status ? (prev.status === 'pending' ? ' is-fresh from-half' : ' is-fresh') : '';
     const isNew = (i) => (fresh && (prev.status === 'pending' ? i > 0 : i === 0) ? ' is-new' : '');
+    // Freigegeben: die Spalte ist jetzt der Abholpass (passHtml). Die drei Schritte bleiben als eine kompakte Zeile stehen.
+    if (ok) {
+      return `${peek}${passPeek(passClock(b))}<ol class="steps is-approved is-compact${fresh}" aria-label="Stand der Buchung">
+      ${['Gebucht', 'Freigegeben', 'Reserviert'].map((t, i) => `<li class="is-done${i === 2 ? ' is-goal' : ''}${isNew(i)}"><i>${I.check(11, 3.4)}</i><span>${t}</span></li>`).join('')}
+    </ol>`;
+    }
     return `${head}${total}<ol class="steps${ok ? ' is-approved' : ''}${fresh}">
       <li class="is-done${isNew(0)}"><i>${I.check(14, 3)}</i><span>Gebucht</span></li>
       <li class="${ok ? 'is-done' : 'is-now'}${ok ? isNew(1) : ''}"><i>${ok ? I.check(14, 3) : SPIN}</i><span>${ok ? 'Freigegeben' : 'Freigabe läuft'}</span></li>
@@ -655,7 +739,7 @@ function renderBooking(force = false) {
     const failed = d?.status === 'error';
     const draft = d?.status === 'draft';
     tween(null);
-    el.classList.remove('is-open');
+    el.classList.remove('is-open', 'is-pass');
     el.innerHTML = `<div class="b-detail"><div class="stage"><div class="stage-empty">${failed || draft ? '' : SPIN}<span>${failed ? 'Kein Angebot geladen' : draft ? 'Sobald Ziel, Tag und Uhrzeit stehen, baut Orca hier deine Buchung' : 'Dein Vorschlag wird gebaut'}</span></div></div><div class="b-scroll"><div class="facts">${'<div class="fact"><div class="skeleton"></div><div class="skeleton"></div></div>'.repeat(4)}</div></div></div>`;
     state.shown = null;
     return;
@@ -663,7 +747,7 @@ function renderBooking(force = false) {
   const b = d.booking;
   const o = b.offer;
   const prev = state.shown && state.shown.id === d.id && $('stage-cars') ? state.shown : null;
-  const key = JSON.stringify([d.seq, d.status, b, d.approval]);
+  const key = JSON.stringify([d.seq, d.status, b, d.approval, d.adjustments, d.tolerance]);
   if (prev && prev.key === key && !force) return;
   const flash = prev && prev.seq !== d.seq ? new Set(b.changed) : new Set();
   const changed = (...keys) => (keys.some((k) => flash.has(k)) ? ' is-changed' : '');
@@ -676,10 +760,13 @@ function renderBooking(force = false) {
   $('stage-head').outerHTML = `<div class="stage-head${fresh}" id="stage-head"><div class="stage-name">${esc(o ? o.title : 'Kein Angebot')}</div><div class="stage-sub">${esc(subtitle(o))}</div></div>`;
   $('stage-foot').outerHTML = `<div class="stage-foot${fresh}" id="stage-foot">${o ? `<div class="stage-price"><b>${eur.format(b.price_day)}</b><span>/ Tag</span></div><div class="stage-specs">${specsHtml(o)}</div>` : ''}</div>`;
   swapCar(o, !prev || swap);
-  $('b-body').innerHTML = factsHtml(b, changed);
+  const pass = d.status === 'approved'; // freigegeben: Abholpass statt Konfigurator
+  el.classList.toggle('is-pass', pass);
+  const adjN = (d.adjustments || []).length;
+  $('b-body').innerHTML = pass ? passHtml(d, Boolean(prev && prev.status !== 'approved'), prev?.status === 'approved' ? adjN - prev.adj : 0) : factsHtml(b, changed);
   $('b-foot').innerHTML = bookingFoot(d, prev);
   if (prev) tween($('total'), prev.total, b.price_total);
-  state.shown = { id: d.id, key, seq: d.seq, offer: o?.id, total: b.price_total, can: b.can_checkout, status: d.status };
+  state.shown = { id: d.id, key, seq: d.seq, offer: o?.id, total: b.price_total, can: b.can_checkout, status: d.status, adj: adjN };
 }
 
 // ---------- Ablauf ----------

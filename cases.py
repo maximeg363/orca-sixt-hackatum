@@ -2424,6 +2424,88 @@ def reset():
         MANDATE["used"] = 0.0
 
 
+# ---------- Entscheidungs-Stapel: die offenen Grundfragen aller Fahrten auf einmal ----------
+# Statt jede Fahrt einzeln zu öffnen, bekommt die Reisende einen Stapel mit genau den Fragen, die Orca nicht selbst
+# entscheiden darf. Der Stapel liest nur: beantwortet wird über die vorhandenen Aktionen (act), gebucht über checkout.
+
+def _stack_cases(ids=None) -> list[dict]:
+    """Fahrten mit fertigem Vorschlag in Reihenfolge der Termine. ids: Termine aus dem Kalender, Ad-hoc-Fahrten zählen immer."""
+    return sorted((c for c in list(CASES.values()) if c.get("booking") and c["status"] == "open"
+                   and (ids is None or c["id"] in ids or c.get("adhoc"))), key=lambda c: c["event"]["start"])
+
+
+def _decision_text(c: dict, q: dict, rec: dict | None) -> tuple[str, str]:
+    """Für die Karte im Stapel: die Lage in einem Satz und Orcas Empfehlung als eigener Satz (leer, wenn es keine gibt)."""
+    b, e, key = c["booking"], c["event"], q["key"]
+    would = ""
+    a = (rec or {}).get("action") or {}
+    if a.get("type") == "set_times" and (a.get("return") or a.get("pickup")):
+        d = _dt(a.get("return") or a["pickup"])
+        day = "am Vorabend" if rec["label"].startswith("Am Vorabend") else WEEKDAYS[d.weekday()].capitalize()
+        would = f"Ich würde {day} um {d:%H:%M} {'zurückgeben' if a.get('return') else 'abholen'}."
+    try:
+        drive = _drive(c)
+        if key == "merge":
+            m = c["merge"]
+            return f"Am selben Tag steht noch {m['title']} um {_dt(m['start']):%H:%M} an.", "Ich würde den Wagen dafür gleich behalten."
+        if key == "pickup_late":
+            pick = _dt(b["pickup"])
+            return (f"Mit Abholung um {pick:%H:%M} wärst du erst gegen {pick + timedelta(minutes=drive):%H:%M} da, "
+                    f"der Termin beginnt um {_dt(e['start']):%H:%M}."), would
+        if key == "return_early":
+            m, end, ret = c.get("merge"), _dt(e["end"]), _dt(b["return"])
+            if m and m["state"] == "yes":
+                end = max(end, _dt(m["end"]))
+            w = _window(b["station"], ret)
+            head = f"Die Station schließt um {ret:%H:%M}" if w and ret.strftime("%H:%M") >= _hm(w[1]) else f"Die Rückgabe steht auf {ret:%H:%M}"
+            return f"{head}, zurück bist du erst gegen {end + timedelta(minutes=drive):%H:%M}.", would
+    except (KeyError, TypeError, ValueError):
+        pass  # unerwartete Daten: der Fragetext aus dem Chat trägt auch
+    plain = re.sub(r"\*\*(.+?)\*\*", r"\1", q["text"])
+    return (plain.split("?")[0] + "?" if "?" in plain else plain), would
+
+
+def decisions(ids=None) -> dict:
+    """Offene Grundfragen aller Fahrten in Reihenfolge der Termine, je mit Antwortmöglichkeiten und Orcas Empfehlung.
+    Dazu: wie viele Fahrten danach buchbar sind (trips, total) und welche es jetzt schon sind (ready)."""
+    out, after, ready = [], [], []
+    for c in _stack_cases(ids):
+        b, qs = c["booking"], c.get("questions") or []
+        o = b.get("offer")
+        if not o:
+            continue  # ohne Angebot gibt es nichts zu buchen: das klärt der Chat der Fahrt
+        after.append(c)
+        if b.get("can_checkout"):
+            ready.append(c)
+        for q in qs:
+            # Empfehlung: die erste Antwort, die wirklich entscheidet. "show" öffnet nur eine Auswahl im Chat der Fahrt.
+            opts = [{"label": ch["label"], "action": ch["action"], "chat": ch["action"].get("type") == "show"} for ch in q["chips"]]
+            rec = next((i for i, x in enumerate(opts) if not x["chat"]), 0)
+            text, advice = _decision_text(c, q, opts[rec] if opts else None)
+            out.append({"case_id": c["id"], "title": c["event"]["title"], "start": c["event"]["start"], "all_day": c["event"].get("all_day", False),
+                        "location": c["event"].get("location"), "car": o["title"], "image": o.get("image"), "price_total": b["price_total"],
+                        "key": q["key"], "label": q["label"], "text": text, "advice": advice, "question": q["text"],
+                        "options": opts, "recommended": rec})
+    total = lambda cs: round(sum(c["booking"]["price_total"] for c in cs), 2)  # noqa: E731
+    return {"decisions": out, "trips": len(after), "total": total(after),
+            "ready": {"count": len(ready), "total": total(ready), "cases": [summary(c) for c in ready]},
+            "preparing": sum(1 for c in list(CASES.values()) if c["status"] == "preparing" and (ids is None or c["id"] in ids or c.get("adhoc")))}
+
+
+def checkout_all(ids=None) -> list[dict]:
+    """Bucht alle fertigen Fahrten (Status open, can_checkout) über checkout, in Reihenfolge der Termine."""
+    done = []
+    for c in _stack_cases(ids):
+        if not c["booking"].get("can_checkout"):
+            continue
+        try:
+            checkout(c)
+        except ValueError:
+            continue  # inzwischen gebucht oder wieder offen: diese Fahrt bleibt, wie sie ist
+        done.append(c)
+    return done
+
+
 # ---------- Nachfrage-Vorschau für SIXT ----------
 # Was SIXT von den Firmen-Agenten sieht, bevor gebucht ist: je Fahrt nur Firma, Station, Zeitraum, Fahrzeugklasse,
 # Zustand und Wert. Keine Namen von Personen, keine Termintitel, keine Kostenstellen.

@@ -89,6 +89,17 @@ export const deleteRule = (id) => json(`/api/rules/${encodeURIComponent(id)}`, {
 export const uploadRulesPdf = (scope, file) => json(`/api/rules/pdf?scope=${encodeURIComponent(scope)}&name=${encodeURIComponent(file.name)}`,
   { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: file });
 
+// ---------- Schutz-Entscheid (Chef) ----------
+// Firmenstandard für das Schutzpaket: { trips, days, uncovered, current: 'none' | 'basic' | 'smart' | 'all',
+//   options: [{ key, title, text (Selbstbeteiligung), per_day (Schnitt über die anstehenden Fahrten), total (Summe über alle anstehenden Miettage) }], approver, real }.
+// loadProtection liefert null, solange es den Endpunkt noch nicht gibt (404): die Oberfläche zeigt die Karte dann nicht.
+export const loadProtection = () => json('/api/protection').catch((err) => {
+  if (err.status === 404) return null;
+  throw err;
+});
+// Setzt den Firmenstandard und wendet ihn auf alle offenen Fahrten an. Antwort wie loadProtection.
+export const setProtection = (level) => post('/api/protection', { level });
+
 // Welche Status brauchen noch etwas von der Reisenden?
 export const isActive = (c) => c.status === 'open' || c.status === 'declined';
 

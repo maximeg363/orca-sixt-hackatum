@@ -552,6 +552,32 @@ def demo_reset():
     return {"ok": True}
 
 
+# ---------- Entscheidungs-Stapel: offene Grundfragen aller Fahrten auf einmal ----------
+
+def current_ids(request: Request) -> set | None:
+    """Termine aus dem Kalender, wie /api/cases sie zeigt. Ohne Kalender zählen die Cases, die es schon gibt."""
+    try:
+        _, evs = fetch_events(request)
+    except (HTTPException, httpx.HTTPError):
+        return None
+    cases.ensure(evs)
+    return {e["id"] for e in evs}
+
+
+@app.get("/api/decisions")
+def list_decisions(request: Request):
+    """Die Fragen, die Orca nicht selbst entscheiden darf, quer über alle Fahrten. Beantwortet wird über /api/cases/{id}/messages."""
+    return cases.decisions(current_ids(request))
+
+
+@app.post("/api/checkout-all")
+def checkout_all(request: Request):
+    """Bucht alle fertigen Fahrten (Status open, can_checkout) auf einmal. Antwort: die gebuchten Fahrten."""
+    done = cases.checkout_all(current_ids(request))
+    return {"booked": [cases.summary(c) for c in done], "count": len(done),
+            "total": round(sum(c["booking"]["price_total"] for c in done), 2)}
+
+
 # ---------- Nachfrage-Vorschau (Sicht von SIXT) ----------
 
 @app.get("/api/demand")

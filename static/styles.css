@@ -629,6 +629,86 @@ button { font: inherit; color: inherit; }
 .steps li.is-new i { animation: pop .5s var(--out) both; }
 .steps li.is-new + li.is-new i { animation-delay: .28s; }
 
+/* Abholpass: sobald die Fahrt freigegeben ist, wird die Spalte zur Karte für den Reisetag. In zwei Sekunden lesbar: wann, wo, welche Nummer.
+   Die Bühne bleibt. Darunter die Zeit bis zur Abholung, die Station, die Reservierungsnummer auf einem getönten Band, dann was vereinbart ist.
+   Die drei Schritte stehen als eine Zeile im Fuß. Zeiten sind Plan, kein Live-Status: das sagt die Zeile unter der Zahl. */
+.pass { display: grid; grid-template-columns: minmax(0, 1fr); }
+.pass-when { padding: 18px 20px 0; }
+.pass-count { font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase; font-size: 40px; line-height: .96; letter-spacing: .008em; font-variant-numeric: tabular-nums; text-wrap: balance; }
+.pass-plan { margin-top: 6px; color: var(--ink-2); font-size: 15px; line-height: 1.35; }
+.pass-station { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 0 12px; align-items: start; padding: 16px 20px 18px; }
+.pass-station p { display: grid; gap: 1px; color: var(--ink-2); font-size: 13px; line-height: 1.4; }
+.pass-station p b { color: var(--ink); font-size: 15px; line-height: 1.3; }
+.pass-route { grid-column: 2; justify-self: start; display: inline-flex; align-items: center; gap: 7px; min-height: 32px; margin-top: 8px; padding: 0 14px 0 11px; border-radius: var(--pill); background: var(--ground); color: var(--ink); font-size: 15px; font-weight: 700; text-decoration: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background-color .15s ease-out, transform .12s ease-out; }
+.pass-route:hover { background: var(--line); }
+.pass-route:active { transform: scale(.96); }
+.pass-route:focus-visible { border-radius: var(--pill); }
+/* Die Nummer ist das, was am Schalter gebraucht wird: groß, in der Display-Schrift, mit ehrlicher Herkunft darunter */
+.pass-res { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 5px 16px; padding: 14px 20px 12px; background: var(--ground); border-block: 1px solid var(--line); }
+.pass-no { font-family: var(--display); font-weight: 900; font-stretch: condensed; font-size: 34px; line-height: .9; letter-spacing: .03em; white-space: nowrap; user-select: all; }
+.pass-res span { color: var(--ink-2); font-size: 13px; line-height: 1.4; }
+.pass-rows { margin: 0; padding: 3px 20px; }
+.pass-rows div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 16px; padding: 9px 0; }
+.pass-rows div + div { border-top: 1px solid var(--line); }
+.pass-rows dt { display: flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 13px; line-height: 1.4; white-space: nowrap; }
+.pass-rows dt svg { color: var(--ink-3); }
+.pass-rows dd { margin: 0 0 0 auto; text-align: right; font-weight: 700; font-size: 15px; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.pass-rows dd small { margin-left: 7px; font-weight: 400; font-size: 13px; color: var(--ink-2); }
+.pass-rows dd > span { white-space: nowrap; }
+/* Nach der Freigabe geändert, aber im Spielraum: Auskunft mit Betrag, keine Aktion */
+.pass-adj { display: grid; gap: 3px; margin: 0 20px; padding: 10px 0 11px; border-top: 1px solid var(--line); }
+.pass-adj-head { display: flex; align-items: center; gap: 7px; color: var(--ok); font-size: 13px; line-height: 1.4; }
+.pass-adj-head span { margin-left: auto; color: var(--ink-2); white-space: nowrap; }
+.pass-adj ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.pass-adj li { position: relative; isolation: isolate; display: flex; align-items: baseline; justify-content: space-between; gap: 16px; font-size: 15px; line-height: 1.35; }
+.pass-adj li b { white-space: nowrap; }
+.pass-adj li.is-new::after { content: ""; position: absolute; inset: -3px -8px; z-index: -1; border-radius: var(--radius-sm); background: var(--orange-soft); animation: tint 2.4s ease-out both; }
+.pass-bring { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 10px; margin: 0 20px; padding: 11px 0 16px; border-top: 1px solid var(--line); font-size: 15px; line-height: 1.35; }
+.pass-bring svg { margin-top: 2px; color: var(--ink-3); }
+.pass-bring small { display: block; margin-top: 2px; color: var(--ink-3); font-size: 13px; line-height: 1.4; }
+.pass-peek { display: none; }
+.booking.is-pass .b-foot { padding-block: 13px 15px; }
+.steps.is-compact { display: flex; align-items: center; margin: 0; }
+.steps.is-compact::before, .steps.is-compact::after { content: none; }
+.steps.is-compact li { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.steps.is-compact li + li { flex: 1; }
+.steps.is-compact li + li::before { content: ""; flex: 1; min-width: 10px; height: 2px; margin-inline: 4px; border-radius: 1px; background: var(--ink); transform-origin: 0 50%; }
+.steps.is-compact i { flex: none; width: 18px; height: 18px; }
+.steps.is-compact.is-fresh li + li::before { animation: track .5s var(--out) both; }
+.steps.is-compact.is-fresh li:last-child::before, .steps.is-compact li.is-new + li.is-new i { animation-delay: .22s; }
+/* Die Freigabe kam eben an: der Pass baut sich einmal von oben nach unten auf */
+.pass.is-fresh > * { animation: stage-text .5s var(--out) both; }
+.pass.is-fresh > :nth-child(2) { animation-delay: .06s; }
+.pass.is-fresh > :nth-child(3) { animation-delay: .12s; }
+.pass.is-fresh > :nth-child(4) { animation-delay: .18s; }
+.pass.is-fresh > :nth-child(n + 5) { animation-delay: .24s; }
+@media (max-height: 800px), (max-width: 1240px) {
+  .pass-count { font-size: 34px; }
+}
+@media (max-height: 800px) {
+  .booking.is-pass .stage { min-height: 124px; }
+  .booking.is-pass .stage-foot { display: none; }
+  .pass-when { padding-top: 13px; }
+  .pass-plan { margin-top: 4px; }
+  .pass-station { padding-block: 11px 12px; }
+  .pass-route { min-height: 28px; margin-top: 6px; font-size: 13px; }
+  .pass-res { padding-block: 11px 9px; }
+  .pass-no { font-size: 30px; }
+  .pass-rows div { padding-block: 6px; }
+  .pass-adj { padding-block: 7px 8px; }
+  .pass-bring { padding-block: 8px 10px; }
+  .booking.is-pass .b-foot { padding-block: 10px 12px; }
+}
+@media (max-width: 960px) {
+  .pass-peek { display: grid; justify-items: end; gap: 1px; margin: 0; color: var(--ink-2); font-size: 13px; line-height: 1.2; }
+  .pass-peek b { color: var(--ink); font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase; font-size: 22px; line-height: 1; letter-spacing: .012em; white-space: nowrap; }
+  .booking.is-pass .b-foot { padding-block: 10px calc(10px + env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* Ohne Bewegung bleibt die Auskunft: die neue Änderung ist kurz getönt */
+  .pass-adj li.is-new::after { animation: tint 2.4s step-end both !important; animation-duration: 2.4s !important; }
+}
+
 /* ---------- Freigaben (Chef) ---------- */
 /* In zwei Sekunden lesbar: wer, wofür, wie viel, passt es zu den Regeln. Freigeben ist die eine orange Aktion. */
 .approvals { flex: 1; min-height: 0; overflow-y: auto; padding: 36px 24px 80px; }
