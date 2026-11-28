@@ -1,0 +1,23 @@
+{
+  "name": "Orca (hackaTUM 2026, SIXT)",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "postCreateCommand": "pip install --user -r requirements.txt",
+  "postStartCommand": "nohup python -m uvicorn app:app --host 0.0.0.0 --port 8000 > /tmp/orca.log 2>&1 &",
+  "containerEnv": {
+    "MOCK_CALENDAR": "1",
+    "SIXT_REAL_BOOKING": "0",
+    "ORCA_LIVE_RELOAD": "0"
+  },
+  "secrets": {
+    "LLM_GW_API_KEY": {
+      "description": "Key for the SIXT LLM gateway from the hackathon briefing. Without it Orca only answers with fixed rules."
+    },
+    "ORCA_ANTHROPIC_API_KEY": {
+      "description": "Optional: your own Anthropic key. Takes priority over the gateway."
+    }
+  },
+  "forwardPorts": [8000],
+  "portsAttributes": {
+    "8000": { "label": "Orca", "onAutoForward": "openBrowser" }
+  }
+}
