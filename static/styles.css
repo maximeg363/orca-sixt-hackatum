@@ -318,21 +318,26 @@ button { font: inherit; color: inherit; }
 .offer { position: relative; flex: none; width: 240px; height: 252px; scroll-snap-align: start; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; text-align: left; border: 0; padding: 0; border-radius: var(--radius); overflow: hidden; background: var(--black); background-image: var(--stage); color: var(--on-black); cursor: pointer; box-shadow: var(--shadow-1); transition: transform .16s var(--spring), box-shadow .2s ease-out; }
 .offer::before { content: ""; position: absolute; inset: 0; background: radial-gradient(70% 55% at 60% 52%, color-mix(in srgb, var(--on-black) 22%, transparent), transparent 70%); opacity: 0; transition: opacity .25s ease-out; pointer-events: none; }
 .offer::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 2px var(--on-black); opacity: 0; transition: opacity .15s ease-out; pointer-events: none; }
-.offer:hover, .offer[aria-pressed="true"] { box-shadow: 0 10px 18px -8px color-mix(in srgb, var(--black) 45%, transparent); }
-.offer:hover::before { opacity: 1; }
+.offer[aria-pressed="true"] { box-shadow: 0 10px 18px -8px color-mix(in srgb, var(--black) 45%, transparent); }
+@media (hover: hover) {
+  .offer:hover { transform: translateY(-4px); box-shadow: 0 22px 30px -16px rgb(0 0 0 / .6); }
+  .offer:hover::before { opacity: 1; }
+  .offer:hover:not([aria-pressed="true"])::after { opacity: .22; }
+  .offer:hover .offer-stage img { transform: scale(1.05) translateX(3%); }
+  .offer:hover .offer-price small, .offer:hover .offer-spec { color: var(--on-black); }
+}
 .offer:active { transform: scale(.97); }
 .offer:focus-visible { outline-offset: 3px; border-radius: var(--radius); }
 .offer-head { position: relative; display: grid; gap: 3px; min-width: 0; padding: 14px 16px 0; }
 .offer-name { font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase; font-size: 21px; line-height: 1.05; letter-spacing: .012em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.offer-spec { color: var(--on-black-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.offer-spec { color: var(--on-black-2); transition: color .2s ease-out; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .offer-flag { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
 .offer-stage { position: relative; display: grid; place-items: center; min-height: 0; margin-top: -10px; padding: 0 6px; color: var(--on-black-3); }
 .offer-stage img { width: 100%; height: 100%; object-fit: contain; scale: 1.2; filter: drop-shadow(0 12px 10px rgb(0 0 0 / .5)); transition: transform .4s var(--spring); }
-.offer:hover .offer-stage img { transform: scale(1.06) translateX(-2%); }
 .offer-foot { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; margin: 0 16px 14px; }
 .offer-price { display: flex; align-items: baseline; gap: 5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .offer-price b { font-family: var(--display); font-weight: 900; font-stretch: condensed; font-size: 22px; line-height: 1; letter-spacing: .012em; }
-.offer-price small { font-size: 13px; color: var(--on-black-2); }
+.offer-price small { font-size: 13px; color: var(--on-black-2); transition: color .2s ease-out; }
 .offer-delta { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--on-black-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .offer[aria-pressed="true"]::after { opacity: 1; }
 .offer[aria-pressed="true"] .offer-delta { padding: 3px 10px 3px 7px; border-radius: var(--pill); background: var(--on-black); color: var(--ink); font-weight: 700; }
@@ -1847,11 +1852,11 @@ button { font: inherit; color: inherit; }
    Gebucht grün, steht noch aus rot, Freigabe läuft neutral grau (sie muss nichts tun). Die gewählte Fahrt bleibt weiß, mit farbigem Rand. */
 .case[data-state] { box-shadow: inset 0 0 0 2px var(--state-line); background: var(--state-bg); }
 .case[data-state]:hover { background: var(--state-bg-hover); }
-.case[data-state="todo"] { --state-line: rgb(255 120 108 / .75); --state-bg: rgb(190 40 28 / .28); --state-bg-hover: rgb(190 40 28 / .38) }
+.case[data-state="todo"] { --state-line: rgb(255 154 87 / .32); --state-bg: rgb(255 95 0 / .06); --state-bg-hover: rgb(255 95 0 / .1) }
 .case[data-state="waiting"] { --state-line: rgb(255 255 255 / .28); --state-bg: rgb(255 255 255 / .06); --state-bg-hover: rgb(255 255 255 / .1) }
 .case[data-state="booked"] { --state-line: rgb(127 224 180 / .85); --state-bg: rgb(15 140 95 / .34); --state-bg-hover: rgb(15 140 95 / .44) }
 .case[data-state][aria-current="true"] { background: #fff; box-shadow: inset 0 0 0 3px var(--state-strong), 0 10px 28px rgb(0 0 0 / .4); }
-.case[data-state="todo"][aria-current="true"] { --state-strong: var(--danger); }
+.case[data-state="todo"][aria-current="true"] { --state-strong: color-mix(in srgb, var(--orange) 70%, transparent); }
 .case[data-state="waiting"][aria-current="true"] { --state-strong: var(--ink-3, #8a8a8a); }
 .case[data-state="booked"][aria-current="true"] { --state-strong: var(--ok); }
 .case[data-state] + .case::before, .case + .case[data-state]::before { opacity: 0; }

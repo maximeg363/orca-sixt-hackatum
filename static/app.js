@@ -1340,7 +1340,7 @@ function bookingFoot(d, prev = null) {
   const declined = d.status === 'declined' ? `<p class="b-note">${I.x(16)}<span>${esc(b.approver)} declined${d.approval?.comment ? `: ${esc(d.approval.comment)}` : '.'}</span></p>` : '';
   // Offene Punkte sperren den Knopf (oranger Punkt). Annahmen (booking.assumed) sperren nichts und stehen leise daneben: so gilt die Buchung gerade.
   // Die Kostenstelle als Annahme steht schon in den Fakten darüber. Ein Klick führt zu den Antwortknöpfen im Chat.
-  const soft = (b.assumed || []).filter((m) => m.key !== 'project');
+  const soft = []; // Annahmen (booking.assumed) stehen nicht mehr als Chips da, Wunsch des Nutzers
   const asks = n || soft.length ? `<div class="open-list">${b.missing.map((m) => `<button type="button" class="open-item" data-ask="${esc(m.key)}">${esc(m.label)}</button>`).join('')}${soft.map((m) => `<button type="button" class="open-item is-soft" data-ask="${esc(m.key)}" title="Not right? Click and Orca will ask in the chat">${esc(m.label)}</button>`).join('')}</div>` : '';
   // Der Knopf heißt immer nach der Aktion. Gesperrt trägt er ein Schloss, der Grund steht als offene Punkte direkt darüber.
   const label = d.status === 'declined' ? 'Request again' : b.check.compliant ? 'Book now' : 'Book and request approval';
@@ -2159,11 +2159,12 @@ function renderRulesMain() {
   const p = d.people.find((x) => x.id === state.person);
   const own = d.rules.filter((r) => r.scope === state.person);
   const isCompany = state.person === 'company';
+  const boss = state.role === 'markus'; // nur der Chef ändert Regeln, die Reisende sieht sie nur
   const budget = own.find((r) => r.kind === 'max_price_per_day');
   const base = d.rules.find((r) => r.scope === 'company' && r.kind === 'max_price_per_day'); // ohne eigenes Budget gilt das der Firma
-  const rows = own.filter((r) => r.kind !== 'max_price_per_day'); // das Budget steht nur am Regler darunter
+  const rows = boss ? own.filter((r) => r.kind !== 'max_price_per_day') : own; // beim Chef steht das Budget nur am Regler darunter
   const list = rows.length
-    ? `<ul class="rule-rows">${rows.map((r) => `<li class="rule-row${state.fresh.has(r.id) ? ' is-changed' : ''}"><span class="row-ico">${KIND_ICON[r.kind]()}</span><span><span class="rule-text">${esc(r.text)}</span>${r.kind === 'note' ? '<br><span class="row-sub">Note for Orca, not checked automatically</span>' : ''}</span><span class="rule-source">${esc(SOURCE[r.source] || '')}</span><button type="button" class="rule-del" data-del="${esc(r.id)}" aria-label="Remove rule: ${esc(r.text)}">${I.x(14)}</button></li>`).join('')}</ul>`
+    ? `<ul class="rule-rows">${rows.map((r) => `<li class="rule-row${state.fresh.has(r.id) ? ' is-changed' : ''}"><span class="row-ico">${KIND_ICON[r.kind]()}</span><span><span class="rule-text">${esc(r.text)}</span>${r.kind === 'note' ? '<br><span class="row-sub">Note for Orca, not checked automatically</span>' : ''}</span><span class="rule-source">${esc(SOURCE[r.source] || '')}</span>${boss ? `<button type="button" class="rule-del" data-del="${esc(r.id)}" aria-label="Remove rule: ${esc(r.text)}">${I.x(14)}</button>` : ''}</li>`).join('')}</ul>`
     : own.length ? '' : `<p class="rules-empty">${isCompany ? 'No company rules yet. Upload your travel policy or add the first rule.' : `Only the company rules apply to ${esc(p.name.split(' ')[0])}. Set here what is different for ${esc(p.name.split(' ')[0])}.`}</p>`;
   const eff = isCompany ? '' : `<section class="rules-sec" aria-labelledby="h-effective">${secHead('h-effective', 'What applies overall')}<div class="widget rules-card"><ul class="rule-list">${d.effective[state.person].map((l) => `<li>${I.check(16)}<span>${esc(l)}</span></li>`).join('')}</ul><p class="w-note">Company rules plus personal rules. Personal rules take priority.</p></div></section>`;
   // Reihenfolge für die ganze Firma: Regeln (Liste und Hinzufügen in einer Karte), Schutz-Standard, Vollmacht. Für eine Person: ihre Regeln, dann was insgesamt gilt.
@@ -2174,7 +2175,7 @@ function renderRulesMain() {
       ${secHead('h-rules-list', isCompany ? 'Rules' : 'Personal rules', own.length ? `${own.length} active` : '')}
       <div class="widget rules-card">
         ${list}
-        <div class="w-body add-rule">
+        ${boss ? `        <div class="w-body add-rule">
           <form class="budget-form" id="budget-form">
             <span class="budget-top"><label for="budget">Budget per day</label><output class="budget-val num" id="budget-val" for="budget">${budget ? esc(money(budget.value)) : base && !isCompany ? `${esc(money(base.value))} <small>company</small>` : 'No limit'}</output></span>
             <input id="budget" type="range" min="20" max="${Math.max(300, budget?.value || 0)}" step="5" value="${esc((budget || base)?.value ?? 90)}" aria-describedby="limit-mirror">
@@ -2194,20 +2195,21 @@ function renderRulesMain() {
           <span><b>Upload travel policy as PDF</b><br><span class="row-sub">Orca picks up the rental car rules from it. Drag the file here or click.</span></span>
           <input id="pdf" type="file" accept="application/pdf,.pdf" class="sr-only">
         </label>
+` : `<p class="w-note">Set by ${esc(d.approver)}. Only ${esc(d.approver.split(' ')[0])} can change these rules.</p>`}
         <p class="rule-feedback" id="rule-feedback" role="status">${esc(state.ruleNote)}</p>
       </div>
     </section>
     ${eff}
-    ${isCompany ? `${PROTECT_SLOT}${MANDATE_SLOT}` : ''}`;
+    ${isCompany && boss ? `${PROTECT_SLOT}${MANDATE_SLOT}` : ''}`;
   // Bewegung: mehrere neue Regeln (etwa aus dem PDF) erscheinen nacheinander statt alle auf einmal
   $('rules-main').querySelectorAll('.rule-row.is-changed').forEach((n, i) => n.style.setProperty('--k', Math.min(i, 8)));
   renderProtect(); // Schutz-Standard und Vollmacht: sofort aus dem letzten Stand, die Zahlen kommen frisch nach (geänderte Regeln ändern, was ohne Chef läuft)
   renderMandate();
-  if (isCompany) {
+  if (isCompany && boss) {
     refreshProtect();
     refreshMandate();
   }
-  askLimit(budget ? $('budget').value : '', 0); // Limit-Spiegel: für das gesetzte Budget, sonst für das heutige Firmenlimit
+  if (boss) askLimit(budget ? $('budget').value : '', 0); // Limit-Spiegel: für das gesetzte Budget, sonst für das heutige Firmenlimit
 }
 
 function renderRules() {
