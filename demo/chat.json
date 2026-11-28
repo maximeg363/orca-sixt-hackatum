@@ -1,0 +1,28 @@
+{
+  "_hinweis": "Demo-Daten für den Buchungs-Chat (cases.py). Orte: Stadtmitte als Koordinate für grobe Distanzen. Reichweiten: grobe Schätzwerte, keine Herstellerangaben. Schutzpreis: Demo-Wert.",
+  "approver_role": "Vertriebsleiter",
+  "employee_role": "Vertrieb",
+  "protection": [
+    {"id": "basis", "title": "Basisschutz", "text": "Haftungsbegrenzung mit Selbstbeteiligung", "per_day": 0},
+    {"id": "voll", "title": "Vollschutz", "text": "Ohne Selbstbeteiligung, inklusive Glas und Reifen", "per_day": 24}
+  ],
+  "ev_range_km": {
+    "default": 400, "octavia": 420, "nio": 450, "cla": 600, "e-tron": 400, "lucid": 700,
+    "ix": 500, "i7": 550, "eqs": 650, "i4": 500, "e-208": 350, "polestar": 500, "tesla": 500, "id.": 450
+  },
+  "places": {
+    "ingolstadt": [48.7665, 11.4258], "neckarsulm": [49.1924, 9.2246], "stuttgart": [48.7758, 9.1829],
+    "dingolfing": [48.6297, 12.4994], "friedrichshafen": [47.65, 9.48], "erlangen": [49.5897, 11.0078],
+    "münchen": [48.1372, 11.5756], "berlin": [52.52, 13.405], "hamburg": [53.5511, 9.9937],
+    "nürnberg": [49.4521, 11.0767], "frankfurt": [50.1109, 8.6821], "köln": [50.9375, 6.9603],
+    "leipzig": [51.3397, 12.3731], "regensburg": [49.0134, 12.1016], "augsburg": [48.3705, 10.8978],
+    "ulm": [48.4011, 9.9876], "heilbronn": [49.1427, 9.2109], "würzburg": [49.7913, 9.9534],
+    "dresden": [51.0504, 13.7373], "hannover": [52.3759, 9.732], "düsseldorf": [51.2277, 6.7735],
+    "dortmund": [51.5136, 7.4653], "bremen": [53.0793, 8.8017], "karlsruhe": [49.0069, 8.4037],
+    "mannheim": [49.4875, 8.466], "landshut": [48.5442, 12.1469], "wolfsburg": [52.4227, 10.7865],
+    "bayreuth": [49.9456, 11.5713], "hof": [50.3135, 11.9128], "jena": [50.9272, 11.5864],
+    "halle": [51.4828, 11.9697], "dessau": [51.836, 12.247], "kassel": [51.3127, 9.4797],
+    "erfurt": [50.9848, 11.0299], "freiburg": [47.999, 7.8421], "salzburg": [47.8095, 13.055],
+    "wien": [48.2082, 16.3738], "zürich": [47.3769, 8.5417]
+  }
+}

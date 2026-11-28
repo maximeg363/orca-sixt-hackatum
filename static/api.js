@@ -4,6 +4,18 @@
 export const connectUrl = '/auth/google';
 export const logoutUrl = '/auth/logout';
 
+async function json(url, options) {
+  const r = await fetch(url, options);
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const err = new Error(body.detail || `Anfrage fehlgeschlagen (${r.status})`);
+    err.status = r.status;
+    throw err;
+  }
+  return body;
+}
+const post = (url, data) => json(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data ?? {}) });
+
 // { connected: false } oder { connected: true, source: 'google' | 'demo', events: [...] }. Wirft bei Serverfehlern.
 export async function loadEvents() {
   const r = await fetch('/api/events');
@@ -18,12 +30,44 @@ export const needsCar = (e) => e.trip?.needs_car === true;
 
 // Passendes SIXT-Angebot für einen Auswärtstermin:
 // { station, pickup, return, note, suggestion, alternatives, guidelines, employee }. Wirft mit Klartext-Fehler.
-export async function loadOffer(eventId) {
-  const r = await fetch(`/api/events/${encodeURIComponent(eventId)}/offer`);
-  const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(body.detail || `Angebot konnte nicht geladen werden (${r.status})`);
-  return body;
+export const loadOffer = (eventId) => json(`/api/events/${encodeURIComponent(eventId)}/offer`);
+
+// ---------- Buchungs-Chats (Cases) ----------
+
+// { connected: false } oder { connected: true, source, events, employee, company, cases: [summary] }.
+// summary.status: 'preparing' | 'open' | 'pending' | 'approved' | 'declined' | 'linked' | 'error'
+export async function loadCases() {
+  try {
+    return { connected: true, ...(await json('/api/cases')) };
+  } catch (err) {
+    if (err.status === 401) return { connected: false };
+    throw err;
+  }
 }
+
+// Ein Case mit Buchung, Nachrichten und Freigabe.
+export const loadCase = (id) => json(`/api/cases/${encodeURIComponent(id)}`);
+
+// Chatnachricht an den Agenten. Antwort: der aktualisierte Case.
+export const sendMessage = (id, text) => post(`/api/cases/${encodeURIComponent(id)}/messages`, { text });
+
+// Aktion aus Chip oder Widget, z. B. { type: 'select_offer', offer_id }. label erscheint als eigene Nachricht.
+export const sendAction = (id, action, label) => post(`/api/cases/${encodeURIComponent(id)}/messages`, { action, label });
+
+// One-Click-Checkout: bucht und schickt die Freigabe an den Chef.
+export const checkout = (id) => sendAction(id, { type: 'checkout' });
+
+export const retryCase = (id) => post(`/api/cases/${encodeURIComponent(id)}/retry`);
+
+// Freigaben für den Chef: { approver, guidelines, approvals: [case] }
+export const loadApprovals = () => json('/api/approvals');
+export const decide = (id, decision, comment) => post(`/api/approvals/${encodeURIComponent(id)}`, { decision, comment });
+
+export const resetDemo = () => post('/api/demo/reset');
+
+// Welche Status brauchen noch etwas von der Reisenden?
+export const isActive = (c) => c.status === 'open' || c.status === 'declined';
 
 // Fehlercode aus dem OAuth-Rücksprung (?error=...), z. B. 'setup' oder 'access_denied'
 export const authError = () => new URLSearchParams(location.search).get('error');
+export const initialRole = () => (new URLSearchParams(location.search).get('role') === 'markus' ? 'markus' : 'lena');

@@ -262,3 +262,87 @@ def event_offer(event_id: str, request: Request):
     }
     OFFER_CACHE[key] = (time.time(), result)
     return result
+
+
+# ---------- Buchungs-Chats: ein Case pro Auswärtstermin (Logik in cases.py) ----------
+
+from fastapi import Body  # noqa: E402
+
+import cases  # noqa: E402  (nach dem .env-Loader, liest LLM_GW_API_KEY)
+
+
+def get_case(case_id: str) -> dict:
+    c = cases.CASES.get(case_id)
+    if not c:
+        raise HTTPException(404, "Fahrt nicht gefunden")
+    return c
+
+
+@app.get("/api/cases")
+def list_cases(request: Request):
+    source, evs = fetch_events(request)
+    cases.ensure(evs)
+    order = {e["id"]: i for i, e in enumerate(evs)}
+    items = sorted((c for c in cases.CASES.values() if c["id"] in order), key=lambda c: order[c["id"]])
+    return {"source": source, "events": len(evs), "employee": COMPANY["employee"], "company": COMPANY["company"],
+            "cases": [cases.summary(c) for c in items]}
+
+
+@app.get("/api/cases/{case_id}")
+def read_case(case_id: str):
+    return cases.detail(get_case(case_id))
+
+
+@app.post("/api/cases/{case_id}/messages")
+def post_message(case_id: str, body: dict = Body(...)):
+    """Body: { text } für eine Chatnachricht oder { action: {type, ...}, label } für Chip und Widget."""
+    c = get_case(case_id)
+    if not c["booking"]:
+        raise HTTPException(409, "Der Vorschlag wird noch vorbereitet")
+    action = body.get("action")
+    try:
+        if action and action.get("type") == "checkout":
+            cases.checkout(c)
+        elif action:
+            if body.get("label"):
+                c["messages"].append(cases._msg("user", body["label"]))
+            cases.act(c, action)
+        elif (body.get("text") or "").strip():
+            cases.chat(c, body["text"].strip()[:1000])
+        else:
+            raise HTTPException(400, "Leere Nachricht")
+    except ValueError as err:
+        raise HTTPException(400, str(err))
+    except (httpx.HTTPError, RuntimeError) as err:
+        raise HTTPException(502, f"SIXT nicht erreichbar: {err}")
+    return cases.detail(c)
+
+
+@app.post("/api/cases/{case_id}/retry")
+def retry_case(case_id: str):
+    c = get_case(case_id)
+    if c["status"] == "error":
+        cases.retry(c)
+    return cases.summary(c)
+
+
+@app.get("/api/approvals")
+def list_approvals():
+    items = [c for c in cases.CASES.values() if c["approval"]]
+    items.sort(key=lambda c: -c["approval"]["requested_at"])
+    return {"approver": COMPANY["employee"]["approver"], "guidelines": COMPANY["guidelines"], "approvals": [cases.detail(c) for c in items]}
+
+
+@app.post("/api/approvals/{case_id}")
+def decide_approval(case_id: str, body: dict = Body(...)):
+    """Body: { decision: 'approve' | 'decline', comment? }"""
+    try:
+        return cases.detail(cases.decide(get_case(case_id), body.get("decision") == "approve", (body.get("comment") or "")[:300]))
+    except ValueError as err:
+        raise HTTPException(400, str(err))
+
+
+@app.post("/api/demo/reset")
+def demo_reset():
+    cases.reset()
+    return {"ok": True}
