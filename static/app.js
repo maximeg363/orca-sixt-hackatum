@@ -3668,8 +3668,7 @@ window.addEventListener('hashchange', () => {
 // Echte Logos der Anbieter (Wikimedia Commons, Herkunft in static/logos/QUELLEN.md)
 const CONN_LOGO = { calendar: 'google-calendar', mail: 'gmail', sixt: 'sixt', slack: 'slack', microsoft: 'microsoft' };
 // Das Sprachmodell (id llm) ist kein fremder Anbieter in der Kachel, sondern Orcas eigenes Gehirn: es trägt das Orca-Zeichen.
-const connLogo = (id) => (id === 'llm' ? '<img src="/static/orca.svg" alt="" class="conn-logo conn-logo-orca">'
-  : CONN_LOGO[id] ? `<img src="/static/logos/${CONN_LOGO[id]}.svg" alt="" class="conn-logo conn-logo-${CONN_LOGO[id]}">` : '');
+const connLogo = (id) => (CONN_LOGO[id] ? `<img src="/static/logos/${CONN_LOGO[id]}.svg" alt="" class="conn-logo conn-logo-${CONN_LOGO[id]}">` : '');
 const CONN_STATE = {
   connected: ['Verbunden', 'is-on'], demo: ['Demo-Daten', 'is-demo'], available: ['Nicht verbunden', ''],
   setup: ['Nicht eingerichtet', ''], soon: ['Bald verfügbar', 'is-soon'],
