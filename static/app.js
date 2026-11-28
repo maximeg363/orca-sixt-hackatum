@@ -416,7 +416,7 @@ function kmCheck(w) {
 // m = { line: [[lat, lon], ...], real, points: [{ kind, label, lat, lon, time }], legs: [{ line, real }], stops: [{ lat, lon, near, near_km, km, at }] }
 // o = { label (Text für Screenreader), figs: [[Beschriftung, Wert als HTML]], head (HTML über der Karte) }
 const MAP = {
-  w: 640, h: 320, l: 60, r: 60, t: 54, b: 62,
+  w: 640, h: 320, side: 36, edge: 26, tag: 78, // Rand seitlich, Rand oben und unten ohne Pille, Platz für eine Pille über oder unter einem Marker
   // Ton der Kacheln: invertiert und entsättigt, dann über eine Kurve stark gedämpft. Land fast schwarz, Wald und Straßen als feine Struktur,
   // die Ortsnamen der Kacheln (das Hellste im Bild) nur knapp darüber, mit leicht kühlem Stich. Steht in jeder Karte, gleiche Kennung, gleicher Inhalt.
   tone: `<defs><filter id="map-tone" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
@@ -435,33 +435,41 @@ const mapText = (() => {
 })();
 
 // Lage der Pillen bei einer Breite in CSS-Pixeln. marks: [{ x, y, r, lw }] (x, y in Karteneinheiten), samples: die Route als Punkte.
-// 20 Lagen je Marker (daneben, darüber, darunter, schräg, je auch mit etwas Abstand). Nie abgeschnitten, nie über einem anderen Marker
-// oder einer anderen Pille, und so wenig wie möglich über der Route. Liefert je Marker { dx, dy }: linke obere Ecke ab Markermitte.
+// Die Pille steht immer über oder unter ihrem Marker, nie daneben: waagerecht auf den Marker zentriert und am Rand nur so weit
+// verschoben, dass sie ganz im Bild bleibt. Oben oder unten (je auch mit etwas Abstand) entscheidet sich für alle Marker gemeinsam:
+// nie abgeschnitten, nie über einem anderen Marker oder einer anderen Pille, und so wenig wie möglich über der Route.
+// Liegen zwei Marker dicht beieinander, steht so eine Pille oben und eine unten. Liefert je Marker { dx, dy }: linke obere Ecke ab Markermitte.
 function mapPlace(marks, samples, width) {
   const s = width / MAP.w;
   const LH = 26;
   const hit = (ax, ay, aw, ah, bx, by, bw, bh) => ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
-  const placed = [];
-  marks.forEach((k) => {
-    const { lw } = k;
+  const options = marks.map((k) => {
+    const dx = Math.min(Math.max(-k.lw / 2, 8 - k.x * s), width - 8 - k.lw - k.x * s);
     const off = k.r + 6;
-    const far = off + 14;
-    let best = null;
-    [[off, -LH / 2, 0], [-off - lw, -LH / 2, 0], [-lw / 2, -off - LH, 2], [-lw / 2, off, 2], [-k.r, -off - LH, 3], [k.r - lw, -off - LH, 3], [-k.r, off, 3], [k.r - lw, off, 3],
-      [far, -LH / 2, 5], [-far - lw, -LH / 2, 5], [off, -off - LH, 5], [-off - lw, -off - LH, 5], [off, off, 5], [-off - lw, off, 5],
-      [-lw / 2, -far - LH, 6], [-lw / 2, far, 6], [-k.r, -far - LH, 7], [k.r - lw, -far - LH, 7], [-k.r, far, 7], [k.r - lw, far, 7]].forEach(([dx, dy, base]) => {
+    return [[-off - LH, 0], [off, 1], [-off - 14 - LH, 5], [off + 14, 6]].map(([dy, base]) => {
       const x = k.x * s + dx;
       const y = k.y * s + dy;
       let cost = base;
-      if (x < 8 || y < 8 || x + lw > width - 8 || y + LH > MAP.h * s - 30) cost += 1e6; // unten liegt der Fuß mit den Kennzahlen über der Karte
-      marks.forEach((q) => { if (q !== k && hit(x - 4, y - 4, lw + 8, LH + 8, q.x * s - q.r, q.y * s - q.r, 2 * q.r, 2 * q.r)) cost += 1e4; });
-      placed.forEach((q) => { if (hit(x - 4, y - 4, lw + 8, LH + 8, q.k.x * s + q.dx, q.k.y * s + q.dy, q.k.lw, LH)) cost += 1e4; });
-      cost += 3 * samples.filter(([px, py]) => px * s > x - 6 && px * s < x + lw + 6 && py * s > y - 6 && py * s < y + LH + 6).length;
-      if (!best || cost < best.cost) best = { cost, dx, dy };
+      if (y < 6 || y + LH > MAP.h * s - 6) cost += 1e6;
+      marks.forEach((q) => { if (q !== k && hit(x - 4, y - 4, k.lw + 8, LH + 8, q.x * s - q.r, q.y * s - q.r, 2 * q.r, 2 * q.r)) cost += 1e4; });
+      cost += 3 * samples.filter(([px, py]) => px * s > x - 6 && px * s < x + k.lw + 6 && py * s > y - 6 && py * s < y + LH + 6).length;
+      return { x, y, w: k.lw, dx, dy, cost };
     });
-    placed.push({ k, dx: best.dx, dy: best.dy });
   });
-  return placed;
+  // alle Kombinationen durchgehen (höchstens 4 hoch Anzahl Marker), Zweige über dem bisher besten Ergebnis abbrechen
+  let best = { cost: Infinity, pick: options.map((o) => o[0]) };
+  const walk = (i, pick, cost) => {
+    if (cost >= best.cost) return;
+    if (i === options.length) { best = { cost, pick: [...pick] }; return; }
+    options[i].forEach((c) => {
+      const clash = pick.filter((p) => hit(c.x - 4, c.y - 4, c.w + 8, LH + 8, p.x, p.y, p.w, LH)).length;
+      pick.push(c);
+      walk(i + 1, pick, cost + c.cost + clash * 1e4);
+      pick.pop();
+    });
+  };
+  walk(0, [], 0);
+  return best.pick;
 }
 
 function mapSvg(m, o = {}) {
@@ -473,16 +481,27 @@ function mapSvg(m, o = {}) {
     const r = (lat * Math.PI) / 180;
     return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2;
   };
-  // Ausschnitt: stufenloser Maßstab, die ganze Fahrt füllt das Feld innerhalb der Ränder (Platz für die Pillen). Kurze Strecken höchstens wie Zoomstufe 12.
+  // Ausschnitt: Norden ist immer oben, die Karte wird nie gedreht. Angepasst werden nur Ausschnitt und Maßstab (stufenlos):
+  // Die ganze Fahrt füllt das Feld. Kurze Strecken höchstens wie Zoomstufe 12.
   const all = [...main, ...legs.flatMap((g) => g.line), ...m.points.map((p) => [p.lat, p.lon])];
   const xs = all.map((p) => wx(p[1]));
   const ys = all.map((p) => wy(p[0]));
   const box = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
-  const iw = Wd - MAP.l - MAP.r;
-  const ih = Hd - MAP.t - MAP.b;
-  const S = Math.min(iw / Math.max(box.x1 - box.x0, 1e-9), ih / Math.max(box.y1 - box.y0, 1e-9), 256 * 2 ** 12);
-  const ox = ((box.x0 + box.x1) / 2) * S - (MAP.l + iw / 2);
-  const oy = ((box.y0 + box.y1) / 2) * S - (MAP.t + ih / 2);
+  // Rand oben und unten: Der oberste Marker braucht Platz für eine Pille darüber, der unterste für eine darunter.
+  // Liegt die Route selbst höher oder tiefer als die Marker, ist der Platz schon da. Ein paar Durchläufe, weil der Rand den Maßstab ändert.
+  const markY = [...m.points, ...(m.stops || [])].map((p) => wy(p.lat));
+  const iw = Wd - 2 * MAP.side;
+  let top = MAP.edge;
+  let bottom = MAP.edge;
+  let S = 1;
+  for (let i = 0; i < 5; i += 1) {
+    S = Math.min(iw / Math.max(box.x1 - box.x0, 1e-9), (Hd - top - bottom) / Math.max(box.y1 - box.y0, 1e-9), 256 * 2 ** 12);
+    top = Math.max(MAP.edge, MAP.tag - (Math.min(...markY) - box.y0) * S);
+    bottom = Math.max(MAP.edge, MAP.tag - (box.y1 - Math.max(...markY)) * S);
+  }
+  S = Math.min(S, (Hd - top - bottom) / Math.max(box.y1 - box.y0, 1e-9));
+  const ox = ((box.x0 + box.x1) / 2) * S - Wd / 2;
+  const oy = ((box.y0 + box.y1) / 2) * S - (top + (Hd - top - bottom) / 2);
   const X = (lon) => wx(lon) * S - ox;
   const Y = (lat) => wy(lat) * S - oy;
   // Kacheln: die Zoomstufe, bei der ein Kachelpixel etwa ein Gerätepixel trifft. So bleibt die Karte auf Retina und auf dem Beamer scharf.
@@ -498,10 +517,19 @@ function mapSvg(m, o = {}) {
   const d = dOf(main);
   const line = (cls) => `<path class="map-line ${cls}" d="${d}" pathLength="1"/>`;
   const more = legs.map((g, i) => `<path class="map-leg${i === legs.length - 1 ? ' is-back' : ''}" d="${dOf(g.line)}"/>`).join('');
-  // Der Punkt fährt die Fahrt einmal ab: hin und auf demselben Weg zurück, bei mehreren Zielen die Runde, bei der E-Route nur hin.
-  const once = !!m.stops || legs.length > 0;
-  const dRun = dOf(m.stops ? main : legs.length ? [...main, ...legs.flatMap((g) => g.line)] : [...main, ...[...main].reverse()]);
-  const run = m.real ? `<path class="map-run is-halo${once ? ' is-once' : ''}" d="${dRun}" pathLength="1"/><path class="map-run${once ? ' is-once' : ''}" d="${dRun}" pathLength="1"/>` : '';
+  // Das kleine Auto fährt die Fahrt in Dauerschleife ab (Wunsch des Nutzers): hin und auf demselben Weg zurück, bei mehreren Zielen die Runde.
+  // Seine Spur ist die Route, ausgedünnt (ein Punkt je 7 Einheiten) und geglättet, damit es ruhig fährt und sich nicht an jeder Ecke ruckartig dreht.
+  // orca-map setzt die Spur als offset-path, die Fahrtrichtung dreht das Auto von selbst. In Ruhe steht es am Start.
+  const way = (legs.length ? [...main, ...legs.flatMap((g) => g.line)] : [...main, ...[...main].reverse()]).map((p) => [X(p[1]), Y(p[0])]);
+  const lane = way.reduce((keep, p, i, list) => {
+    const last = keep[keep.length - 1];
+    if (!last || i === list.length - 1 || Math.hypot(p[0] - last[0], p[1] - last[1]) >= 7) keep.push(p);
+    return keep;
+  }, []);
+  const at = (p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`;
+  const dLane = lane.length < 3 ? `M${lane.map(at).join('L')}`
+    : `M${at(lane[0])}${lane.slice(1, -1).map((p, i) => `Q${at(p)} ${at([(p[0] + lane[i + 2][0]) / 2, (p[1] + lane[i + 2][1]) / 2])}`).join('')}L${at(lane[lane.length - 1])}`;
+  const car = `<g class="map-car" data-lane="${dLane}"><g class="map-car-body"><rect x="-10" y="-5.500" width="20" height="11" rx="4.200"/><path d="M2-3.800h3.200q1.500 3.800 0 7.600H2Z"/><path d="M-6.300-3.500h2.200v7h-2.200q-.8-3.500 0-7Z"/></g></g>`;
 
   // Marker: Station (Schlüssel), Termine (Nadel), Ladestopps (Blitz). Dieselben Zeichen wie in der Zeitleiste darunter.
   const marks = [
@@ -528,10 +556,10 @@ function mapSvg(m, o = {}) {
 
   const geo = `viewBox="0 0 ${Wd} ${Hd}" preserveAspectRatio="xMidYMid slice" aria-hidden="true"`;
   const figs = (o.figs || []).map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join('');
-  return `<orca-map class="w-map${m.real ? '' : ' is-guess'}">${o.head || ''}
+  return `<orca-map class="w-map${m.real ? '' : ' is-guess'}${legs.length ? ' is-loop' : ''}">${o.head || ''}
     <div class="map-view" role="img" aria-label="${esc(o.label || `Karte der Strecke ${m.points.map((p) => p.label).join(' nach ')}`)}">
       <svg class="map-tiles" ${geo}>${MAP.tone}<g filter="url(#map-tone)">${tiles}</g></svg>
-      <svg class="map-geo" ${geo}>${more}${line('is-shadow')}${line('is-glow')}${line('is-ink')}${run}</svg>
+      <svg class="map-geo" ${geo}>${more}${line('is-shadow')}${line('is-glow')}${line('is-ink')}${car}</svg>
       <svg class="map-marks" aria-hidden="true">${pins}</svg>
     </div>${figs ? `<dl class="map-hud">${figs}</dl>` : ''}</orca-map>`;
 }
@@ -565,30 +593,63 @@ if (!customElements.get('orca-map')) {
     }
 
     connectedCallback() {
-      if (this.dataset.ready) return;
-      this.dataset.ready = '1';
-      const view = this.querySelector('.map-view');
-      if (view && 'ResizeObserver' in window) new ResizeObserver(() => this.layout(view.clientWidth)).observe(view);
-      // Kachel lädt nicht (kein Netz): weg damit, dann bleibt das ruhige Raster als Grund statt eines Platzhalters
-      this.addEventListener('error', (e) => { if (e.target.localName === 'image') e.target.remove(); }, true);
-      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-      this.classList.add('is-wait');
-      const start = () => {
-        this.classList.replace('is-wait', 'is-run');
-        setTimeout(() => this.classList.add('is-done'), 7000);
-      };
-      if (!('IntersectionObserver' in window)) { start(); return; }
-      const io = new IntersectionObserver((entries) => {
-        if (!entries.some((e) => e.isIntersecting)) return;
-        io.disconnect();
-        start();
-      }, { threshold: 0.2 });
-      io.observe(this);
+      if (!this.dataset.ready) {
+        this.dataset.ready = '1';
+        const view = this.querySelector('.map-view');
+        if (view && 'ResizeObserver' in window) new ResizeObserver(() => this.layout(view.clientWidth)).observe(view);
+        // Kachel lädt nicht (kein Netz): weg damit, dann bleibt das ruhige Raster als Grund statt eines Platzhalters
+        this.addEventListener('error', (e) => { if (e.target.localName === 'image') e.target.remove(); }, true);
+        // Auto auf seine Spur setzen. Tempo gleichmäßig: rund 44 Karteneinheiten je Sekunde, eine Runde dauert 9 bis 32 Sekunden.
+        const car = this.querySelector('.map-car');
+        if (car && window.CSS?.supports?.('offset-path', 'path("M0 0L1 1")')) {
+          const ruler = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          ruler.setAttribute('d', car.dataset.lane);
+          const length = ruler.getTotalLength() || 1;
+          car.style.offsetPath = `path("${car.dataset.lane}")`;
+          this.style.setProperty('--lap', `${Math.min(32, Math.max(9, length / 44)).toFixed(1)}s`);
+          this.style.setProperty('--rest', `${Math.min(20, (2400 / length)).toFixed(2)}%`);
+          this.classList.add('has-car');
+        }
+        const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!still) this.classList.add('is-wait');
+        this.seen = !('IntersectionObserver' in window);
+        // Im Bild: Beim ersten Mal beginnt der Aufbau. Danach entscheidet die Sichtbarkeit nur noch, ob das Auto fährt oder pausiert.
+        this.io = this.seen ? null : new IntersectionObserver((entries) => {
+          this.seen = entries[entries.length - 1].isIntersecting;
+          if (this.seen) this.start();
+          mapDrive();
+        }, { threshold: 0.2 });
+        if (this.seen) this.start();
+      }
+      this.io?.observe(this);
+      mapDrive();
+    }
+
+    disconnectedCallback() {
+      this.io?.disconnect();
+      queueMicrotask(mapDrive);
+    }
+
+    start() {
+      if (!this.classList.contains('is-wait')) return;
+      this.classList.replace('is-wait', 'is-run');
+      setTimeout(() => this.classList.add('is-done'), 7000);
     }
   });
   ['pointerdown', 'keydown'].forEach((type) => addEventListener(type, () => {
     document.querySelectorAll('orca-map.is-run:not(.is-done)').forEach((n) => n.classList.add('is-done'));
   }, true));
+  document.addEventListener('visibilitychange', () => mapDrive());
+}
+
+// Nur die neueste Karte im Verlauf fährt, ältere stehen still. Die Schleife pausiert, wenn die Karte nicht im Bild ist
+// oder der Tab im Hintergrund liegt, damit bei mehreren Karten im Chat nichts ruckelt.
+function mapDrive() {
+  const maps = [...document.querySelectorAll('orca-map')];
+  maps.forEach((n, i) => {
+    n.classList.toggle('is-drive', i === maps.length - 1);
+    n.classList.toggle('is-hold', !n.seen || document.hidden);
+  });
 }
 
 const W = {
@@ -2156,7 +2217,8 @@ import { demoReturned } from './api.js';
 
 const RECEIPT = svg('<path d="M6.500 3.500h11v17l-2.200-1.500-1.800 1.500-1.500-1.500-1.500 1.500-1.800-1.500-2.200 1.500Z"/><path d="M9.500 8.500h5M9.500 12.500h5"/>', 14);
 const SAVE = svg('<path d="M12 4v11M7.500 10.500 12 15l4.500-4.500M5 19.500h14"/>', 16, 2.2);
-const stamp = (sec) => `${fmtShort.format(new Date(sec * 1000))}, ${fmtTime.format(new Date(sec * 1000))} Uhr`;
+const fmtYear = new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'short', year: 'numeric' });
+const stamp = (sec) => `${fmtYear.format(new Date(sec * 1000))}, ${fmtTime.format(new Date(sec * 1000))} Uhr`;
 
 W.receipt = (w) => {
   const [kst, ...kstName] = String(w.cost_center || '').split(' ');
@@ -2178,7 +2240,7 @@ W.receipt = (w) => {
   const route = `${w.trip_km != null ? `Geplant rund ${esc(w.trip_km)} km` : 'Strecke nicht bekannt'}${w.included_km != null ? `, ${esc(w.included_km)} km inklusive` : w.mileage ? `, ${esc(w.mileage)}` : ''}${over > 0 ? ` <b class="fact-warn">${esc(over)} km darüber</b>` : ''}<small>Schätzung aus dem Plan. Die gefahrenen Kilometer stehen auf der Rechnung von SIXT.</small>`;
   const row = (icon, label, value) => `<div>${icon}<dt>${label}</dt><dd>${value}</dd></div>`;
   return `<div class="widget w-receipt" role="group" aria-label="Buchungsbeleg">
-      <div class="w-head"><span class="w-title">Buchungsbeleg, keine SIXT-Rechnung</span><span class="w-meta">${esc(fmtShort.format(new Date(w.issued_at * 1000)))}</span></div>
+      <div class="w-head"><span class="w-title">Buchungsbeleg, keine SIXT-Rechnung</span><span class="w-meta">Erstellt ${esc(fmtYear.format(new Date(w.issued_at * 1000)))}</span></div>
       <p class="rc-what"><b>${esc(w.event)}</b><span>${esc(w.traveler)} · ${esc(w.company)}</span><span>${esc(w.car)} · ${esc(period)} · ${esc(w.station)}</span></p>
       <dl class="stats is-fit rc-keys">
         <div><dt>Kostenstelle</dt><dd>${esc(kst)}</dd><dd class="rc-sub">${esc(kstName.join(' '))}${w.project ? ` · ${esc(w.project)}` : ''}</dd></div>
@@ -2187,7 +2249,7 @@ W.receipt = (w) => {
       </dl>
       <table class="rc-lines"><caption class="sr-only">Preiszeilen</caption><tbody>${lines}</tbody><tfoot><tr><th scope="row">Vereinbarter Preis</th><td>${eur.format(w.total)}</td></tr></tfoot></table>
       <dl class="rc-trail">
-        ${row(I.check(15, 2.6), 'Freigabe', `${ok}${a.at ? `<small>${esc(stamp(a.at))}</small>` : ''}${a.comment ? `<small>Kommentar: „${esc(a.comment)}“</small>` : ''}${a.note ? `<small>Begründung: ${esc(a.note)}</small>` : ''}`)}
+        ${row(I.check(15, 2.6), 'Freigabe', `${ok}${a.at ? `<small>${esc(stamp(a.at))}</small>` : ''}${a.comment ? `<small>Kommentar: „${esc(a.comment)}“</small>` : ''}${a.note ? `<small>Begründung: ${esc(a.note)}</small>` : ''}${w.approved_total != null ? `<small>Freigegeben waren ${eur.format(w.approved_total)}, SIXT hat ${eur.format(w.total)} bestätigt.</small>` : ''}`)}
         ${row(I.back(15), 'Nach der Freigabe', changes)}
         ${row(ICO.road, 'Strecke', route)}
       </dl>

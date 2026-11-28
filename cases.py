@@ -446,7 +446,7 @@ def ev_plan(title: str, a, b, from_label: str, to_label: str) -> dict:
 
 def ensure(events: list[dict]):
     """Legt für jeden Auswärtstermin einen Case an und baut die Vorschläge im Hintergrund."""
-    new = []
+    new, pairs = [], []
     if not LOCK.acquire(timeout=0.3):  # ein laufender Chat-Zug hält die Sperre: Liste trotzdem sofort liefern
         return
     try:
@@ -473,11 +473,14 @@ def ensure(events: list[dict]):
                 if not first["merge"] or first["merge"]["return"] < c["plan"]["return"]:
                     first["merge"] = {"event_id": c["id"], "title": c["event"]["title"], "return": c["plan"]["return"],
                                       "start": c["event"]["start"], "end": c["event"]["end"], "state": "open"}
+        pairs = _chain_pairs()  # Durchmieten: zwei fertige Fahrten, die eine Miete sein könnten (höchstens einmal je Paar)
     finally:
         LOCK.release()
     for c in new:
         if c["status"] == "preparing":
             _pool.submit(_build, c)
+    for a, z in pairs:
+        _pool.submit(_chain_offer, a, z)
 
 
 def _build(c: dict):
@@ -554,7 +557,8 @@ def _questions(c: dict) -> list[dict]:
                    "text": f"Am selben Tag steht noch **{m['title']}** um {_dt(m['start']):%H:%M} an. Soll der Wagen dafür gleich mitlaufen?",
                    "chips": [{"label": f"Ja, bis {_dt(_fit(st, m['return'], 'return')):%H:%M} behalten", "action": {"type": "answer", "key": "merge", "value": "yes"}},
                              {"label": "Nein, getrennt buchen", "action": {"type": "answer", "key": "merge", "value": "no"}}]})
-    if e.get("all_day"):
+    chain = m if m and m["state"] == "yes" and m.get("chain") else None  # durchgemietet: die Rückgabe richtet sich nach dem zweiten Termin
+    if e.get("all_day") and not chain:
         return qs
     drive = _drive(c)
     start, end = _dt(e["start"]), _dt(e["end"])
@@ -562,7 +566,7 @@ def _questions(c: dict) -> list[dict]:
         end = max(end, _dt(m["end"]))
     pick, ret = _dt(b["pickup"]), _dt(b["return"])
     arrive = pick + timedelta(minutes=drive)
-    if arrive > start + timedelta(minutes=5) and not acks.get("pickup_late"):
+    if not e.get("all_day") and arrive > start + timedelta(minutes=5) and not acks.get("pickup_late"):
         w = _window(st, pick)
         opens = " Früher öffnet die Station nicht." if w and pick.strftime("%H:%M") <= w[0] else ""
         chips = []
@@ -579,7 +583,9 @@ def _questions(c: dict) -> list[dict]:
                             f"dein Termin beginnt um {start:%H:%M}.{opens} Was passt dir besser?"),
                    "chips": chips})
     rst = _rst(b)  # Einweg: Öffnungszeiten und Rückweg zählen für die Rückgabestation
-    back = end + timedelta(minutes=c["return_drive"] if b.get("return_station") and c.get("return_drive") is not None else drive)
+    if chain:  # der Rückweg startet am zweiten Termin, mit dessen Fahrzeit
+        drive = chain.get("drive") or drive
+    back = end + timedelta(minutes=c["return_drive"] if b.get("return_station") and c.get("return_drive") is not None and not chain else drive)
     if ret < back - timedelta(minutes=5) and not acks.get("return_early"):
         w = _window(rst, ret)
         closes = ", dann schließt die Station" if w and ret.strftime("%H:%M") >= _hm(w[1]) else ""
@@ -590,7 +596,7 @@ def _questions(c: dict) -> list[dict]:
         chips.append({"label": "Auswege mit Preis zeigen", "action": {"type": "show", "what": "returns"}})  # Rückgabe-Retter: echte Varianten statt Hotline
         chips.append({"label": "Passt so", "action": {"type": "answer", "key": "return_early", "value": "ok"}})
         qs.append({"key": "return_early", "label": "Rückgabezeit klären",
-                   "text": (f"Dein Termin geht bis {end:%H:%M}, mit Rückfahrt wärst du gegen {back:%H:%M} wieder an der Station. "
+                   "text": (f"{chain['title'] + ' geht' if chain else 'Dein Termin geht'} bis {end:%H:%M}, mit Rückfahrt wärst du gegen {back:%H:%M} wieder an der Station. "
                             f"Die Rückgabe steht aber auf {ret:%H:%M}{closes}. Was passt dir besser?"),
                    "chips": chips})
     return qs
@@ -677,6 +683,8 @@ def _finish(c: dict):
     b["mileage"] = plan["id"] if plan else None
     b["mileage_info"] = plan
     km = _trip_km(c)
+    if km and (c.get("merge") or {}).get("chain") and c["merge"]["state"] == "yes":
+        km += c["merge"].get("km") or 0  # durchgemietet: die Strecke der zweiten Fahrt zählt für das Kilometerpaket mit
     b["trip_km"] = round(km / 10) * 10 if km else None
     extras = [x for x in opts.get("extras") or [] if x["id"] in (b.get("extras") or [])]
     b["extras"] = [x["id"] for x in extras]
@@ -1134,6 +1142,153 @@ def tool_return(c: dict, station_id: str = "", when: str = "", query: str = "") 
     return (f"Rückgabe jetzt {_when(b['return'])} {where}.{moved} **{b['offer']['title']}** kostet damit {eur(b['price_total'])} gesamt.{over}"), [_trip_view(c)]
 
 
+# ---------- Durchmieten statt Doppelmiete ----------
+# Zwei eigene Fahrten ab derselben Station, die Rückgabe der ersten und die Abholung der zweiten liegen höchstens CHAIN_GAP_H Stunden
+# auseinander (oder überlappen): das ist eine Miete. Orca meldet sich von selbst in der ersten Fahrt, mit dem echten Preis von SIXT
+# für den durchgehenden Zeitraum. Verknüpft wird mit denselben Mitteln wie zwei Termine am selben Tag (merge, linked, linked_to).
+
+CHAIN_GAP_H = 18
+
+
+def _chain_chips() -> list[dict]:
+    return [{"label": "Durchmieten", "action": {"type": "answer", "key": "chain", "value": "yes"}},
+            {"label": "Getrennt lassen", "action": {"type": "answer", "key": "chain", "value": "no"}}]
+
+
+def _chain_pairs() -> list[tuple[dict, dict]]:
+    """Paare (erste, zweite Fahrt), die eine Miete sein könnten und noch nie angeboten wurden. Merkt sich jedes Paar in a['chains'],
+    damit es höchstens einmal gefragt wird. Läuft unter der Sperre (ensure)."""
+    def free(c):  # eigene Fahrt mit fertigem Vorschlag, noch nicht gebucht, ohne Einweg und ohne verknüpften zweiten Termin
+        b = c.get("booking")
+        return (b and b.get("offer") and c["status"] == "open" and not c["linked_to"] and not b.get("return_station")
+                and not (c.get("merge") and c["merge"]["state"] != "no"))
+    live = [c for c in CASES.values() if free(c)]
+    out = []
+    for a in live:
+        if a.get("busy") or (a.get("chain") or {}).get("state") == "open" or (a.get("replan") or {}).get("state") == "open" or time.time() < a.get("chain_wait", 0):
+            continue
+        ba = a["booking"]
+        for z in sorted(live, key=lambda c: c["booking"]["pickup"]):
+            bz = z["booking"]
+            if z is a or z["id"] in a.get("chains", []) or bz["station"]["id"] != ba["station"]["id"]:
+                continue
+            gap = (_dt(bz["pickup"]) - _dt(ba["return"])).total_seconds() / 3600
+            if _dt(bz["pickup"]) > _dt(ba["pickup"]) and _dt(bz["return"]) > _dt(ba["return"]) and gap <= CHAIN_GAP_H:
+                a.setdefault("chains", []).append(z["id"])
+                out.append((a, z))
+                break
+    return out
+
+
+def _chain_late(z: dict) -> tuple[datetime, str] | None:
+    """Käme die zweite Fahrt getrennt gebucht zu spät zum Termin? Dann (Ankunft, Öffnungszeit der Station)."""
+    e, b = z["event"], z["booking"]
+    if e.get("all_day"):
+        return None
+    pick = _dt(b["pickup"])
+    arrive = pick + timedelta(minutes=_drive(z))
+    w = _window(b["station"], pick)
+    return (arrive, w[0] if w else "") if arrive > _dt(e["start"]) + timedelta(minutes=5) else None
+
+
+def _chain_widget(a: dict, z: dict, one: dict) -> dict:
+    """Zeitleiste mit beiden Terminen, den zwei Mieten und der einen durchgehenden Miete, dazu der echte Preisvergleich."""
+    ba, bz = a["booking"], z["booking"]
+
+    def lane(c, b):
+        e = c["event"]
+        return {"title": e["title"], "start": e["start"], "end": e["end"], "all_day": bool(e.get("all_day")), "pickup": b["pickup"], "return": b["return"],
+                "car": b["offer"]["title"], "price": b["offer"]["price_total"], "days": _days(b["pickup"], b["return"])}
+    two = round(ba["offer"]["price_total"] + bz["offer"]["price_total"], 2)
+    saving = round(two - one["price_total"], 2)
+    gap = (_dt(bz["pickup"]) - _dt(ba["return"])).total_seconds() / 3600
+    late = _chain_late(z)
+    points = [f"Eine Übergabe weniger: die Rückgabe {_when(ba['return'])} und die Abholung {_when(bz['pickup'])} entfallen."]
+    if late:
+        points.append(f"Getrennt gebucht wärst du erst gegen {late[0]:%H:%M} bei {z['event']['title']}, weil die Station "
+                      f"{'um ' + late[1] + ' öffnet' if late[1] else 'so früh zu hat'}. So steht das Auto schon bei dir und du fährst rechtzeitig los.")
+    else:
+        points.append(f"Das Auto steht {'morgens ' if _dt(bz['pickup']).hour < 11 else ''}schon bei dir, du fährst zu {z['event']['title']} los, wann du willst.")
+    verdict = (f"Eine Miete statt zwei: {eur(saving)} günstiger" if saving >= 0.5 else
+               f"Eine Miete statt zwei: {eur(-saving)} mehr, dafür eine Übergabe weniger" if saving <= -0.5 else "Eine Miete statt zwei, zum gleichen Preis")
+    return {"type": "chain", "verdict": verdict, "station": ba["station"]["title"], "first": lane(a, ba), "second": lane(z, bz),
+            "one": {"pickup": ba["pickup"], "return": bz["return"], "car": one["title"], "price": one["price_total"], "days": _days(ba["pickup"], bz["return"])},
+            "two": two, "saving": saving, "gap_hours": round(gap, 1), "points": points, "late": bool(late)}
+
+
+def _chain_offer(a: dict, z: dict):
+    """Rechnet die durchgehende Miete mit demselben Auto echt bei SIXT und meldet sich von selbst in der ersten Fahrt
+    (wie flight_cancelled: Nachricht anhängen, alert, seq). Ohne echten Preis gibt es keinen Vorschlag."""
+    ba, bz = a["booking"], z["booking"]
+    stamp = (ba["pickup"], ba["return"], bz["pickup"], bz["return"], ba["offer"]["id"], bz["offer"]["id"])
+    snap = {"station": ba["station"], "pickup": ba["pickup"], "return": bz["return"]}
+    try:
+        one = _same_car(offers_for(snap), ba["offer"]) or _same_car(offers_for(snap, full=True), ba["offer"])
+    except Exception:  # SIXT nicht erreichbar: das Paar in einer Minute noch einmal versuchen
+        with LOCK:
+            a["chains"] = [x for x in a.get("chains", []) if x != z["id"]]
+            a["chain_wait"] = time.time() + 60
+        return
+    if not one:
+        return
+    for _ in range(60):
+        with LOCK:
+            if not a.get("busy"):
+                now_a, now_z = a.get("booking") or {}, z.get("booking") or {}
+                same = (a["status"] == "open" and z["status"] == "open" and not z["linked_to"] and now_a.get("offer") and now_z.get("offer")
+                        and stamp == (now_a["pickup"], now_a["return"], now_z["pickup"], now_z["return"], now_a["offer"]["id"], now_z["offer"]["id"]))
+                if not same:  # inzwischen hat sich eine der beiden Fahrten geändert: beim nächsten ensure neu prüfen
+                    a["chains"] = [x for x in a.get("chains", []) if x != z["id"]]
+                    return
+                w = _chain_widget(a, z, one)
+                a["chain"] = {"with": z["id"], "title": z["event"]["title"], "state": "open", "one": one["price_total"], "two": w["two"]}
+                late = _chain_late(z)
+                text = (f"Mir ist etwas aufgefallen: Für **{a['event']['title']}** gibst du das Auto {_when(ba['return'])} an der Station {ba['station']['title']} zurück, "
+                        f"und für **{z['event']['title']}** holst du {_when(bz['pickup'])} an derselben Station wieder eins ab. Das kann eine Miete sein: "
+                        f"**{one['title']}** durchgehend für {eur(one['price_total'])} statt {eur(w['two'])} für zwei Mieten."
+                        + (f" Und du wärst pünktlich: getrennt gebucht kämst du erst gegen {late[0]:%H:%M} an." if late else "")
+                        + " Soll ich durchmieten?")
+                a["messages"].append(_msg("agent", text, [w], _chain_chips()))
+                a["alert"] = True
+                a["seq"] += 1
+                return
+        time.sleep(0.5)
+    with LOCK:  # die Fahrt war die ganze Zeit beschäftigt: später noch einmal
+        a["chains"] = [x for x in a.get("chains", []) if x != z["id"]]
+
+
+def _chain_apply(c: dict, yes: bool) -> tuple[str, list]:
+    """Antwort auf den Vorschlag. Ja: die erste Fahrt bekommt den Zeitraum bis zur Rückgabe der zweiten, die zweite wird verknüpft
+    (linked, linked_to), der zweite Termin läuft als merge mit. Danach rechnen Tagesablauf, Rückfragen und Schiene mit beiden Terminen."""
+    ch, b = c["chain"], c["booking"]
+    z = CASES.get(ch["with"])
+    if not yes:
+        ch["state"] = "no"
+        return f"In Ordnung, **{ch['title']}** bleibt eine eigene Fahrt mit eigener Buchung.", []
+    bz = (z or {}).get("booking")
+    if not bz or z["status"] not in ("open", "declined") or z["linked_to"] or bz["station"]["id"] != b["station"]["id"] or _dt(bz["return"]) <= _dt(b["pickup"]):
+        ch["state"] = "no"
+        return f"**{ch['title']}** hat sich inzwischen geändert, deshalb bleibt es bei zwei getrennten Buchungen.", []
+    old_ret, old_pick = b["return"], bz["pickup"]
+    b["return_station"], b["return"] = None, _fit(b["station"], bz["return"], "return")
+    _refresh(c)  # echtes Angebot für den durchgehenden Zeitraum. Lehnt SIXT ab, stellt act die Buchung zurück und der Vorschlag bleibt offen.
+    if not b["offer"]:
+        raise RuntimeError("kein Angebot für den durchgehenden Zeitraum")
+    ez, dz = z["event"], _drive(z)
+    start, end = ((_iso(_dt(bz["pickup"]) + timedelta(minutes=dz)), _iso(_dt(bz["return"]) - timedelta(minutes=dz))) if ez.get("all_day")
+                  else (ez["start"], ez["end"]))
+    ch["state"] = "yes"
+    c["merge"] = {"event_id": z["id"], "title": ez["title"], "return": bz["return"], "start": start, "end": end, "state": "yes",
+                  "chain": True, "drive": dz, "km": bz.get("trip_km")}
+    z["linked_to"], z["status"] = c["id"], "linked"
+    z["alert"] = False
+    z["seq"] += 1
+    (c.get("acks") or {}).pop("return_early", None)  # die Rückgabe ist neu: gegen den zweiten Termin frisch prüfen
+    _finish(c)
+    return (f"Durchgemietet: eine Miete von {_when(b['pickup'])} bis {_when(b['return'])}, **{b['offer']['title']}** für {eur(b['price_total'])} gesamt. "
+            f"**{ez['title']}** läuft jetzt über diese Fahrt. Die Rückgabe {_when(old_ret)} und die Abholung {_when(old_pick)} entfallen."), [_trip_view(c)]
+
+
 def tool_protection(c: dict, pid: str) -> tuple[str, list]:
     b = c["booking"]
     opts = b["options"]["protection"]
@@ -1562,6 +1717,8 @@ def _act(c: dict, t: str, action: dict) -> tuple[str, list]:
             text, widgets = tool_note(c, str(action.get("text", "")))
         elif t == "show":
             text, widgets = tool_show(c, action.get("what", ""), action.get("city", ""))
+        elif t == "answer" and action.get("key") == "chain" and (c.get("chain") or {}).get("state") == "open":
+            text, widgets = _chain_apply(c, action.get("value") == "yes")  # Durchmieten statt Doppelmiete
         elif t == "answer" and action.get("key") in ("pickup_late", "return_early"):
             c.setdefault("acks", {})[action["key"]] = True
             _finish(c)
@@ -1637,6 +1794,8 @@ def _reply(c: dict, before: dict, text: str, widgets: list, chips: list | None =
         chips = [{"label": "Jetzt buchen", "action": {"type": "checkout"}}]
     if chips and qs and qs[0]["key"] == "return_early" and any(w.get("type") == "returns" for w in widgets):
         chips = [ch for ch in chips if ch["action"].get("type") == "answer"]  # die Auswege stehen im Widget darüber: nur "Passt so" bleibt als Chip
+    if not chips and (c.get("chain") or {}).get("state") == "open":
+        chips = _chain_chips()  # der Vorschlag zum Durchmieten bleibt beantwortbar, solange nichts anderes gefragt ist
     m = _msg("agent", text, widgets, chips)
     c["messages"].append(m)
     return m
@@ -1710,6 +1869,8 @@ def _agent_rules(c: dict, text: str) -> tuple:
     pre = _rules_pre(c, text)  # Gewohnheit merken, Auto ist zurück, Angebot am Schalter (weiter unten)
     if pre:
         return pre
+    if (c.get("chain") or {}).get("state") == "open" and re.search(r"durchmiet|eine miete|zusammenleg|getrennt|zwei mieten", t):
+        return _chain_apply(c, not re.search(r"getrennt|zwei mieten|\bnicht\b|\bnein\b", t))  # Antwort auf den Vorschlag zum Durchmieten
 
     dest = None
     m = re.search(r"\bnach\s+([a-zäöüß]+)", t)
@@ -1871,7 +2032,7 @@ TOOLS = [
     {"name": "select_car", "description": "Ein bestimmtes Auto in die Buchung übernehmen. offer_id stammt aus dem Ergebnis von find_cars.",
      "parameters": {"type": "object", "properties": {"offer_id": {"type": "string"}}, "required": ["offer_id"]}},
     {"name": "answer_question", "description": "Eine offene Grundfrage für die Reisende beantworten, wenn sie sich im Chat dazu geäußert hat. key und mögliche Werte stehen unter 'Offene Fragen'.",
-     "parameters": {"type": "object", "properties": {"key": {"type": "string", "enum": ["merge", "pickup_late", "return_early"]},
+     "parameters": {"type": "object", "properties": {"key": {"type": "string", "enum": ["merge", "pickup_late", "return_early", "chain"]},
                                                       "value": {"type": "string", "enum": ["yes", "no", "ok"]}}, "required": ["key", "value"]}},
     {"name": "note_for_approver", "description": "Begründung der Reisenden für den Chef festhalten, z. B. warum ein teureres Auto nötig ist.",
      "parameters": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}},
@@ -1947,7 +2108,10 @@ def _system(c: dict) -> str:
         f"Kostenstelle {EMP['cost_center']}. Jede Buchung gibt {EMP['approver']} frei.\n"
         f"{_prefs_line(c)}"
         f"Termin: {e['title']}, {'ganztägig ab ' + e['start'] if e.get('all_day') else _when(e['start']) + ' bis ' + _dt(e['end']).strftime('%H:%M')}, Ort: {e.get('location')}.\n"
-        + (f"Zweiter Termin am selben Tag: {m['title']} um {_dt(m['start']):%H:%M} (Stand: {m['state']}).\n" if m else "")
+        + (f"Durchgemietet, zweiter Termin auf derselben Miete: {m['title']}, {_when(m['start'])} bis {_dt(m['end']):%H:%M}.\n" if m and m.get("chain") and m["state"] == "yes"
+           else f"Zweiter Termin am selben Tag: {m['title']} um {_dt(m['start']):%H:%M} (Stand: {m['state']}).\n" if m else "")
+        + (f"Offener Vorschlag von dir: mit der nächsten Fahrt ({c['chain']['title']}) durchmieten, eine Miete {c['chain']['one']} € statt zwei Mieten {c['chain']['two']} €. "
+           "Sagt sie ja oder nein dazu, nutze answer_question mit key chain.\n" if (c.get("chain") or {}).get("state") == "open" else "")
         + f"Einfache Strecke von der Station zum Termin: {'rund ' + str(round(c['oneway_km'])) + ' km, etwa ' + str(_drive(c)) + ' Minuten' if c.get('oneway_km') else 'unbekannt'}.\n"
         f"Buchung jetzt: {o.get('title')} ({'elektrisch' if o.get('electric') else 'Verbrenner'}, {o.get('passengers')} Sitze, {o.get('transmission')}), "
         f"{b['price_day']} € pro Tag, {b['price_total']} € gesamt für {b['days']} Tag(e). "
@@ -3230,6 +3394,14 @@ def _returned_text(c: dict, w: dict, lead: str = "") -> str:
             "Einreichen musst du nichts. Den Endbetrag bestätigt die Rechnung von SIXT.")
 
 
+def _close_questions(c: dict):
+    """Die Fahrt ist gefahren: was nie beantwortet wurde, gilt wie angenommen (allein, nur Kostenstelle) und wird nicht mehr gefragt."""
+    info = c.setdefault("trip_info", {})
+    info.setdefault("passengers", 1)
+    info.setdefault("project", None)
+    c["questions"] = [q for q in c.get("questions") or [] if q["key"] not in ("passengers", "project")]
+
+
 def _said_returned(c: dict, text: str) -> tuple[str, list] | None:
     """'Auto ist zurück' bei einer reservierten Fahrt: der Beleg kommt sofort, ohne Modell."""
     if c["status"] != "approved" or "?" in text or not RETURNED.search(text):
@@ -3237,6 +3409,7 @@ def _said_returned(c: dict, text: str) -> tuple[str, list] | None:
     again = bool(c.get("returned"))
     w = _receipt_widget(c)
     c["returned"] = c.get("returned") or {"at": time.time()}
+    _close_questions(c)
     return ("Der Beleg liegt schon bereit, hier ist er noch einmal." if again else _returned_text(c, w)), [w]
 
 
@@ -3253,6 +3426,7 @@ def returned(case_id: str = "") -> dict | None:
         if c.get("returned") or c["status"] != "approved":
             return c
         c["returned"] = {"at": time.time()}
+        _close_questions(c)
         c["messages"].append(_msg("agent", _returned_text(c, w, "**Auto zurückgegeben** (Demo-Meldung). "), [w]))
         c["alert"] = True
         c["seq"] += 1

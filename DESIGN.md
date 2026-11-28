@@ -369,6 +369,13 @@ Dieselbe Bühne tragen die Fahrzeugkarte im Chat (240 x 252px), die Miniatur im 
 ### Buchungs-Fakten
 Zwei Spalten, Beschriftung 13px mit Icon, Wert 15px fett, Haarlinie zwischen den Zeilen. Vom Chat geändert: die Zeile ist 1.8s in `orange-soft` getönt, der neue Wert rückt ein. Der Gesamtpreis zählt um und zeigt die Differenz kurz als Pille.
 
+### Abholpass
+Sobald eine Fahrt freigegeben ist, wird die Buchungsspalte zur Karte für den Reisetag. Die Bühne bleibt und gibt in der Höhe nach. Darunter: die Zeit bis zur Abholung als Headline (34px, 32px in der schmalen Spalte) mit der Planzeit in 15px, die Station mit Adresse, Öffnungszeiten und der Pille "Route zur Station" (`ground`, 32px), die Reservierungsnummer in Display 28px auf einem Band in `ground` mit ihrer Herkunft in 13px, dann flache Zeilen (Beschriftung 13px links, Wert 15px fett rechts, Haarlinien). Änderungen im Spielraum stehen mit grünem Haken und Betrag darunter, eine neue ist 2.4s in `orange-soft` getönt. Der Hinweis "Mitbringen" ist als allgemeiner Hinweis beschriftet. Die drei Schritte stehen als eine Zeile im Fuß. Kommt die Freigabe live an, baut sich der Pass einmal von oben nach unten auf.
+
+### Schutz-Entscheid und Spielraum (Chef)
+- **Schutz-Entscheid:** Karte zwischen den offenen Anfragen und "Entschieden". Die Aussage als Urteil in Display 24px, darunter die Pakete als gleich breite Spalten mit Haarlinien (keine Karten in der Karte): Titel 15px fett, Selbstbeteiligung 13px, Summe in Display 26px, darunter Miettage und Schnitt pro Tag. Alle Pakete wiegen gleich, auch "Kein Extra-Schutz". Der gewählte Firmenstandard trägt eine orange Pille mit Haken, die anderen eine Pille mit Haarlinie. Unter 620px Kartenbreite zwei mal zwei.
+- **Spielraum:** Infozeile an der entschiedenen Karte, 15px, Uhr-Icon in `ink-3`, kein Knopf. Neu: oranger Punkt (pulst viermal) und 3.2s Tönung in `orange-soft`.
+
 ### Bewegung
 - **Kurven:** `--spring` (`cubic-bezier(.2, .9, .25, 1)`) für Ortswechsel und Erscheinen, `--out` (`cubic-bezier(.16, 1, .3, 1)`) für Einblenden von Text und Zustand.
 - **Dauern:** Druck 0.05s bis 0.12s, Zustand 0.15s bis 0.2s, Erscheinen 0.32s bis 0.5s, Auskunft (Tönung, Differenz) 1.8s bis 5s.
