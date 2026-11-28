@@ -2703,3 +2703,67 @@ $('list').addEventListener('click', async (ev) => {
   renderRail();
   tick(); // wählt, wenn nichts ausgewählt ist, die nächste Fahrt
 });
+
+// ---------- Spracheingabe (wie Wispr Flow): halten und sprechen, oder einmal klicken und mit erneutem Klick beenden ----------
+// Nutzt die Spracherkennung des Browsers (Chrome, Safari). Der Text erscheint live im Eingabefeld, gesendet wird mit Enter.
+{
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const mic = $('mic');
+  if (!SR) {
+    mic.hidden = true;
+  } else {
+    let rec = null;
+    let base = '';
+    let downAt = 0;
+    const live = (on) => {
+      mic.classList.toggle('is-live', on);
+      mic.setAttribute('aria-pressed', String(on));
+      $('composer').classList.toggle('is-listening', on);
+    };
+    const start = () => {
+      if (rec || input.disabled) return;
+      rec = new SR();
+      rec.lang = 'de-DE';
+      rec.interimResults = true;
+      rec.continuous = true;
+      base = input.value.trim() ? `${input.value.trim()} ` : '';
+      rec.onresult = (e) => {
+        input.value = base + [...e.results].map((r) => r[0].transcript).join('').trim();
+        input.dispatchEvent(new Event('input')); // Höhe und Senden-Knopf wie beim Tippen aktualisieren
+      };
+      rec.onerror = (e) => {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') input.placeholder = 'Das Mikrofon ist blockiert. Erlaube es oben in der Adressleiste.';
+      };
+      rec.onend = () => {
+        rec = null;
+        live(false);
+        input.focus();
+      };
+      try {
+        rec.start();
+        live(true);
+      } catch {
+        rec = null;
+      }
+    };
+    const stop = () => rec?.stop();
+    mic.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      downAt = Date.now();
+      if (rec) stop();
+      else start();
+    });
+    mic.addEventListener('pointerup', () => {
+      if (rec && Date.now() - downAt > 400) stop(); // gehalten: Loslassen beendet die Aufnahme
+    });
+    mic.addEventListener('keydown', (e) => {
+      if (e.key !== ' ' && e.key !== 'Enter') return;
+      e.preventDefault();
+      if (rec) stop();
+      else start();
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') stop();
+    });
+  }
+}
