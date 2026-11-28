@@ -1,6 +1,6 @@
 // UI-Schicht: Fahrten (links), Buchungs-Chat (Mitte), Buchung (rechts) und die Freigaben für den Chef.
 // Daten kommen aus api.js, Aussehen aus styles.css. Keine fetch-Aufrufe hier.
-import { loadCases, loadCase, createCase, deleteCase, loadConnectors, disconnectConnector, loadActivity, sendMessage, sendAction, checkout, retryCase, loadApprovals, decide, authError, initialRole,
+import { loadCases, loadCase, createCase, deleteCase, devVersion, loadConnectors, disconnectConnector, loadActivity, sendMessage, sendAction, checkout, retryCase, loadApprovals, decide, authError, initialRole,
   loadRules, addRule, addRuleText, deleteRule, uploadRulesPdf } from './api.js';
 
 const $ = (id) => document.getElementById(id);
@@ -298,7 +298,7 @@ function renderRail() {
   const rows = state.cases.filter((c) => c.status !== 'linked' || !ids.has(c.linked_to));
   const n = state.cases.filter((c) => c.status !== 'linked').length;
   fx.say($('count'), n === 1 ? '1 anstehend' : `${n} anstehend`);
-  const html = rows.length ? (typeof stackRow === 'function' ? stackRow() : '') + rows.map(caseRow).join('') : '<p class="rail-loading">In den nächsten vier Wochen steht kein Auswärtstermin an.</p>';
+  const html = rows.length ? rows.map(caseRow).join('') : '<p class="rail-loading">In den nächsten vier Wochen steht kein Auswärtstermin an.</p>';
   if (html !== rail.html) {
     const focus = list.contains(document.activeElement) ? document.activeElement.dataset.id : null;
     fx.railWas = { was: fx.railBefore(list), first: !rail.html };
@@ -709,12 +709,11 @@ const W = {
       const label = `Karte der Strecke von ${w.from} nach ${w.to}, ${w.map.km} Kilometer, ${n === 1 ? 'ein Ladestopp' : `${n} Ladestopps`}`;
       const src = w.map.real ? 'Route: OpenStreetMap. Karte: Esri.' : 'Strecke: Schätzung über die Luftlinie. Karte: Esri.';
       return `<div class="widget w-ev" role="group" aria-label="Elektrisch auf dieser Strecke">
-      ${mapSvg(w.map, { label, figs, head: `<div class="verdict">${esc(w.verdict)}</div>` })}
+      ${mapSvg(w.map, { label, figs })}
       <p class="w-note">Schätzung für ${esc(w.car)}. Reichweite geschätzt (Winter, Autobahn), Ladesäulen aus OpenStreetMap, Belegung nicht live. ${src}</p>
     </div>`;
     }
     return `<div class="widget w-ev" role="group" aria-label="Elektrisch auf dieser Strecke">
-      <div class="verdict">${esc(w.verdict)}</div>
       ${routeSvg(w)}
       <dl class="stats">${stat('Strecke', `${w.distance_km}<small>km</small>`)}${stat('Reichweite', `${w.range_km}<small>km</small>`)}${stat('Ladestopps', w.stops.length)}${stat('Fahrzeit', `${Math.floor(w.drive_min / 60)}<small>h</small>${String(w.drive_min % 60).padStart(2, '0')}<small>min</small>`)}</dl>
       <p class="w-note">Schätzung für ${esc(w.car)}. Reichweite geschätzt (Winter, Autobahn), Ladesäulen aus OpenStreetMap, Belegung nicht live.</p>
@@ -2538,7 +2537,7 @@ function syncMemory() {
 
 // Fuß der Schiene. Zeichnet nur bei Änderung neu, damit Fokus und Hover den Zwei-Sekunden-Takt überstehen. Nur neue Pillen bewegen sich.
 function renderPrefs(list) {
-  if (!Array.isArray(list)) return;
+  if (!Array.isArray(list) || !$('prefs')) return; // Bereich „Wie immer“ ist ausgeblendet
   const fresh = new Set(memory.known ? list.filter((p) => !memory.known.has(p.id)).map((p) => p.id) : []);
   memory.list = list;
   memory.known = new Set(list.map((p) => p.id));
@@ -2555,7 +2554,7 @@ function renderPrefs(list) {
   syncMemory();
 }
 
-$('prefs').addEventListener('click', async (ev) => {
+$('prefs')?.addEventListener('click', async (ev) => {
   const b = ev.target.closest('[data-forget]');
   if (!b || b.disabled) return;
   b.disabled = true;
@@ -3034,7 +3033,6 @@ async function loadStack(force = false) {
   const hash = decodeURIComponent(location.hash.slice(1));
   const named = state.cases.some((c) => c.id === hash && c.status !== 'linked');
   if (stack.open && stackMode() === 'none') leaveStack(); // nichts mehr zu entscheiden und nichts zu buchen
-  else if (!stack.open && !state.selected && !state.busy && !named && state.role === 'lena' && (stack.items.length || (hash === STACK_HASH && data.ready.count))) openStack();
   renderStack();
   renderRail();
 }
@@ -3120,7 +3118,7 @@ document.addEventListener('keydown', (ev) => {
 
 // #stapel in der Adresse öffnet den Stapel, auch ohne Neuladen
 window.addEventListener('hashchange', () => {
-  if (location.hash.slice(1) === STACK_HASH && stackMode() !== 'none') openStack();
+  // Entscheidungs-Stapel ist abgeschaltet (Experiment), #stapel öffnet nichts mehr
 });
 
 // ---------- Einstellungen: Konnektoren ----------
@@ -3306,4 +3304,17 @@ $('list').addEventListener('click', async (ev) => {
       if (e.key === 'Escape') stop();
     });
   }
+}
+
+// ---------- Live-Reload in der Entwicklung ----------
+// Ändert jemand Dateien in static/ (z. B. nach einem Pull), lädt die Seite neu. Der Login bleibt erhalten (Sessions im Server gesichert).
+// Abschalten vor der Demo: ORCA_LIVE_RELOAD=0 in der .env.
+{
+  let seen = null;
+  setInterval(async () => {
+    const r = await devVersion();
+    if (!r?.v) return;
+    if (seen && r.v !== seen && !state.busy && document.activeElement?.id !== 'message') location.reload();
+    else seen = r.v;
+  }, 1500);
 }

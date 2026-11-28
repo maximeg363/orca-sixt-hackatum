@@ -175,3 +175,6 @@ export const initialRole = () => {
 // state: 'detected' (erkannt, noch nicht gebucht) | 'pending' (gebucht, Freigabe offen) | 'reserved'.
 // Echt sind nur die Fahrten von company (live aus den Cases), alle anderen tragen simulated: true. Keine Namen von Personen.
 export const loadDemand = () => json('/api/demand');
+
+// Live-Reload in der Entwicklung: { v } ist der neueste Änderungszeitpunkt in static/ (null, wenn abgeschaltet).
+export const devVersion = () => json('/api/dev/version').catch(() => null);

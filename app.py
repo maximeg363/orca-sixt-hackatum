@@ -40,9 +40,41 @@ COMPANY = json.loads(Path(__file__).with_name("demo").joinpath("company.json").r
 
 # ponytail: Tokens im Speicher, pro Browser-Session. Neustart = neu verbinden. DB, wenn es mehr als eine Demo wird.
 SESSIONS: dict[str, dict] = {}
+# Sessions überleben Neustarts (uvicorn --reload startet bei jeder Python-Änderung neu): sonst wäre nach jedem Pull der Google-Login weg.
+# ponytail: Tokens im Klartext in .sessions.json (gitignored, nur lokal). Für echten Betrieb verschlüsselt oder in einer DB.
+SESSION_FILE = Path(__file__).with_name(".sessions.json")
+if SESSION_FILE.exists():
+    try:
+        SESSIONS.update({k: {**v, "scopes": set(v.get("scopes", []))} for k, v in json.loads(SESSION_FILE.read_text()).items()})
+    except (ValueError, AttributeError):
+        pass
+_saved_sessions = ""
+LIVE_RELOAD = os.environ.get("ORCA_LIVE_RELOAD", "1") == "1"  # vor der Demo auf 0 setzen, damit ein Push die Bühne nicht neu lädt
 
 app = FastAPI()
 app.mount("/static", StaticFiles(directory=Path(__file__).with_name("static")), name="static")
+
+
+@app.middleware("http")
+async def dev_middleware(request: Request, call_next):
+    """Frische Dateien ohne Cache (sonst zeigt v. a. Firefox nach einem Pull die alte Oberfläche) und Sessions sichern."""
+    global _saved_sessions
+    resp = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-cache"
+    data = json.dumps(SESSIONS, default=sorted, sort_keys=True)
+    if data != _saved_sessions:
+        SESSION_FILE.write_text(data)
+        _saved_sessions = data
+    return resp
+
+
+@app.get("/api/dev/version")
+def dev_version():
+    """Live-Reload: neuester Änderungszeitpunkt in static/. Die Seite lädt neu, sobald er sich ändert."""
+    if not LIVE_RELOAD:
+        return {"v": None}
+    return {"v": max(f.stat().st_mtime for f in Path(__file__).with_name("static").rglob("*") if f.is_file())}
 
 
 def session_id(request: Request) -> str | None:
