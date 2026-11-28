@@ -693,11 +693,12 @@ const W = {
     // Kennzahlen auf der Kartenbühne: Strecke, Fahrzeit, ganze Fahrt. Ohne echte Route nur die geschätzte Strecke.
     const ch = m?.charge;
     const chargeFig = ch?.stops ? ['Laden unterwegs', mapDur(ch.minutes)] : null;
-    // Weniger ist mehr: Strecke, Fahrzeit und, nur wenn nötig, die Ladezeit. Die ganze Strecke steht rechts in der Buchung.
+    // Weniger ist mehr: einfache Strecke, Fahrzeit und, nur wenn nötig, die Ladezeit. Hin und zurück steht rechts in der Buchung (booking.trip_km).
+    // Bei mehreren Zielen zeigt die Karte die ganze Fahrt: map.total_km ist dieselbe Zahl wie booking.trip_km.
     // Mehrere Ziele: Kilometer und Fahrzeit meinen beide die ganze Runde (Hinweg plus alle Abschnitte), sonst beide die einfache Strecke.
     const mins = !many ? m?.minutes : m.minutes && m.legs.every((g) => g.minutes) ? m.minutes + m.legs.reduce((sum, g) => sum + g.minutes, 0) : null;
     const figs = !m ? [] : m.real
-      ? [[many ? 'Ganze Fahrt' : 'Strecke', km(many ? m.total_km : m.km)], mins && ['Fahrzeit', mapDur(mins)], chargeFig].filter(Boolean)
+      ? [[many ? 'Ganze Fahrt' : 'Einfache Strecke', km(many ? m.total_km : m.km)], mins && ['Fahrzeit', mapDur(mins)], chargeFig].filter(Boolean)
       : [['Einfache Strecke, geschätzt', km(w.distance_km ?? m.km ?? '')], chargeFig].filter(Boolean);
     const label = m ? `Karte der Fahrt: ${m.points.map((p) => p.label).join(', ')}${m.km ? `. ${m.km} Kilometer einfache Strecke` : ''}` : '';
     const note = (w.note ? `${w.note} ` : '') + (!m ? (w.distance_km ? 'Strecke geschätzt.' : '')
@@ -890,8 +891,14 @@ const chatEl = $('composer').parentElement;
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // Ohne Anker ans Ende. Mit Anker (die eigene Frage) so weit, dass der Anfang der neuen Antwort unter dem Kopf steht.
+// rolling: bis wann die App gerade selbst rollt (ms), low: tiefste Stelle, seit sie zuletzt gerollt hat. Daran misst der Knopf "zum Ende",
+// ob man selbst nach oben gescrollt hat.
+const reach = { rolling: 0, low: 0 };
 function scrollDown(smooth = true, anchor = null) {
   const el = $('thread-scroll');
+  reach.rolling = performance.now() + 900;
+  reach.low = 0;
+  $('to-end')?.classList.remove('is-on');
   requestAnimationFrame(() => {
     const max = el.scrollHeight - el.clientHeight;
     const want = anchor?.isConnected ? anchor.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - $('chat-head').offsetHeight - 20 : max;
@@ -1053,7 +1060,20 @@ function renderThread(full) {
   syncSelection(d);
   renderSuggest(d);
   watchWriting(); // eine Nachricht, deren Text das Modell gerade erst schreibt, wächst live weiter
-  $('message').placeholder = d.status === 'preparing' ? 'Gleich kannst du schreiben' : d.status === 'draft' ? (matchMedia('(max-width: 960px)').matches ? 'Wohin und wann?' : 'Wohin und wann? Zum Beispiel: Donnerstag 10 Uhr nach Stuttgart') : d.status === 'pending' || d.status === 'approved' ? 'Noch eine Frage zu dieser Fahrt?' : $('message').clientWidth < 560 ? 'Was soll anders sein?' : PLACEHOLDER;
+  syncPlaceholder(d);
+}
+
+// Platzhalter der Eingabe. Die lange Form nur, wenn sie ganz ins Feld passt, sonst die kurze: gemessen wird der Text gegen die Breite des Feldes,
+// wie es mit der Buchung rechts steht (applyDetail ruft das nach renderBooking noch einmal auf, vorher ist die rechte Spalte beim ersten Öffnen noch ausgeblendet).
+let placeholderCtx;
+function syncPlaceholder(d) {
+  const el = $('message');
+  const cs = getComputedStyle(el);
+  const room = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  placeholderCtx ??= document.createElement('canvas').getContext('2d');
+  placeholderCtx.font = `${cs.fontSize} ${cs.fontFamily}`;
+  const pick = (long, short) => (placeholderCtx.measureText(long).width + 12 <= room ? long : short);
+  el.placeholder = d.status === 'preparing' ? 'Gleich kannst du schreiben' : d.status === 'draft' ? pick('Wohin und wann? Zum Beispiel: Donnerstag 10 Uhr nach Stuttgart', 'Wohin und wann?') : d.status === 'pending' || d.status === 'approved' ? 'Noch eine Frage zu dieser Fahrt?' : pick(PLACEHOLDER, 'Was soll anders sein?');
 }
 
 function renderChatHead() {
@@ -1167,7 +1187,7 @@ function factsHtml(b, changed = () => '') {
     <div class="fact${changed('station', 'pickup')}"><dt>${I.key(15)}Abholung</dt><dd>${whenHtml(b.pickup)}<small title="${esc(b.station.address || '')}">${esc(b.station.title)}</small></dd></div>
     <div class="fact${changed('station', 'return', 'return_station')}"><dt>${I.back(15)}Rückgabe</dt><dd>${whenHtml(b.return)}<small${b.return_station ? ` title="${esc(b.return_station.address || '')}"` : ''}>${esc((b.return_station || b.station).title)}${b.return_station ? ' <b class="fact-tag">Einweg</b>' : ''}</small></dd></div>
     <div class="fact${changed('protection')}"><dt>${I.shield(15)}Schutz</dt><dd>${esc(b.protection_info.title)}<small>${esc(b.protection_info.text || '')}</small></dd></div>
-    ${km ? `<div class="fact${changed('mileage')}"><dt>${ICO.road}Kilometer</dt><dd>${esc(km.title)}<small>${b.trip_km != null ? `Strecke rund ${esc(b.trip_km)} km` : esc(km.text || '')}${over ? ` <b class="fact-warn">${esc(over)} km darüber</b>` : ''}</small></dd></div>` : ''}
+    ${km ? `<div class="fact${changed('mileage')}"><dt>${ICO.road}Kilometer</dt><dd>${esc(km.title)}<small>${b.trip_km != null ? `${b.trip_round ? 'Hin und zurück' : 'Ganze Fahrt'} rund ${esc(b.trip_km)} km` : esc(km.text || '')}${over ? ` <b class="fact-warn">${esc(over)} km darüber</b>` : ''}</small></dd></div>` : ''}
     ${extras.length ? `<div class="fact${changed('extras')}"><dt>${ICO.plus}Extras</dt><dd>${extras.map((x) => esc(x.title || x.label)).join(', ')}</dd></div>` : ''}
     <div class="fact"><dt>${I.tag(15)}Kostenstelle</dt><dd>${esc(kst)}${b.project ? `<small>${esc(b.project)}</small>` : ''}</dd></div>
   </dl>`;
@@ -1303,7 +1323,7 @@ function bookingFoot(d, prev = null) {
   // Offene Punkte sperren den Knopf (oranger Punkt). Annahmen (booking.assumed) sperren nichts und stehen leise daneben: so gilt die Buchung gerade.
   // Die Kostenstelle als Annahme steht schon in den Fakten darüber. Ein Klick führt zu den Antwortknöpfen im Chat.
   const soft = (b.assumed || []).filter((m) => m.key !== 'project');
-  const asks = n || soft.length ? `<div class="open-list">${b.missing.map((m) => `<button type="button" class="open-item" data-ask="${esc(m.key)}">${esc(m.label)}</button>`).join('')}${soft.map((m) => `<button type="button" class="open-item is-soft" data-ask="${esc(m.key)}" title="Stimmt das nicht? Sag es Orca im Chat">${esc(m.label)}</button>`).join('')}</div>` : '';
+  const asks = n || soft.length ? `<div class="open-list">${b.missing.map((m) => `<button type="button" class="open-item" data-ask="${esc(m.key)}">${esc(m.label)}</button>`).join('')}${soft.map((m) => `<button type="button" class="open-item is-soft" data-ask="${esc(m.key)}" title="Stimmt das nicht? Ein Klick, und Orca fragt im Chat nach">${esc(m.label)}</button>`).join('')}</div>` : '';
   // Der Knopf heißt immer nach der Aktion. Gesperrt trägt er ein Schloss, der Grund steht als offene Punkte direkt darüber.
   const label = d.status === 'declined' ? 'Erneut buchen' : b.check.compliant ? 'Jetzt buchen' : 'Buchen und Freigabe anfragen';
   const why = n === 1 ? 'Gesperrt, eine Frage ist noch offen' : `Gesperrt, ${n} Fragen sind noch offen`;
@@ -1311,6 +1331,15 @@ function bookingFoot(d, prev = null) {
   const fine = b.can_checkout ? `<p class="b-fine">${b.self_approve ? `Im Rahmen der Vollmacht von ${esc(b.approver)} reserviert Orca sofort.` : `Danach gibt ${esc(b.approver)} frei.`} Bezahlt wird bei Abholung.</p>` : '';
   const ready = prev && !prev.can && b.can_checkout ? ' is-ready' : '';
   return `${head}${declined}${asks}${total}<button type="button" class="cta${ready}" id="cta" ${b.can_checkout ? '' : `disabled${n ? ` title="${why}"` : ''}`}>${b.can_checkout ? '' : ICO.lock}<span>${esc(label)}</span></button>${fine}`;
+}
+
+// Langer Fahrzeugname ("Mercedes-AMG SL 63 4MATIC+"): passt er nicht in die erlaubten Zeilen der Bühne, wird er kleiner gesetzt (.is-long in styles.css),
+// statt abgeschnitten zu werden. Kurze Namen bleiben unverändert, die Bühne springt nicht.
+function fitStageName() {
+  const n = $('stage-head')?.querySelector('.stage-name');
+  if (!n) return;
+  n.classList.remove('is-long');
+  n.classList.toggle('is-long', n.scrollHeight > n.clientHeight * 1.25); // eine abgeschnittene Zeile mehr, nicht nur die Unterlängen der engen Zeilenhöhe
 }
 
 // Die Spalte bleibt stehen, nur ihr Inhalt wechselt: so kann das Auto wechseln, der Preis umzählen und eine Zeile aufleuchten,
@@ -1345,6 +1374,7 @@ function renderBooking(force = false) {
   const fresh = swap ? ' is-in' : '';
   $('stage-head').outerHTML = `<div class="stage-head${fresh}" id="stage-head"><div class="stage-name">${esc(o ? o.title : 'Kein Angebot')}</div><div class="stage-sub">${esc(subtitle(o))}</div></div>`;
   $('stage-foot').outerHTML = `<div class="stage-foot${fresh}" id="stage-foot">${o ? `<div class="stage-price"><b>${eur.format(b.price_day)}</b><span>/ Tag</span></div><div class="stage-specs">${specsHtml(o)}</div>` : ''}</div>`;
+  fitStageName();
   swapCar(o, !prev || swap);
   const pass = d.status === 'approved'; // freigegeben: Abholpass statt Konfigurator
   el.classList.toggle('is-pass', pass);
@@ -1377,6 +1407,7 @@ function applyDetail(d, full = false) {
   state.headKey = headKey;
   renderThread(full);
   renderBooking();
+  syncPlaceholder(d); // erst jetzt steht fest, ob rechts die Buchung Platz nimmt
   renderPrefs(d.preferences); // Wie immer: die Antwort kann eine Gewohnheit gemerkt oder vergessen haben
   const locked = d.status !== 'open' && d.status !== 'declined';
   $('message').disabled = d.status === 'draft' ? false : locked && d.status !== 'pending' && d.status !== 'approved' ? true : !d.booking;
@@ -1656,12 +1687,16 @@ $('booking').addEventListener('click', (ev) => {
   if (ask) {
     peekBooking(false);
     // Die Antwortknöpfe zur Frage hängen an der letzten Nachricht, oft unter einer Karte außerhalb des Bilds: dorthin rollen und sie kurz betonen.
-    // Eine Annahme ohne eigene Knöpfe und alles ohne Knöpfe landet in der Eingabe.
+    // Eine Annahme, deren Knöpfe gerade nicht im Chat stehen, stellt Orca auf den Klick hin als Frage (Aktion ask): von selbst fragt Orca sie nur einmal je Fahrt.
     const chips = $('thread').querySelector('.msg:last-child .chips');
     const mine = chips && [...chips.querySelectorAll('[data-act]')].some((c) => JSON.parse(c.dataset.act).key === ask.dataset.ask);
     if (chips && (mine || !ask.matches('.is-soft'))) {
       chips.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'instant' : 'smooth' });
       fx.once(chips, 'is-nudge', 900);
+    } else if (ask.matches('.is-soft')) {
+      const id = state.selected;
+      run('', () => sendAction(id, { type: 'ask', key: ask.dataset.ask }, ''));
+      return;
     }
     $('message').focus({ preventScroll: true });
     return;
@@ -1740,11 +1775,19 @@ new ResizeObserver(() => {
   el.scrollTo({ top: atEnd ? el.scrollHeight : el.scrollTop + el.scrollHeight - before, behavior: 'instant' });
 }).observe($('chat-head'));
 
-// Knopf "zum Ende", sobald man im Verlauf nach oben gescrollt hat.
+// Knopf "zum Ende": nur, wenn man selbst im Verlauf nach oben gescrollt hat (mindestens 120px über die tiefste Stelle) und das Ende nicht schon im Bild ist.
+// Rollt die App selbst (scrollDown: Fahrt geöffnet, neue Antwort), bleibt er aus. Einmal sichtbar, bleibt er, bis man wieder unten ist.
 $('thread-scroll').addEventListener('scroll', (ev) => {
   const el = ev.currentTarget;
-  $('to-end').classList.toggle('is-on', el.scrollHeight - el.clientHeight - el.scrollTop > 160);
+  const btn = $('to-end');
+  reach.low = performance.now() < reach.rolling ? el.scrollTop : Math.max(reach.low, el.scrollTop);
+  btn.classList.toggle('is-on', el.scrollHeight - el.clientHeight - el.scrollTop > 160 && el.scrollTop < reach.low - (btn.classList.contains('is-on') ? 8 : 120));
 }, { passive: true });
+['wheel', 'touchmove', 'keydown'].forEach((type) => $('thread-scroll').addEventListener(type, () => { reach.rolling = 0; }, { passive: true })); // eigene Eingabe: ab jetzt zählt, wohin man selbst scrollt
+addEventListener('resize', () => {
+  if (state.detail) syncPlaceholder(state.detail);
+  fitStageName();
+});
 $('to-end').addEventListener('click', () => scrollDown());
 
 // Jede Eingabe im Chat beendet eine laufende Einblendung sofort.

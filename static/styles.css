@@ -766,7 +766,11 @@ button { font: inherit; color: inherit; }
 .send[disabled] { background: var(--line); color: var(--ink-3); cursor: default; transform: none; }
 .chat.is-busy .send svg { display: none; }
 .chat.is-busy .send::after { content: ""; width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .7s linear infinite; }
-.to-end { position: absolute; left: 50%; top: -6px; width: 36px; height: 36px; margin-left: -18px; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--ink); box-shadow: var(--shadow-2); display: grid; place-items: center; cursor: pointer; opacity: 0; pointer-events: none; transform: translateY(8px) scale(.9); transition: opacity .18s ease-out, transform .22s var(--spring), background-color .15s ease-out, color .15s ease-out; }
+/* Sprung zum Ende: am rechten Rand der Spur, knapp über dem Feld. Sein Bezug ist Zeile 1 des Rasters: mit Vorschlägen steht er rechts in deren Zeile
+   (die Chips machen Platz), ohne Vorschläge im Auslauf des Verlaufs direkt über dem Feld. Der Ring in der Farbe des Grunds hält Text auf Abstand,
+   der darunter durchläuft. Sichtbar nur, wenn man selbst nach oben gescrollt hat (app.js). */
+.composer:has(.to-end.is-on) .suggest { padding-right: 48px; }
+.to-end { position: absolute; grid-area: 1 / 1 / 2 / 2; right: 0; bottom: 10px; width: 36px; height: 36px; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--ink); box-shadow: var(--shadow-2), 0 0 0 7px var(--ground); display: grid; place-items: center; cursor: pointer; opacity: 0; pointer-events: none; transform: translateY(8px) scale(.9); transition: opacity .18s ease-out, transform .22s var(--spring), background-color .15s ease-out, color .15s ease-out; }
 .to-end.is-on { opacity: 1; pointer-events: auto; transform: none; }
 .to-end:hover { background: var(--black); border-color: var(--black); color: var(--on-black); }
 .to-end.is-on:active { transform: scale(.92); }
@@ -781,6 +785,7 @@ button { font: inherit; color: inherit; }
 .stage { position: relative; flex: 1 9999 320px; min-height: 176px; max-height: 348px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 4px; padding: 18px 20px 14px; background: var(--stage-floor), var(--stage); color: #fff; overflow: hidden; }
 .stage-head { position: relative; z-index: 1; min-width: 0; }
 .stage-name { font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase; font-size: 40px; line-height: .96; letter-spacing: .008em; text-wrap: balance; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.stage .stage-name.is-long { font-size: 28px; } /* passt der Name nicht in die erlaubten Zeilen, setzt app.js (fitStageName) ihn kleiner, statt ihn abzuschneiden */
 .stage-sub { color: var(--on-stage-2); font-size: 13px; margin-top: 5px; }
 .stage-carbox { position: relative; min-height: 0; container-type: size; }
 .stage-cars { --car-h: min(76cqw, 232cqh); position: absolute; left: 49%; bottom: calc(6px - var(--car-h) * .225); width: calc(var(--car-h) * 1.75); height: var(--car-h); translate: -50% 0; pointer-events: none; filter: drop-shadow(0 10px 9px rgb(0 0 0 / .3)); }
@@ -1498,6 +1503,7 @@ button { font: inherit; color: inherit; }
   .case { padding-block: 11px; }
   .booking .stage { min-height: 160px; padding: 14px 20px 12px; }
   .booking .stage-name { font-size: 34px; -webkit-line-clamp: 1; }
+  .booking .stage-name.is-long { font-size: 26px; -webkit-line-clamp: 2; } /* langer Name: kleiner und ganz lesbar, kurze Namen bleiben, wie sie sind */
   .booking .stage-cars { --car-h: min(62cqw, 262cqh); left: 61%; }
   .booking .facts { padding-block: 12px; row-gap: 10px; }
   .booking .fact:nth-child(n + 3) { padding-top: 10px; }

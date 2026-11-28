@@ -510,7 +510,7 @@ def ensure(events: list[dict]):
                         if x is not e and x["start"][:10] == e["start"][:10]][:6]  # weitere Termine am selben Tag: Kontext für das Modell (_think_intro)
             if old:  # Termin verschoben: Vorschlag neu bauen, aber Chat und Antworten behalten
                 c["messages"], c["seq"] = old["messages"], old["seq"] + 1
-                for k in ("trip_info", "own_prefs", "note"):
+                for k in ("trip_info", "own_prefs", "note", "soft_asked"):
                     if old.get(k):
                         c[k] = old[k]
             new.append(c)
@@ -566,10 +566,12 @@ def _build(c: dict):
             _finish(c)
             if c.get("wish"):  # ausdrücklicher Autowunsch aus dem Ad-hoc-Gespräch ("einen Porsche"): der erste Vorschlag zeigt ihn schon
                 _safe(lambda: _apply_wish(c))
+            _safe(lambda: _fit_mileage(c))  # Strecke über den Inklusiv-Kilometern: gleich das Paket ohne Nachzahlung
             if _mind_on():  # ein Modell ist da: es schaut einmal auf Termin und Vorschlag und schreibt die Eröffnung (_open, eigener Pool, Zeitlimit, Cache)
                 _minds.submit(_open, c)
                 return
             c["messages"].append(_intro(c))
+            _soft_seen(c, c["messages"][-1]["chips"])
             c["status"] = "open"
         _prefetch(b)
     except Exception as err:  # SIXT nicht erreichbar o. ä.: Case zeigt den Fehler, erneuter Aufruf versucht es wieder
@@ -583,6 +585,30 @@ def retry(c: dict):
     with LOCK:
         c["status"], c["error"] = "preparing", None
     _pool.submit(_build, c)
+
+
+def _fit_mileage(c: dict):
+    """Erster Vorschlag: liegt die Strecke über den Inklusiv-Kilometern, gilt gleich das günstigste Kilometerpaket ohne Nachzahlung.
+    Nur wenn es nicht teurer ist als die Nachzahlung und der Vorschlag dadurch nicht aus den Firmenregeln fällt.
+    c['km_fit'] merkt sich das für die Eröffnung (_intro nennt es in einem Halbsatz)."""
+    b = c["booking"]
+    c.pop("km_fit", None)
+    k = _km_check(c)
+    cur = k["current"]
+    if not cur or not cur["over_km"]:
+        return
+    fits =[m for m in k["options"] if not m["over_km"]]
+    best = min(fits, key=lambda m: m["price_total"]) if fits else None
+    if not best or best["price_total"] > cur["cost"]:
+        return
+    was_ok = b["check"]["compliant"]
+    b["mileage"] = best["id"]
+    _finish(c)
+    if was_ok and not b["check"]["compliant"]:
+        b["mileage"] = cur["id"]
+        _finish(c)
+        return
+    c["km_fit"] = {"to": best.get("included_km")}
 
 
 def _ev_ok(o: dict, c: dict) -> bool:
@@ -612,6 +638,12 @@ def _drive(c: dict) -> int:
         return int(c["drive_min"]) + 10  # echte Fahrzeit plus Puffer fürs Parken
     km = c.get("oneway_km")
     return int(km / 85 * 60) + 10 if km else 120
+
+
+def _dur(minutes: float) -> str:
+    """Fahrzeit im Format der Karte im Chat: "2 h 46 min", unter einer Stunde "56 min"."""
+    n = int(minutes)
+    return f"{n // 60} h {n % 60:02d} min" if n >= 60 else f"{n} min"
 
 
 def _questions(c: dict) -> list[dict]:
@@ -647,7 +679,8 @@ def _questions(c: dict) -> list[dict]:
             chips.append({"label": "Andere Station zeigen", "action": {"type": "show", "what": "stations", "city": COMPANY["home_city"] if not c.get("flight") else ""}})
         chips.append({"label": "Passt, ich komme später", "action": {"type": "answer", "key": "pickup_late", "value": "ok"}})
         qs.append({"key": "pickup_late", "label": "Abholzeit klären",
-                   "text": (f"Mit Abholung um {pick:%H:%M} und rund {drive} Minuten Fahrt wärst du erst gegen {arrive:%H:%M} da, "
+                   # Fahrzeit wie auf der Karte (reine Fahrzeit, gleiches Format), die Ankunft rechnet mit dem Puffer fürs Parken
+                   "text": (f"Mit Abholung um {pick:%H:%M} und rund {_dur(c.get('drive_min') or drive)} Fahrt wärst du erst gegen {arrive:%H:%M} da, "
                             f"dein Termin beginnt um {start:%H:%M}.{opens} Was passt dir besser?"),
                    "chips": chips})
     rst = _rst(b)  # Einweg: Öffnungszeiten und Rückweg zählen für die Rückgabestation
@@ -675,22 +708,40 @@ def _num(label: str | None) -> float:
     return float((m.group(1) or "") + m.group(2).replace(",", ".")) if m else 0.0
 
 
+def _trip_more(c: dict, chain: bool = True) -> list[tuple[str, str]]:
+    """Weitere Ziele derselben Fahrt nach dem ersten Termin, in Fahrreihenfolge, je (Ort, Uhrzeit): der mitlaufende zweite Termin, dann Ziele aus dem Chat.
+    Eine Quelle für die Karte (_trip_widget) und die Kilometer der Buchung (_trip_km). chain=False lässt den zweiten Termin einer durchgemieteten
+    Fahrt weg: seine Strecke zählt _finish schon als eigene Fahrt dazu."""
+    m, more = c.get("merge"), []
+    if m and m["state"] == "yes" and (chain or not m.get("chain")):
+        k = _city(((CASES.get(m.get("event_id")) or {}).get("event") or {}).get("location") or "")
+        if k:
+            more.append((k, m["start"][11:16]))
+    more += [(k, "") for k in c.get("stops") or [] if k in PLACES]
+    out, seen = [], {c.get("dest")}
+    for k, at in more:
+        if k not in seen:
+            seen.add(k)
+            out.append((k, at))
+    return out
+
+
 def _trip_km(c: dict) -> float | None:
-    """Geschätzte Strecke der ganzen Fahrt: Station, Termin, weitere Ziele aus dem Chat (c['stops']), zurück zur Station."""
+    """Geschätzte Strecke der ganzen Fahrt: Station, Termin, weitere Ziele (_trip_more), zurück zur Station. Dieselbe Zahl steht auf der Karte."""
     st = (c.get("booking") or {}).get("station") or {}
     if not c.get("oneway_km") or not c.get("dest") or not st.get("lat"):
         return c["oneway_km"] * 2 if c.get("oneway_km") else None
     home = (st["lat"], st["lon"])
     rs = (c.get("booking") or {}).get("return_station") or {}
     last = (rs["lat"], rs["lon"]) if rs.get("lat") else home  # Einweg: die Fahrt endet an der Rückgabestation
-    pts = [home, PLACES[c["dest"]], *[PLACES[s] for s in c.get("stops") or []], last]
-    if len(pts) == 3 and last == home:
+    pts = [PLACES[c["dest"]], *[PLACES[k] for k, _ in _trip_more(c, chain=False)], last]
+    if len(pts) == 2 and last == home:
         return c["oneway_km"] * 2  # einfacher Fall: echte Route hin und zurück, wie auf der Karte
 
     def leg(a, z):  # echte Straßenkilometer je Abschnitt, sonst Schätzung über die Luftlinie
-        r = road(a, tuple(z))
+        r = road(tuple(a), tuple(z))
         return r["km"] if r else _km(a, z)
-    return sum(leg(a, z) for a, z in zip(pts, pts[1:]))
+    return c["oneway_km"] + sum(leg(a, z) for a, z in zip(pts, pts[1:]))  # Hinweg wie auf der Karte, dann jeder weitere Abschnitt
 
 
 def _options(c: dict) -> dict | None:
@@ -754,6 +805,7 @@ def _finish(c: dict):
     if km and (c.get("merge") or {}).get("chain") and c["merge"]["state"] == "yes":
         km += c["merge"].get("km") or 0  # durchgemietet: die Strecke der zweiten Fahrt zählt für das Kilometerpaket mit
     b["trip_km"] = round(km / 10) * 10 if km else None
+    b["trip_round"] = bool(km) and not _trip_more(c) and not b.get("return_station")  # einfaches Hin und Zurück: rechts steht "Hin und zurück", sonst "Ganze Fahrt"
     extras = [x for x in opts.get("extras") or [] if x["id"] in (b.get("extras") or [])]
     b["extras"] = [x["id"] for x in extras]
     b["extras_info"] = extras
@@ -828,6 +880,10 @@ def _intro(c: dict, said: dict | None = None) -> dict:
     elif wish.get("done") is False and _wish_text(c):
         why = f"Zu deinem Wunsch ({_wish_text(c)}) gibt es an dieser Station gerade kein Angebot. {why}"
     text = f"**{o['title']}** für {eur(b['price_total'])}. {why}"
+    fit, inc = c.get("km_fit"), (b.get("mileage_info") or {}).get("included_km")
+    if fit and b.get("mileage_info") and inc == fit["to"] and b.get("trip_km"):  # _fit_mileage hat das Kilometerpaket schon passend gewählt: ein Halbsatz statt einer Nachzahlung
+        text = (f"**{o['title']}** für {eur(b['price_total'])}, {'unbegrenzte Kilometer' if inc is None else f'{inc} km'} schon eingerechnet, "
+                f"weil die {'Strecke hin und zurück' if b.get('trip_round') else 'ganze Fahrt'} rund {b['trip_km']} km hat. {why}")
     if c.get("flight"):
         text += f" {c['plan']['note']}"
     qs = c.get("questions") or []
@@ -876,17 +932,8 @@ def _trip_widget(c: dict) -> dict:
                   {"kind": "meeting", "label": (c.get("dest") or "").title(), "lat": rt["to"][0], "lon": rt["to"][1],
                    "time": "" if e.get("all_day") else e["start"][11:16]}]
         # Weitere Ziele derselben Fahrt (zweiter Termin am selben Tag, Ziele aus dem Chat): je ein Abschnitt, am Ende der Rückweg zur Station
-        more = []
-        if m and m["state"] == "yes":
-            k = _city(((CASES.get(m.get("event_id")) or {}).get("event") or {}).get("location") or "")
-            if k:
-                more.append((k, m["start"][11:16]))
-        more += [(k, "") for k in c.get("stops") or [] if k in PLACES]
-        legs, last, seen = [], rt["to"], {c.get("dest")}
-        for k, at in more:
-            if k in seen:
-                continue
-            seen.add(k)
+        legs, last = [], rt["to"]
+        for k, at in _trip_more(c):
             legs.append((last, list(PLACES[k])))
             last = list(PLACES[k])
             points.append({"kind": "meeting", "label": k.title(), "lat": last[0], "lon": last[1], "time": at})
@@ -896,7 +943,8 @@ def _trip_widget(c: dict) -> dict:
                  "minutes": round(r["min"]) if r else None} for p, q in legs for r in [road(p, q)]]
         out["map"] = {"line": rt["line"], "real": rt["real"], "km": round(km) if km else None,
                       "minutes": int(c["drive_min"]) if c.get("drive_min") else None, "points": points, "legs": legs,
-                      "total_km": round(km) + sum(g["km"] for g in legs) if legs else round(km) * 2 if km else None,
+                      # ganze Fahrt: dieselbe Zahl wie rechts in der Buchung (booking.trip_km aus _trip_km, auf 10 km gerundet)
+                      "total_km": b.get("trip_km") or (round(km) + sum(g["km"] for g in legs) if legs else round(km) * 2 if km else None),
                       "places": _map_places([rt["line"], *[g["line"] for g in legs]], [(p["lat"], p["lon"]) for p in points])}
         _add_charging(c, out, rt, legs, points)
     return out
@@ -1894,6 +1942,11 @@ def _act(c: dict, t: str, action: dict) -> tuple[str, list]:
             _finish(c)  # die Begründung steht: die offene Frage danach fällt weg, der Knopf rechts wird frei
         elif t == "show":
             text, widgets = tool_show(c, action.get("what", ""), action.get("city", ""))
+        elif t == "ask":  # Annahme-Zeile rechts in der Buchung: die Frage steht mit ihren Antwortknöpfen im Chat
+            q = next((x for x in c.get("questions") or [] if x["key"] == action.get("key")), None)
+            text, widgets = (q["text"] if q else "Das ist schon geklärt."), []
+            if q:
+                c["_chips"], c["asked"] = q["chips"], q["key"]
         elif t == "answer" and action.get("key") == "chain" and (c.get("chain") or {}).get("state") == "open":
             text, widgets = _chain_apply(c, action.get("value") == "yes")  # Durchmieten statt Doppelmiete
         elif t == "answer" and action.get("key") in ("pickup_late", "return_early"):
@@ -1917,6 +1970,17 @@ def _act(c: dict, t: str, action: dict) -> tuple[str, list]:
         else:
             text, widgets = "Das kann ich hier nicht ausführen.", []
         return text, widgets
+
+
+SOFT_KEYS = ("passengers", "project")  # Annahme-Fragen: sperren den Buchen-Knopf nicht (soft in _trip_questions)
+
+
+def _soft_seen(c: dict, chips: list | None):
+    """Merkt sich, welche Annahme-Fragen schon mit ihren Antwortknöpfen im Chat standen: von selbst stellt Orca jede nur einmal je Fahrt (_reply)."""
+    for ch in chips or []:
+        a = ch.get("action") or {}
+        if a.get("type") == "answer" and a.get("key") in SOFT_KEYS and a["key"] not in c.setdefault("soft_asked", []):
+            c["soft_asked"].append(a["key"])
 
 
 def _reply(c: dict, before: dict, text: str, widgets: list, chips: list | None = None, by_model: bool = False) -> dict:
@@ -1959,6 +2023,13 @@ def _reply(c: dict, before: dict, text: str, widgets: list, chips: list | None =
     qs = (c.get("questions") or []) if c["status"] in ("open", "declined") else []  # gebucht oder reserviert: keine Grundfragen mehr unter den Antworten
     if qs and qs[0]["key"] == "reason" and any(w.get("type") == "brief" for w in widgets):
         qs = []  # die Begründungen zum Antippen stehen im Chef-Brief darüber: keine zweite Frage, keine zweiten Knöpfe
+    if qs and qs[0].get("soft"):
+        # Annahmen (Mitfahrer, Projekt) stellt Orca höchstens einmal je Fahrt von selbst, und nie direkt nach einer harten Frage oder einer Begründung.
+        # Danach bleiben sie über die Annahme-Zeile rechts erreichbar (Aktion ask).
+        last = next((x for x in reversed(c["messages"]) if x["role"] == "agent"), None) or {}
+        after_hard = any((ch.get("action") or {}).get("type") == "answer" and ch["action"].get("key") not in SOFT_KEYS for ch in last.get("chips") or [])
+        if after_hard or "note" in b["changed"] or qs[0]["key"] in c.get("soft_asked", []):
+            qs = []
     if by_model:
         if not chips and qs and "?" not in (text or ""):  # keine eigene Frage des Modells: Antwortknöpfe zur offenen Grundfrage zeigen
             chips = qs[0]["chips"]
@@ -1976,6 +2047,7 @@ def _reply(c: dict, before: dict, text: str, widgets: list, chips: list | None =
         chips = [ch for ch in chips if ch["action"].get("type") == "answer"]  # die Auswege stehen im Widget darüber: nur "Passt so" bleibt als Chip
     if not chips and c["status"] in ("open", "declined") and (c.get("chain") or {}).get("state") == "open":
         chips = _chain_chips()  # der Vorschlag zum Durchmieten bleibt beantwortbar, solange nichts anderes gefragt ist
+    _soft_seen(c, chips)
     m = _msg("agent", text, widgets, chips)
     c["messages"].append(m)
     return m
@@ -2824,7 +2896,7 @@ def flight_cancelled() -> dict | None:
                        "old_total": old["price_total"], "merge": bool(also)}
         title = c["flight_event"]["title"]
         text = (f"**{title} fällt aus** (Demo-Meldung). Ich habe sofort umgeplant, damit dein Termin steht: "
-                f"du fährst ab der Station **{home['title']}** statt zu fliegen, rund {drive // 60} Stunden {drive % 60:02d} Minuten Fahrt. ")
+                f"du fährst ab der Station **{home['title']}** statt zu fliegen, rund {_dur(drive)} Fahrt. ")
         if eve:
             text += f"Abholung schon {_when(pickup)}, weil die Station morgens erst um {_window(home, start)[0] if _window(home, start) else 'später'} öffnet und du sonst zu spät wärst. "
         else:
@@ -4485,6 +4557,7 @@ def _open(c: dict):
             except Exception:
                 m = _intro(c)
             c["messages"].append(m)
+            _soft_seen(c, m["chips"])
             c["status"] = "open"
         _prefetch(c["booking"])
     except Exception as err:
