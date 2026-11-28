@@ -123,13 +123,14 @@ const deltaText = (delta) => (Math.abs(delta) < 0.005 ? 'gleicher Preis' : `${de
 const PICKED = `${I.check(13, 3)}Gewählt`;
 
 // Fahrzeugkarte im SIXT-Stil: Name in Versalien oben, Auto auf der dunklen Bühne, Preis unten.
-function offerCard(o, currentId) {
+function offerCard(o, currentId, allElectric = false) {
   const on = o.id === currentId;
-  const flags = [o.electric && '<span class="flag flag-ev">Elektro</span>', !o.compliant && '<span class="flag flag-over">Über Budget</span>'].filter(Boolean).join('');
+  // "Elektro" nur, wenn es etwas unterscheidet: Sind alle Autos der Auswahl elektrisch, sagt es schon der Titel.
+  const flags = [o.electric && !allElectric && '<span class="flag flag-ev">Elektro</span>', !o.compliant && '<span class="flag flag-over">Über Budget</span>'].filter(Boolean).join('');
   const spec = [o.passengers && `${o.passengers} Sitze`, o.transmission].filter(Boolean).join(' · ');
   return `<button type="button" class="offer" aria-pressed="${on}" data-offer="${esc(o.id)}" data-total="${Number(o.price_total) || 0}" ${act({ type: 'select_offer', offer_id: o.id }, `${o.title} nehmen`)}>
     <span class="offer-head"><span class="offer-name">${esc(o.title)}</span><span class="offer-spec">${esc(spec)}</span>${flags ? `<span class="offer-flag">${flags}</span>` : ''}</span>
-    <span class="offer-stage${o.image ? '' : ' is-noimg'}">${o.image ? `<img src="${esc(o.image)}" alt="" loading="lazy">` : I.car(44)}</span>
+    <span class="offer-stage${o.image ? '' : ' is-noimg'}">${o.image ? `<img src="${esc(o.image)}" alt="" decoding="async">` : I.car(44)}</span>
     <span class="offer-foot"><span class="offer-price"><b>${eur.format(o.price_day)}</b><small>pro Tag</small></span><span class="offer-delta">${on ? PICKED : esc(deltaText(o.delta))}</span></span>
   </button>`;
 }
@@ -194,11 +195,12 @@ const W = {
   trip: (w) => `<div class="widget" role="group" aria-label="Tagesablauf">${timeline(w.stops.map((s) => ({ time: s.time, label: s.label, sub: s.sub, cls: s.kind === 'meeting' ? 'is-stop' : '', icon: s.kind === 'pickup' ? I.key(13) : s.kind === 'return' ? I.back(13) : I.pin(13) })))}${w.distance_km ? `<p class="w-note">Rund ${w.distance_km} km einfache Strecke</p>` : ''}</div>`,
   offers: (w, d) => {
     const n = w.offers.length === 1 ? 'Ein Auto' : `${w.offers.length} Autos`;
+    const allElectric = w.offers.length > 1 && w.offers.every((o) => o.electric);
     return `<div class="w-offers" role="group" aria-label="${esc(w.title)}">
-      <div class="w-head"><span class="w-title">${esc(w.title)}</span><span class="w-meta">${n}</span></div>
-      <div class="carousel"><div class="offer-row">${w.offers.map((o) => offerCard(o, d.booking?.offer?.id)).join('')}</div>
+      <div class="w-head"><span class="w-title">${esc(w.title)}</span><span class="w-meta">${n}</span><span class="car-navs">
         <button type="button" class="car-nav car-prev" data-scroll="-1" tabindex="-1" aria-label="Vorherige Autos">${chevron.left}</button>
-        <button type="button" class="car-nav car-next" data-scroll="1" tabindex="-1" aria-label="Weitere Autos">${chevron.right}</button></div>
+        <button type="button" class="car-nav car-next" data-scroll="1" tabindex="-1" aria-label="Weitere Autos">${chevron.right}</button></span></div>
+      <div class="carousel"><div class="offer-row">${w.offers.map((o) => offerCard(o, d.booking?.offer?.id, allElectric)).join('')}</div></div>
       <p class="w-fold">${I.car(15)}${esc(w.title)}: ${n} gezeigt</p>
     </div>`;
   },
@@ -246,13 +248,29 @@ const W = {
       <p class="w-note">${esc(w.checked)}, echte Preise von SIXT für denselben Zeitraum. Die Ersparnis gilt für den Mietpreis.${fee}</p>
     </div>`;
   },
+  // Chef-Brief: so kommt die Anfrage beim Chef an, darunter Begründungen zum Antippen.
+  brief: (w) => {
+    const cell = (label, value, cls = '') => `<div${cls ? ` class="${cls}"` : ''}><dt>${label}</dt><dd>${value}</dd></div>`;
+    const why = w.note
+      ? `<p class="brief-note"><b>Deine Begründung:</b> ${esc(w.note)}</p>`
+      : `<div class="brief-why"><span class="row-sub">Begründung zum Antippen</span><div class="brief-reasons">${(w.reasons || []).map((r) => `<button type="button" class="chip" ${act({ type: 'set_note', text: r }, r)}>${esc(r)}</button>`).join('')}</div></div>`;
+    return `<div class="widget" role="group" aria-label="Anfrage an ${esc(w.approver)}">
+      <div class="w-head"><span class="w-title">So kommt es bei ${esc(w.approver)} an</span><span class="w-meta">Vorschau</span></div>
+      <p class="brief-line"><b>${esc(w.car)}</b> für ${esc(w.event)}<br>${esc(w.reason)} · ${esc(w.cost_center)}</p>
+      <dl class="stats is-fit">${cell('Pro Tag', eur.format(w.price_day))}${w.limit ? cell('Firmenlimit', eur.format(w.limit)) : ''}${w.extra ? cell('Mehrkosten', `+${eur.format(w.extra)}`, 'is-over') : ''}</dl>
+      ${w.extra ? `<p class="brief-alt">Mehrkosten gegenüber ${esc(w.alternative)}, dem passenden Auto im Budget.</p>` : ''}
+      ${why}
+    </div>`;
+  },
   rules: (w) => `<div class="widget" role="group" aria-label="Firmenregeln"><div class="w-head"><span class="w-title">${esc(w.company)}</span><span class="w-meta">Firmenregeln</span></div><ul class="rule-list">${w.rules.map((r) => `<li>${I.check(16)}<span>${esc(r)}</span></li>`).join('')}</ul></div>`,
   policy: (w) => `<div class="widget w-policy" role="group" aria-label="Hinweis zu den Firmenregeln">
       <div class="policy-top">${I.alert(20)}<span><b>${esc(w.offer.title)}: ${esc(w.reason)}</b>${esc(w.rule)}</span></div>
       ${w.alternative ? `<div class="policy-alt"><span class="policy-car${w.alternative.image ? '' : ' is-noimg'}">${w.alternative.image ? `<img src="${esc(w.alternative.image)}" alt="">` : I.car(28)}</span><span class="row-main"><span class="row-title">${esc(w.alternative.title)}</span><span class="row-sub">${eur.format(w.alternative.price_total)} gesamt${w.saving > 0 ? `, spart ${eur.format(w.saving)}` : ''}</span></span><button type="button" class="w-action" ${act({ type: 'select_offer', offer_id: w.alternative.id }, `Lieber ${w.alternative.title}`)}>Stattdessen nehmen</button></div>` : ''}
     </div>`,
   status: (w) => {
-    const t = { pending: ['Freigabe läuft', `Liegt bei ${w.approver}`, I.clock(20)], approved: ['Reserviert', `Reservierung ${w.reservation} (Testbuchung, simuliert)`, I.check(20)], declined: ['Abgelehnt', `Entschieden von ${w.approver}`, I.x(20)] }[w.state];
+    // "Freigabe läuft" bekommt kein eigenes Widget: Der Satz darüber und der Verlauf unten rechts sagen es schon.
+    const t = { approved: ['Reserviert', `Reservierung ${w.reservation} (Testbuchung, simuliert)`, I.check(20)], declined: ['Abgelehnt', `Entschieden von ${w.approver}`, I.x(20)] }[w.state];
+    if (!t) return '';
     return `<div class="widget w-status is-${w.state}"><span class="status-ico">${t[2]}</span><span class="status-main"><b>${t[0]}</b><span>${esc(t[1])}</span></span></div>`;
   },
 };
@@ -323,8 +341,9 @@ function finishReveal() {
 // Karussell: Pfeile und Kanten-Fade nur dort, wo es weitergeht.
 function carouselState(row) {
   const max = row.scrollWidth - row.clientWidth;
-  row.parentElement.classList.toggle('can-prev', row.scrollLeft > 8);
-  row.parentElement.classList.toggle('can-next', row.scrollLeft < max - 8);
+  const box = row.closest('.w-offers');
+  box.classList.toggle('can-prev', row.scrollLeft > 8);
+  box.classList.toggle('can-next', row.scrollLeft < max - 8);
 }
 
 // Markierungen folgen immer der aktuellen Buchung, auch in älteren Nachrichten.
@@ -406,7 +425,8 @@ function renderThread(full) {
       thread.getBoundingClientRect();
       thread.classList.add('is-swap');
     }
-    scrollDown(!full, live ? nodes.findLast((n) => n.classList.contains('msg-user')) || nodes[0] : null);
+    // Live: die eigene Frage nach oben. Case geöffnet: der Anfang der letzten Orca-Nachricht bleibt unter dem Kopf sichtbar.
+    scrollDown(!full, live ? nodes.findLast((n) => n.classList.contains('msg-user')) || nodes[0] : nodes.findLast((n) => n.classList.contains('msg-agent')));
   }
   if (d.status === 'preparing') thread.innerHTML = agentMsg('<div class="live" role="status"><div class="live-now"><span class="typing" aria-hidden="true"></span><span>Ich baue gerade deinen Vorschlag</span></div></div><ul class="work"><li>Station suchen</li><li>Angebote bei SIXT holen</li><li>Firmenregeln prüfen</li></ul>', 'is-temp');
   if (d.status === 'error') thread.innerHTML = agentMsg(`<div class="msg-text"><p>Für diesen Termin konnte ich bei SIXT kein Angebot holen: ${esc(d.error || 'unbekannter Fehler')}.</p></div><div class="chips"><button type="button" class="chip" data-retry>Erneut versuchen</button></div>`, 'is-temp');
@@ -525,6 +545,20 @@ function factsHtml(b, changed = () => '') {
   </dl>`;
 }
 
+// Karosserie auf Deutsch: SIXT liefert den Untertitel als "oder ähnlich | Sedan".
+const BODY = { sedan: 'Limousine', wagon: 'Kombi', convertible: 'Cabrio', coupe: 'Coupé' };
+const subtitle = (o) => String(o?.subtitle || '').replace(/\b(sedan|wagon|convertible|coupe)\b/gi, (m) => BODY[m.toLowerCase()]);
+const GHOST = `<span class="stage-ghost">${I.car(84)}</span>`; // Umriss, falls das Fahrzeugbild fehlt
+
+// Woraus sich der Gesamtpreis zusammensetzt, sobald er vom Tagespreis mal Tage abweicht (Kilometer, Schutz, Extras).
+function priceParts(b) {
+  const o = b.offer;
+  if (!o) return '';
+  const extras = (b.extras_info || []).reduce((sum, x) => sum + (x.price || 0) * (x.per_day ? b.days : 1), 0);
+  const parts = [['Auto', o.price_total], ['Kilometer', b.mileage_info?.price_total], ['Schutz', (b.protection_info?.per_day || 0) * b.days], ['Extras', extras]].filter(([, v], i) => i === 0 || v >= 0.005);
+  return parts.length > 1 ? parts.map(([k, v]) => `${k} ${eur.format(v)}`).join(' + ') : '';
+}
+
 const checkHtml = (b, text, extra = '') => `<div class="check${b.check.compliant ? '' : ' is-over'}">${b.check.compliant ? I.check(16) : I.alert(16)}<span>${esc(b.check.compliant ? 'Passt zu den Firmenregeln' : text)}</span>${extra}</div>`;
 
 // Fuß der Buchung: Regelstatus, offene Punkte, Preis und der Knopf. Nach dem Buchen die Strecke Gebucht, Freigabe, Reserviert.
@@ -536,7 +570,8 @@ function bookingFoot(d, prev = null) {
   const diff = prev && Math.abs(prev.total - b.price_total) >= 0.005 ? b.price_total - prev.total : 0;
   const delta = diff ? `<span class="total-delta${diff < 0 ? ' is-less' : ''}">${diff < 0 ? '−' : '+'}${eur.format(Math.abs(diff))}</span>` : '';
   const head = `${peek}${checkHtml(b, b.check.reason)}`;
-  const total = `<div class="total"><span class="total-label">Gesamt für ${b.days} ${b.days === 1 ? 'Tag' : 'Tage'}${delta}</span><span class="total-price num" id="total">${eur.format(b.price_total)}</span></div>`;
+  const parts = priceParts(b);
+  const total = `<div class="total"><span class="total-label">Gesamt für ${b.days} ${b.days === 1 ? 'Tag' : 'Tage'}${delta}</span><span class="total-price num" id="total">${eur.format(b.price_total)}</span>${parts ? `<span class="total-parts">${esc(parts)}</span>` : ''}</div>`;
   if (d.status === 'pending' || d.status === 'approved') {
     const ok = d.status === 'approved';
     const fresh = prev && prev.status !== d.status ? (prev.status === 'pending' ? ' is-fresh from-half' : ' is-fresh') : '';
@@ -551,10 +586,12 @@ function bookingFoot(d, prev = null) {
   const n = b.missing.length;
   const declined = d.status === 'declined' ? `<p class="b-note">${I.x(16)}<span>${esc(b.approver)} hat abgelehnt${d.approval?.comment ? `: ${esc(d.approval.comment)}` : '.'}</span></p>` : '';
   const asks = n ? `<div class="open-list">${b.missing.map((m) => `<button type="button" class="open-item" data-ask>${esc(m.label)}</button>`).join('')}</div>` : '';
-  const label = !b.can_checkout ? (n === 1 ? 'Noch eine Frage offen' : n ? `Noch ${n} Fragen offen` : 'Noch nicht buchbar') : d.status === 'declined' ? 'Erneut buchen' : b.check.compliant ? 'Jetzt buchen' : 'Buchen und Freigabe anfragen';
-  const fine = b.can_checkout ? `Ein Klick genügt. Danach gibt ${esc(b.approver)} frei, bezahlt wird bei der Abholung.` : n === 1 ? 'Beantworte die Frage im Chat, dann ist der Knopf frei.' : n ? 'Beantworte die Fragen im Chat, dann ist der Knopf frei.' : '';
+  // Der Knopf heißt immer nach der Aktion. Gesperrt trägt er ein Schloss, der Grund steht als offene Punkte direkt darüber.
+  const label = d.status === 'declined' ? 'Erneut buchen' : b.check.compliant ? 'Jetzt buchen' : 'Buchen und Freigabe anfragen';
+  const why = n === 1 ? 'Gesperrt, eine Frage ist noch offen' : `Gesperrt, ${n} Fragen sind noch offen`;
+  const fine = b.can_checkout ? `<p class="b-fine">Ein Klick genügt. Danach gibt ${esc(b.approver)} frei, bezahlt wird bei der Abholung.</p>` : '';
   const ready = prev && !prev.can && b.can_checkout ? ' is-ready' : '';
-  return `${head}${declined}${asks}${total}<button type="button" class="cta${ready}" id="cta" ${b.can_checkout ? '' : 'disabled'}>${b.can_checkout ? '' : ICO.lock}<span>${esc(label)}</span></button>${fine ? `<p class="b-fine">${fine}</p>` : ''}`;
+  return `${head}${declined}${asks}${total}<button type="button" class="cta${ready}" id="cta" ${b.can_checkout ? '' : `disabled${n ? ` title="${why}"` : ''}`}>${b.can_checkout ? '' : ICO.lock}<span>${esc(label)}</span></button>${fine}`;
 }
 
 // Die Spalte bleibt stehen, nur ihr Inhalt wechselt: so kann das Auto wechseln, der Preis umzählen und eine Zeile aufleuchten,
@@ -581,10 +618,10 @@ function renderBooking(force = false) {
   const swap = Boolean(prev && prev.offer !== o?.id);
   if (!prev) {
     tween(null);
-    el.innerHTML = '<div class="b-detail" id="b-detail"><div class="stage" id="stage"><div id="stage-head"></div><div class="stage-carbox"><div class="stage-cars" id="stage-cars"></div></div><div id="stage-foot"></div></div><div class="b-scroll" id="b-body"></div></div><div class="b-foot" id="b-foot"></div>';
+    el.innerHTML = `<div class="b-detail" id="b-detail"><div class="stage" id="stage"><div id="stage-head"></div><div class="stage-carbox">${GHOST}<div class="stage-cars" id="stage-cars"></div></div><div id="stage-foot"></div></div><div class="b-scroll" id="b-body"></div></div><div class="b-foot" id="b-foot"></div>`;
   }
   const fresh = swap ? ' is-in' : '';
-  $('stage-head').outerHTML = `<div class="stage-head${fresh}" id="stage-head"><div class="stage-name">${esc(o ? o.title : 'Kein Angebot')}</div><div class="stage-sub">${esc(o?.subtitle || '')}</div></div>`;
+  $('stage-head').outerHTML = `<div class="stage-head${fresh}" id="stage-head"><div class="stage-name">${esc(o ? o.title : 'Kein Angebot')}</div><div class="stage-sub">${esc(subtitle(o))}</div></div>`;
   $('stage-foot').outerHTML = `<div class="stage-foot${fresh}" id="stage-foot">${o ? `<div class="stage-price"><b>${eur.format(b.price_day)}</b><span>/ Tag</span></div><div class="stage-specs">${specsHtml(o)}</div>` : ''}</div>`;
   swapCar(o, !prev || swap);
   $('b-body').innerHTML = factsHtml(b, changed);
@@ -777,9 +814,11 @@ new ResizeObserver(() => {
   const h = $('chat-head').offsetHeight;
   if (!h) return;
   const el = $('thread-scroll');
-  const atEnd = el.scrollHeight - el.clientHeight - el.scrollTop < 8;
+  const before = el.scrollHeight;
+  const atEnd = before - el.clientHeight - el.scrollTop < 8;
   chatEl.style.setProperty('--chat-head-h', `${h}px`);
-  if (atEnd) el.scrollTo({ top: el.scrollHeight, behavior: 'instant' });
+  // Der Verlauf wächst oben mit dem Kopf: Position halten, damit nichts unter den Kopf rutscht.
+  el.scrollTo({ top: atEnd ? el.scrollHeight : el.scrollTop + el.scrollHeight - before, behavior: 'instant' });
 }).observe($('chat-head'));
 
 // Knopf "zum Ende", sobald man im Verlauf nach oben gescrollt hat.
@@ -797,7 +836,7 @@ chatEl.addEventListener('keydown', finishReveal, true);
 $('thread').addEventListener('click', (ev) => {
   const nav = ev.target.closest('[data-scroll]');
   if (nav) {
-    const row = nav.parentElement.querySelector('.offer-row');
+    const row = nav.closest('.w-offers').querySelector('.offer-row');
     row.scrollBy({ left: Number(nav.dataset.scroll) * Math.max(252, row.clientWidth - 120), behavior: reducedMotion() ? 'instant' : 'smooth' });
     return;
   }
@@ -854,10 +893,12 @@ function approvalCard(d, limit, was = '') {
   const open = d.status === 'pending';
   const first = esc(d.employee.name.split(' ')[0]);
   const days = `${b.days} ${b.days === 1 ? 'Tag' : 'Tage'}`;
-  const stage = `<div class="stage approval-stage"><div class="stage-head"><div class="stage-name">${esc(o.title)}</div><div class="stage-sub">${esc(o.subtitle || '')}</div></div><div class="stage-carbox"><div class="stage-cars">${o.image ? `<img class="stage-car" src="${esc(o.image_large || o.image)}" alt="${esc(o.title)}">` : ''}</div></div><div class="stage-foot"><div class="stage-specs">${specsHtml(o)}</div></div></div>`;
+  const src = o.image_large || o.image;
+  const parts = open ? priceParts(b) : '';
+  const stage = `<div class="stage approval-stage${src ? '' : ' is-noimg'}"><div class="stage-head"><div class="stage-name">${esc(o.title)}</div><div class="stage-sub">${esc(subtitle(o))}</div></div><div class="stage-carbox">${GHOST}<div class="stage-cars">${src ? `<img class="stage-car" src="${esc(src)}" alt="${esc(o.title)}">` : ''}</div></div><div class="stage-foot"><div class="stage-specs">${specsHtml(o)}</div></div></div>`;
   const top = `<div class="approval-top">
       <div><h2 class="approval-title">${esc(d.event.title)}</h2><p class="approval-who"><b>${esc(d.employee.name)}</b> · ${esc(fmtShort.format(date(b.pickup)))} bis ${esc(fmtShort.format(date(b.return)))} · ${days}</p></div>
-      <div class="approval-price"><span class="approval-total">${eur.format(b.price_total)}</span>${open ? `<span class="approval-day">${eur.format(b.price_day)} pro Tag${limit ? `, Limit ${esc(limit)} €` : ''}</span>` : ''}</div>
+      <div class="approval-price"><span class="approval-total">${eur.format(b.price_total)}</span>${open ? `<span class="approval-day">${eur.format(b.price_day)} pro Tag${limit ? `, Limit ${esc(limit)} €` : ''}</span>` : ''}${parts ? `<span class="approval-day">${esc(parts)}</span>` : ''}</div>
     </div>`;
   if (!open) {
     const result = a.decision === 'approved'

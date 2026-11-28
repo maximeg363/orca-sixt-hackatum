@@ -75,7 +75,7 @@ STEP_LABELS = {
     "ev_route": "Strecke und Ladestopps berechnen", "show": "Daten zusammenstellen", "answer_question": "Deine Antwort übernehmen",
     "note_for_approver": "Begründung für den Chef notieren",
     "suggest_extras": "Extras passend zum Termin auswählen", "add_stop": "Strecke mit dem weiteren Ziel neu rechnen",
-    "find_savings": "Günstigere Varianten bei SIXT durchrechnen",
+    "find_savings": "Günstigere Varianten bei SIXT durchrechnen", "approval_brief": "Anfrage an den Chef vorbereiten",
 }
 
 
@@ -589,7 +589,7 @@ def _snap(b: dict) -> dict:
     o = b["offer"] or {}
     return {"offer": o.get("id"), "station": b["station"]["id"], "pickup": b["pickup"], "return": b["return"],
             "protection": b["protection"], "mileage": f"{b.get('mileage')}|{b.get('trip_km')}",  # die Kilometer-Zeile rechts zeigt auch die Strecke
-            "extras": ",".join(b.get("extras") or []), "price": b.get("price_total")}
+            "extras": ",".join(b.get("extras") or []), "price": b.get("price_total"), "note": b.get("note")}
 
 
 def _intro(c: dict) -> dict:
@@ -687,7 +687,51 @@ def tool_select(c: dict, offer_id: str) -> tuple[str, list]:
     w = {"type": "policy", "offer": o, "reason": o["reason"], "rule": G["text"], "alternative": alt,
          "saving": round(o["price_total"] - alt["price_total"], 2) if alt else None, "approver": EMP["approver"]}
     return (f"**{o['title']}** ist drin, aber {o['reason'][:1].lower() + o['reason'][1:]}. Du kannst trotzdem buchen, "
-            f"dann entscheidet {EMP['approver']}. Schreib mir gern den Grund dazu."), [w]
+            f"dann entscheidet {EMP['approver']}. Tipp unten eine Begründung an oder schreib mir deine eigene."), [w, _brief_widget(c)]
+
+
+def _brief_reasons(c: dict) -> list[str]:
+    """Begründungen für den Chef zum Antippen, aus Termin und Auto abgeleitet (Plan B, das Modell formuliert mit approval_brief eigene)."""
+    b, e = c["booking"], c["event"]
+    o = b["offer"] or {}
+    title = e["title"].split(":")[0].strip()
+    n = e.get("attendees") or 0
+    out = [f"{title} mit {n} Teilnehmenden, da zählt der Auftritt" if n >= 2 else f"Wichtiger Termin: {title}"]
+    if (o.get("passengers") or 0) >= 5 and (o.get("bags") or 0) >= 4:
+        out.append(f"Ich brauche den Platz: {o['passengers']} Sitze und {o['bags']} Koffer für Material und Mitfahrende")
+    if (b.get("trip_km") or 0) >= 300:
+        out.append(f"Lange Strecke, rund {b['trip_km']} km auf dieser Fahrt")
+    return out[:3]
+
+
+def _brief_widget(c: dict, reasons: list | None = None) -> dict:
+    """Chef-Brief: so kommt die Anfrage beim Chef an (Auto, Limit, Mehrkosten gegenüber der Alternative im Budget), dazu Begründungen."""
+    b = c["booking"]
+    o = b["offer"]
+    alt = _choose(offers_for(b), c)
+    extra = round(o["price_total"] - alt["price_total"], 2) if alt and alt["id"] != o["id"] and alt["compliant"] else None
+    own = [" ".join(str(r).split())[:110] for r in (reasons or []) if str(r).strip()][:3]
+    return {"type": "brief", "approver": EMP["approver"], "from": EMP["name"], "event": c["event"]["title"], "car": o["title"],
+            "price_day": o["price_day"], "limit": G.get("max_price_per_day"), "reason": b["check"]["reason"],
+            "extra": extra if extra and extra > 0 else None, "alternative": alt["title"] if extra and extra > 0 else None,
+            "cost_center": EMP["cost_center"], "reasons": own or _brief_reasons(c), "note": c.get("note")}
+
+
+def tool_brief(c: dict, reasons: list | None = None) -> tuple[str, list]:
+    b = c["booking"]
+    if not b["offer"] or b["check"]["compliant"]:
+        return f"Die Buchung passt zu den Firmenregeln. {EMP['approver']} braucht dafür keine Begründung.", []
+    if c.get("note"):
+        return f"So geht die Anfrage an {EMP['approver']}, deine Begründung steht schon drin.", [_brief_widget(c, reasons)]
+    return f"So geht die Anfrage an {EMP['approver']}. Tipp eine Begründung an oder schreib mir deine eigene.", [_brief_widget(c, reasons)]
+
+
+def tool_note(c: dict, text: str) -> tuple[str, list]:
+    text = " ".join((text or "").split())[:400]
+    if not text:
+        return "Schreib mir die Begründung bitte in einem Satz.", []
+    c["note"] = c["booking"]["note"] = text
+    return f"Die Begründung steht in der Anfrage an {EMP['approver']}: „{text}“.", []
 
 
 def tool_times(c: dict, pickup: str | None = None, ret: str | None = None) -> tuple[str, list]:
@@ -977,7 +1021,9 @@ def tool_savings(c: dict) -> tuple[str, list]:
             end = max(end, _dt(m["end"]))
         ret = _iso(_dt(b["pickup"]) + timedelta(days=b["days"] - 1))
         if _dt(ret) >= end + timedelta(minutes=_drive(c)) and _fit(st, ret, "return") == ret:
-            same = _same_car(_safe(lambda: offers_for({"station": st, "pickup": b["pickup"], "return": ret})) or [], cur)
+            snap = {"station": st, "pickup": b["pickup"], "return": ret}
+            same = _same_car(_safe(lambda: offers_for(snap)) or [], cur) or _same_car(_safe(lambda: offers_for(snap, full=True)) or [], cur)
+            _step("Preis mit einem Miettag weniger geprüft")
             if same and same["price_total"] <= base - 1:
                 levers.append({"kind": "time", "icon": "clock", "title": f"Rückgabe schon {_when(ret)}",
                                "sub": f"Ein Miettag weniger, SIXT rechnet in 24-Stunden-Blöcken ab der Abholung. {eur(same['price_total'])} statt {eur(base)}.",
@@ -1035,6 +1081,8 @@ def tool_show(c: dict, what: str, city: str = "") -> tuple[str, list]:
         return tool_extras(c)
     if what == "savings":
         return tool_savings(c)
+    if what == "brief":
+        return tool_brief(c)
     if what == "rules":
         rules = [*G["lines"],
                  f"Kostenstelle {EMP['cost_center']} steht auf jeder Buchung",
@@ -1126,6 +1174,8 @@ def _act(c: dict, t: str, action: dict) -> tuple[str, list]:
             text, widgets = tool_mileage(c, str(action.get("id", "")))
         elif t == "set_extra":
             text, widgets = tool_extra(c, str(action.get("id", "")), bool(action.get("on", True)))
+        elif t == "set_note":
+            text, widgets = tool_note(c, str(action.get("text", "")))
         elif t == "show":
             text, widgets = tool_show(c, action.get("what", ""), action.get("city", ""))
         elif t == "answer" and action.get("key") in ("pickup_late", "return_early"):
@@ -1381,6 +1431,10 @@ TOOLS = [
     {"name": "find_savings", "description": "Sparhebel: rechnet echte günstigere Varianten bei SIXT durch (andere Station derselben Stadt mit demselben Auto, günstigeres Auto im Budget, "
      "ein Miettag weniger) und zeigt die bis zu drei größten Ersparnisse als Widget, jede mit einem Klick übernehmbar. Ändert nichts an der Buchung. "
      "Nutze es bei 'geht das günstiger', 'zu teuer', 'wo kann ich sparen'.", "parameters": {"type": "object", "properties": {}}},
+    {"name": "approval_brief", "description": "Chef-Brief: zeigt als Widget, wie die Anfrage beim Chef ankommt (Auto, Firmenlimit, Mehrkosten gegenüber der Alternative im Budget, Kostenstelle) "
+     "und bietet bis zu drei Begründungen zum Antippen an. Nur wenn die Buchung nicht zu den Firmenregeln passt. Formuliere die Begründungen aus Sicht der Reisenden, "
+     "konkret aus Termin, Strecke oder Mitfahrenden, je höchstens 90 Zeichen, nichts erfinden.",
+     "parameters": {"type": "object", "properties": {"reasons": {"type": "array", "items": {"type": "string"}}}}},
     {"name": "add_stop", "description": "Ein weiteres Ziel auf derselben Fahrt eintragen, z. B. 'danach fahre ich noch nach Zürich'. Rechnet die geschätzte Strecke neu und zeigt den Kilometer-Check und passende Extras.",
      "parameters": {"type": "object", "properties": {"city": {"type": "string", "description": "Stadtname, z. B. 'Zürich'"}}, "required": ["city"]}},
     {"name": "show", "description": "Ein Widget zeigen: stations (Stationen), protection (Schutzpakete), mileage (Kilometer-Check: Strecke gegen Inklusiv-Kilometer), extras (Extras), rules (Firmenregeln).",
@@ -1586,6 +1640,8 @@ def _run_tool(c: dict, name: str, a: dict) -> tuple[str, list]:
         return tool_stop(c, str(a.get("city", "")))
     if name == "find_savings":
         return tool_savings(c)
+    if name == "approval_brief":
+        return tool_brief(c, a.get("reasons") if isinstance(a.get("reasons"), list) else None)
     if name == "show":
         return tool_show(c, a.get("what", ""), a.get("city", ""))
     return "Unbekanntes Tool.", []
