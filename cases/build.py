@@ -208,9 +208,9 @@ def _refit_mileage(c: dict) -> str:
 
 def _ev_ok(o: dict, c: dict) -> bool:
     """E-Auto nur vorschlagen, wenn Hin- und Rückweg ohne Laden drin sind. Dieselbe Grenze wie im Ladeplan (charging.plan):
-    echte Reichweite (Winter, Autobahn) abzüglich der Reserve bei der Ankunft."""
+    echte Reichweite (Winter, Autobahn) abzüglich der Reserve bei der Rückgabe."""
     km = c.get("oneway_km")
-    return bool(km) and km * 2 <= charging.real_range(_range(o["title"]), _winter(c["event"]["start"])) * (1 - charging.RESERVE)
+    return bool(km) and km * 2 <= charging.real_range(_range(o["title"]), _winter(c["event"]["start"])) * (1 - charging.DEST_RESERVE)
 
 
 def _long_miss(o: dict | None, c: dict) -> bool:
@@ -254,8 +254,17 @@ def _charge_split(c: dict) -> tuple[int, int]:
     if not (b.get("offer") or {}).get("electric") or not km or not line:
         return 0, 0
     p = _safe(lambda: _trip_charge(c, line + line[::-1], km * 2, [(0, "Outbound"), (km, "Return trip")]))
-    stops = (p or {}).get("stops", [])
+    stops = [x for x in (p or {}).get("stops", []) if not x.get("at_dest")]  # Laden am Ziel kostet keine Fahrzeit: sie ist ohnehin dort
     return sum(x["minutes"] for x in stops if x["km"] < km), sum(x["minutes"] for x in stops if x["km"] >= km)
+
+
+def _charge_dest(c: dict) -> int:
+    """Ladezeit am Ziel in Minuten (das Auto lädt, während sie beim Termin ist). Zählt nur, wenn der Termin kürzer ist als das Laden."""
+    b, km, line = c.get("booking") or {}, c.get("oneway_km"), (c.get("route") or {}).get("line")
+    if not (b.get("offer") or {}).get("electric") or not km or not line:
+        return 0
+    p = _safe(lambda: _trip_charge(c, line + line[::-1], km * 2, [(0, "Outbound"), (km, "Return trip")]))
+    return sum(x["minutes"] for x in (p or {}).get("stops", []) if x.get("at_dest"))
 
 
 def _charge_out(c: dict) -> int:

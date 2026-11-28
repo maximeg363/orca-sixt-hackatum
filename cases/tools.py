@@ -161,11 +161,9 @@ def _early_for_charging(c: dict) -> str:
 
 def _charge_text(ch: dict) -> str:
     """Ein Satz zu den Ladestopps, getrennt nach Hin- und Rückweg, mit denselben Zahlen wie Karte und Zeitleiste."""
-    n_out, n_back = ch.get("outbound_stops", 0), ch["stops"] - ch.get("outbound_stops", 0)
-    stops = lambda n: "one charging stop" if n == 1 else f"{n} charging stops"  # noqa: E731
-    parts = ([f"{stops(n_out)} on the way there (about {ch['outbound_min']} min)"] if n_out else []) + \
-            ([f"{stops(n_back)} on the way back (about {ch['minutes'] - ch['outbound_min']} min)"] if n_back else [])
-    return (" and ".join(parts) + ".")[:1].upper() + (" and ".join(parts) + ".")[1:]
+    n_out, n_dest = ch.get("outbound_stops", 0), ch.get("dest_stops", 0)
+    m_out, m_dest = ch.get("outbound_min", 0), ch.get("dest_min", 0)
+    return _charge_say((n_out, m_out), (n_dest, m_dest), (ch["stops"] - n_out - n_dest, ch["minutes"] - m_out - m_dest), ch.get("place", ""))
 
 
 def _alt_in_budget(c: dict) -> dict | None:
@@ -258,7 +256,7 @@ def tool_station(c: dict, query: str = "", station_id: str = "") -> tuple[str, l
 # Querverweise am Ende: so dürfen sich Module gegenseitig aufrufen (alle def stehen beim Import schon)
 from .live import _pause  # noqa: E402
 from .util import _dt, _iso, _when, eur  # noqa: E402
-from .offers import _fit, _rst, _safe, _station, find_station, offers_for  # noqa: E402
+from .offers import _charge_say, _fit, _rst, _safe, _station, find_station, offers_for  # noqa: E402
 from .build import _charge_out, _choose, _drive, _refit_mileage  # noqa: E402
 from .finish import _finish, _refresh  # noqa: E402
 from .returns import _trip_view  # noqa: E402

@@ -8,11 +8,14 @@ Rechenweg in plan():
 1. Die Fahrt ist eine Linie aus Punkten (Hinweg, weitere Ziele, Rückweg). Jede Ladesäule bis 2,5 km neben der
    Linie bekommt ihren Streckenkilometer und den Umweg dorthin.
 2. Echte Reichweite = Herstellerwert, im Winter 20 Prozent weniger, auf der Autobahn nochmals 15 Prozent weniger.
-   Start mit vollem Akku, Ankunft an jeder Säule und an der Rückgabe mit mindestens 15 Prozent Reserve.
+   Start mit vollem Akku, Ankunft an jeder Säule unterwegs mit mindestens 15 Prozent Reserve, an der Rückgabe und an der Säule am Ziel
+   mit mindestens 10 Prozent (dort ist Schluss, ein Stopp kurz davor wäre Zeitverschwendung).
 3. Reicht der Akku für die ganze Fahrt, gibt es keinen Stopp. Sonst wird so spät wie möglich geladen (wenige Stopps,
    und Stopps rutschen auf den Rückweg, wo sie den Termin nicht gefährden). Gewählt wird der letzte erreichbare Schnelllader
    (ab 100 kW, sonst jeder); Leistung und Umweg entscheiden nur zwischen nahezu gleich weit entfernten Säulen.
-4. Geladen wird nur so viel wie nötig, höchstens bis 80 Prozent (darüber lädt jedes Auto langsam). Die Ladezeit
+4. Am Ziel steht das Auto während des Termins ohnehin (dwell): ist die Säule am Ziel mit 10 Prozent Reserve erreichbar und läge der nächste Stopp
+   nur kurz vor oder nach dem Ziel, wird stattdessen an einer Säule beim Ziel geladen, während sie dort ist. Kein Umweg, keine Wartezeit auf dem Hinweg.
+5. Geladen wird nur so viel wie nötig, höchstens bis 80 Prozent (darüber lädt jedes Auto langsam). Die Ladezeit
    folgt aus Energie und Ladeleistung.
 """
 
@@ -28,6 +31,9 @@ RESERVE = 0.15   # Mindestladung bei jeder Ankunft
 CHARGE_TO = 0.80  # bis hierhin lädt ein Schnelllader zügig
 KWH_PER_KM = 0.20  # Autobahn, eher vorsichtig
 CORRIDOR_KM = 2.5  # wie weit eine Säule neben der Route liegen darf
+DEST_NEAR_KM = 25  # ein Stopp so nah am Ziel wird zum Laden am Ziel
+DEST_CHARGER_KM = 6  # so weit darf die Säule am Ziel vom Termin entfernt sein
+DEST_RESERVE = 0.10  # Ankunft am Ziel oder an der Rückgabe: dort ist Schluss (Säule am Ziel, Station), darum genügt eine kleinere Reserve als unterwegs
 FAST_BRANDS = ("ionity", "tesla", "enbw", "fastned", "aral pulse", "allego", "ewe go", "e.on drive")
 
 
@@ -94,13 +100,25 @@ def _minutes(kwh: float, kw: int) -> int:
     return int(max(10, math.ceil(m / 5) * 5))
 
 
-def plan(line: list, total_km: float, nominal_km: float, winter: bool, marks: list[tuple] | None = None) -> dict:
+def _at_dest(pt: tuple) -> tuple[float, tuple] | None:
+    """Schnelllader beim Ziel: (Entfernung in km, Säule), am liebsten ab 100 kW, sonst der nächste. None, wenn keiner nah genug ist."""
+    pad = DEST_CHARGER_KM / 111
+    near = [(_dist(pt, ch), ch) for ch in CHARGERS if abs(ch[0] - pt[0]) <= pad and abs(ch[1] - pt[1]) <= pad * 1.6]
+    near = [x for x in near if x[0] <= DEST_CHARGER_KM]
+    if not near:
+        return None
+    fast = [x for x in near if _power(x[1]) >= 100] or near
+    return min(fast, key=lambda x: x[0] - min(_power(x[1]), 300) / 100)
+
+
+def plan(line: list, total_km: float, nominal_km: float, winter: bool, marks: list[tuple] | None = None, dwell: float | None = None) -> dict:
     """Ladestopps für eine Fahrt entlang line (Punkte [lat, lon] in Fahrtrichtung, total_km echte Strecke).
     marks: [(Streckenkilometer, Name)] zum Einordnen der Stopps, z. B. [(81, "Termin München")].
+    dwell: Streckenkilometer des Ziels, an dem das Auto während des Termins steht (dort lädt es ohne Zeitverlust, Stopp mit at_dest).
     Liefert { needed, range_km, stops: [...], arrive_pct, source }."""
     rr = real_range(nominal_km, winter)
     res = {"range_km": round(rr), "needed": False, "stops": [], "source": SOURCE, "total_km": round(total_km)}
-    if total_km <= rr * (1 - RESERVE):
+    if total_km <= rr * (1 - DEST_RESERVE):  # Rückgabe mit mindestens 10 Prozent: kein Ladestopp kurz vor der Station
         res["arrive_pct"] = round(100 * (1 - total_km / rr))
         return res
     res["needed"] = True
@@ -108,9 +126,14 @@ def plan(line: list, total_km: float, nominal_km: float, winter: bool, marks: li
     pos, soc = 0.0, rr  # Streckenkilometer und Reichweite im Akku (in km)
     for _ in range(14):
         reach = pos + soc - rr * RESERVE
-        if reach >= total_km:
+        if pos + soc - rr * DEST_RESERVE >= total_km:  # die Station ist mit 10 Prozent erreichbar: kein Stopp kurz vor der Rückgabe
             break
         window = [c for c in cands if pos + 10 < c[0] <= reach - c[1]]
+        dest = None
+        if dwell is not None and pos < dwell:
+            spot = _at_dest(_point(line, dwell / total_km))
+            if spot and dwell + spot[0] <= pos + soc - rr * DEST_RESERVE:  # Ziel und Säule dort erreichbar, Säule in der Nähe
+                dest = spot
         if window:
             # so spät wie möglich laden, das spart ganze Stopps. Nur echte Schnelllader (ab 100 kW), wenn es im Abschnitt welche gibt;
             # Leistung, Marke und Umweg entscheiden nur zwischen fast gleich weit entfernten Säulen (ein Punkt Score etwa 50 m Strecke).
@@ -119,7 +142,12 @@ def plan(line: list, total_km: float, nominal_km: float, winter: bool, marks: li
             km, off, ch = pick
             stop = {"lat": ch[0], "lon": ch[1], "name": ch[2] or ch[3] or "Fast charger", "operator": ch[3], "kw": ch[4],
                     "points": ch[5], "detour_km": round(off, 1), "estimate": False}
-        else:  # keine eingetragene Säule im Abschnitt: geschätzter Punkt auf der Linie, ehrlich als Schätzung markiert
+        if dest and (not window or km <= dwell + DEST_NEAR_KM):  # der Stopp läge kurz vor oder nach dem Ziel: dann am Ziel laden, während sie dort ist
+            off, ch = dest
+            km = dwell
+            stop = {"lat": ch[0], "lon": ch[1], "name": ch[2] or ch[3] or "Fast charger", "operator": ch[3], "kw": ch[4],
+                    "points": ch[5], "detour_km": round(off, 1), "estimate": False, "at_dest": True}
+        elif not window:  # keine eingetragene Säule im Abschnitt: geschätzter Punkt auf der Linie, ehrlich als Schätzung markiert
             km, off = pos + (reach - pos) * 0.85, 0.0
             p = _point(line, km / total_km)
             stop = {"lat": p[0], "lon": p[1], "name": "Fast charger", "operator": "", "kw": 0, "points": 0, "detour_km": 0, "estimate": True}

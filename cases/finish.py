@@ -49,6 +49,8 @@ def _questions(c: dict) -> list[dict]:
                    "text": (f"With pickup at {pick:%H:%M} and about {_dur(c.get('drive_min') or drive)} of driving, you'd only get there around {arrive:%H:%M}, "
                             f"but your meeting starts at {start:%H:%M}.{opens} What works better for you?"),
                    "chips": chips})
+    if not e.get("all_day") and not chain:
+        end = max(end, arrive + timedelta(minutes=_charge_dest(c)))  # Laden am Ziel dauert länger als der Termin: los geht es danach
     rst = _rst(b)  # Einweg: Öffnungszeiten und Rückweg zählen für die Rückgabestation
     drive = _drive(c, back=True)  # Rückweg: beim E-Auto mit den Ladepausen des Rückwegs
     if chain:  # der Rückweg startet am zweiten Termin, mit dessen Fahrzeit
@@ -378,7 +380,7 @@ def _schedule(c: dict) -> dict | None:
         return None
     start, end = _dt(e["start"]), _dt(e["end"])
     arrive = _dt(b["pickup"]) + timedelta(minutes=_drive(c))
-    leave = max(end, arrive)  # zu spät angekommen: los geht es frühestens bei der Ankunft
+    leave = max(end, arrive + timedelta(minutes=_charge_dest(c)))  # zu spät angekommen oder noch am Laden: los geht es frühestens danach
     late = max(0, int((arrive - start).total_seconds() // 60)) if arrive > start + timedelta(minutes=5) else 0
     return {"arrive": arrive, "leave": leave, "back": leave + timedelta(minutes=_drive(c, back=True)), "late": late}
 
@@ -401,17 +403,19 @@ def _add_charging(c: dict, out: dict, rt: dict, legs: list, points: list):
     if not p:
         return
     stops = [_stop_out(s) for s in p["stops"]]
-    out_min = sum(s["minutes"] for s in stops if s["km"] < km)
+    before = [s for s in stops if s["km"] < km and not s.get("at_dest")]
+    at_dest = [s for s in stops if s.get("at_dest")]  # lädt am Ziel, während sie beim Termin ist: keine Fahrzeit
+    after = [s for s in stops if s not in before and s not in at_dest]
+    out_min, dest_min = sum(s["minutes"] for s in before), sum(s["minutes"] for s in at_dest)
     m["charge"] = {"needed": p["needed"], "stops": len(stops), "minutes": sum(s["minutes"] for s in stops), "outbound_min": out_min,
-                   "outbound_stops": len([s for s in stops if s["km"] < km]),
+                   "outbound_stops": len(before), "dest_stops": len(at_dest), "dest_min": dest_min, "place": (c.get("dest") or "").title(),
                    "arrive_pct": p["arrive_pct"], "range_km": p["range_km"], "source": p["source"]}
     if not stops:
         return
-    before = [s for s in stops if s["km"] < km]
-    after = [s for s in stops if s["km"] >= km]
-    if not legs:  # einfaches Hin und Zurück: die Karte zeigt den Hinweg, also nur dessen Ladestopps; der Rückweg ist eine Zeile in der Zeitleiste
-        m["charge"]["fig"] = (["Charging on the way", out_min] if before else ["Charging on the way back", sum(s["minutes"] for s in after)])
-        stops = before
+    if not legs:  # einfaches Hin und Zurück: die Karte zeigt den Hinweg mit dem Laden am Ziel; der Rückweg ist eine Zeile in der Zeitleiste
+        m["charge"]["fig"] = (["Charging on the way", out_min] if before else ["Charging at the destination", dest_min] if at_dest
+                              else ["Charging on the way back", sum(s["minutes"] for s in after)])
+        stops = before + at_dest
     # Karte: dieselbe Säule auf Hin- und Rückweg ist ein Marker mit beiden Ladezeiten
     shown: dict = {}
     for s in stops:
@@ -436,6 +440,13 @@ def _add_charging(c: dict, out: dict, rt: dict, legs: list, points: list):
     for i, s in enumerate(before):
         line.insert(1 + i, item(s, _when(_iso(t0 + timedelta(minutes=s["km"] * per_km + waited)))))
         waited += s["minutes"]
+    if at_dest:  # direkt nach dem ersten Termin in der Zeitleiste: geladen wird, während sie dort ist
+        first = next((i for i, x in enumerate(line) if x["kind"] == "meeting"), len(line) - 1)
+        for j, s in enumerate(at_dest):
+            sch0 = _schedule(c)
+            when = "All day" if e.get("all_day") else f"From {max(_dt(e['start']), sch0['arrive'] if sch0 else _dt(e['start'])):%H:%M}"
+            sub = f"{s['minutes']} min while you're there, {s['arrive_pct']} to {s['leave_pct']} %" + (f", {s['detour_km']:g} km from the meeting" if s.get("detour_km") else "")
+            line.insert(first + 1 + j, {"kind": "charge", "time": when, "label": s["label"], "sub": sub})
     sch = _schedule(c)
     t1 = (sch["leave"] if sch else _dt(e["end"])) if e.get("end") and not e.get("all_day") and not legs else None
     if after and not legs:
@@ -476,7 +487,7 @@ def _add_charging(c: dict, out: dict, rt: dict, legs: list, points: list):
 from .live import _step  # noqa: E402
 from .util import _city, _day, _days, _dt, _iso, _km, _map_places, _measure, _msg, _when, eur, road  # noqa: E402
 from .offers import _before, _fit, _hm, _open_day, _prefetch, _rst, _safe, _stop_out, _trip_charge, _window, offers_for  # noqa: E402
-from .build import _choose, _drive, _dur  # noqa: E402
+from .build import _charge_dest, _choose, _drive, _dur  # noqa: E402
 from .tools import _charge_text  # noqa: E402
 from .options import _mileage_widget  # noqa: E402
 from .booking import PROTECT  # noqa: E402

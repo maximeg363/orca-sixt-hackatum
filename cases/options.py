@@ -361,7 +361,7 @@ def tool_ev(c: dict, city: str = "") -> tuple[str, list]:
                 f"Yes, the **{car['title']}** works. {_charge_text(ch)}")
         return text, [w]
     if dest and st.get("lat"):
-        w = ev_plan(car["title"], (st["lat"], st["lon"]), PLACES[dest], st["title"], dest.title(), c["event"]["start"])
+        w = ev_plan(car["title"], (st["lat"], st["lon"]), PLACES[dest], st["title"], dest.title(), c["event"]["start"], not c.get("depart_fixed"))
         widgets.append(w)
         text = f"{w['verdict']} Calculated with the **{car['title']}** and a range of about {w['range_km']} km."
     else:

@@ -235,30 +235,43 @@ def _stop_out(s: dict) -> dict:
     return {**s, "label": name, "near": name, "near_km": round(_km((s["lat"], s["lon"]), PLACES[near]) / 1.25)}
 
 
-def ev_plan(title: str, a, b, from_label: str, to_label: str, when: str | None = None) -> dict:
+def _charge_say(out: tuple, dest: tuple, back: tuple, place: str = "") -> str:
+    """Ein Satz zu den Ladestopps, getrennt nach Hinweg, Ziel (lädt, während sie dort ist) und Rückweg. Je (Anzahl, Minuten)."""
+    num = lambda k: {1: "one", 2: "two", 3: "three"}.get(k, str(k))  # noqa: E731
+    stops = lambda n: f"{num(n)} charging stop{'s' if n > 1 else ''}"  # noqa: E731
+    parts = ([f"{stops(out[0])} on the way there (about {out[1]} min)"] if out[0] else []) + \
+            ([f"charging{' near ' + place if place else ' at the destination'} while you're there (about {dest[1]} min, no time lost)"] if dest[0] else []) + \
+            ([f"{stops(back[0])} on the way back (about {back[1]} min)"] if back[0] else [])
+    if not out[0] and dest[0]:
+        parts.insert(0, "no charging on the way there")
+    text = (", ".join(parts[:-1]) + " and " + parts[-1]) if len(parts) > 1 else (parts[0] if parts else "")
+    return (text[:1].upper() + text[1:] + ".") if text else ""
+
+
+def ev_plan(title: str, a, b, from_label: str, to_label: str, when: str | None = None, dwell: bool = True) -> dict:
     """Geht die Fahrt mit diesem E-Auto? Gerechnet wird hin und zurück (Station, Termin, Station), wie im Ladeplan der gebuchten Fahrt.
-    Die Karte zeigt den Hinweg mit dessen Ladestopps, Zahlen und Urteil gelten für die ganze Fahrt."""
+    Die Karte zeigt den Hinweg mit dessen Ladestopps und dem Laden am Ziel, Zahlen und Urteil gelten für die ganze Fahrt.
+    dwell: am Ziel steht das Auto während des Termins, dort darf es laden (False, wenn sie gleich umdreht)."""
     r = road(a, b)  # echte Route für Strecke, Fahrzeit und Karte, sonst Luftlinie mal 1,25
     dist = r["km"] if r else _km(a, b)
     line = r["line"] if r else [list(a), list(b)]
-    p = charging.plan(line + line[::-1], dist * 2, _range(title), _winter(when), [(0, "Outbound"), (dist, "Return trip")])
+    p = charging.plan(line + line[::-1], dist * 2, _range(title), _winter(when), [(0, "Outbound"), (dist, "Return trip")], dist if dwell else None)
     stops = [_stop_out(s) for s in p["stops"]]
-    out = [{**s, "at": round(s["km"] / dist, 3)} for s in stops if s["km"] < dist]  # die Karte zeigt den Hinweg: Lage auf dieser Linie
-    n, n_back = len(stops), len(stops) - len(out)
+    out = [s for s in stops if s["km"] < dist and not s.get("at_dest")]
+    dest = [s for s in stops if s.get("at_dest")]
+    back = [s for s in stops if s not in out and s not in dest]
+    shown = [{**s, "at": min(1.0, round(s["km"] / dist, 3))} for s in out + dest]  # die Karte zeigt den Hinweg: Lage auf dieser Linie
     drive = (r["min"] if r else dist / 85 * 60) * 2
-    charge = sum(s["minutes"] for s in stops)
+    en_route = sum(s["minutes"] for s in out + back)  # Laden am Ziel kostet keine Fahrzeit, sie ist ohnehin dort
     total = round(dist * 2 / 10) * 10
-    if n == 0:
+    if not stops:
         verdict = f"Yes. The car covers the roughly {total} km there and back without charging and returns with about {p['arrive_pct']} percent."
     else:
-        num = lambda k: {1: "one", 2: "two", 3: "three"}.get(k, str(k))  # noqa: E731
-        where = ("on the way there" if not n_back else "on the way back" if not out else
-                 f"{num(len(out))} on the way there and {num(n_back)} on the way back")
-        verdict = (f"Yes, with {num(n)} charging stop{'s' if n > 1 else ''} at fast chargers, {where}, about {charge} minutes in total "
-                   f"for the roughly {total} km there and back.")
+        sm = lambda xs: (len(xs), sum(x["minutes"] for x in xs))  # noqa: E731
+        verdict = f"Yes, for the roughly {total} km there and back. " + _charge_say(sm(out), sm(dest), sm(back), to_label)
     return {"type": "ev", "from": from_label, "to": to_label, "car": title, "distance_km": total, "range_km": p["range_km"],
-            "stops": stops, "drive_min": round(drive + charge), "verdict": verdict, "arrive_pct": p["arrive_pct"], "source": p["source"],
-            "map": {"line": line, "real": bool(r), "km": total, "minutes": round(drive + charge), "stops": out, "oneway": True,
+            "stops": stops, "drive_min": round(drive + en_route), "verdict": verdict, "arrive_pct": p["arrive_pct"], "source": p["source"],
+            "map": {"line": line, "real": bool(r), "km": total, "minutes": round(drive + en_route), "stops": shown, "oneway": True,
                     "places": _map_places([line], [tuple(a), tuple(b)]),
                     "points": [{"kind": "pickup", "label": from_label, "lat": a[0], "lon": a[1]},
                                {"kind": "meeting", "label": to_label, "lat": b[0], "lon": b[1]}]}}
@@ -267,14 +280,21 @@ def ev_plan(title: str, a, b, from_label: str, to_label: str, when: str | None =
 _charge_cache: dict = {}
 
 
+def _dwell(c: dict) -> float | None:
+    """Streckenkilometer, an dem das Auto am Termin steht (dort lädt es, während sie drin ist). None ohne Termin am Ziel
+    ("Auto ab 12 Uhr nach Berlin": dort dreht sie gleich um)."""
+    return None if c.get("depart_fixed") else c.get("oneway_km")
+
+
 def _trip_charge(c: dict, line: list, total_km: float, marks: list) -> dict | None:
     """Ladeplan für die ganze Fahrt mit dem gebuchten E-Auto. None bei Verbrenner."""
     o = c["booking"].get("offer") or {}
     if not o.get("electric") or not total_km or len(line) < 2:
         return None
-    key = (o["title"], c["event"]["start"][:10], round(total_km), len(line), tuple(line[0]), tuple(line[-1]))
+    dwell = _dwell(c)
+    key = (o["title"], c["event"]["start"][:10], round(total_km), len(line), tuple(line[0]), tuple(line[-1]), round(dwell or 0))
     if key not in _charge_cache:
-        _charge_cache[key] = charging.plan(line, total_km, _range(o["title"]), _winter(c["event"]["start"]), marks)
+        _charge_cache[key] = charging.plan(line, total_km, _range(o["title"]), _winter(c["event"]["start"]), marks, dwell)
     return _charge_cache[key]
 
 
