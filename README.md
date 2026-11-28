@@ -14,6 +14,14 @@ Google Kalender verbinden und die Termine der nächsten 4 Wochen mit Ort anzeige
 4. **Anmeldedaten, OAuth-Client-ID erstellen:** Typ „Webanwendung“, autorisierte Weiterleitungs-URI `http://localhost:8000/auth/callback`.
 5. `cp .env.example .env` und Client-ID sowie Secret eintragen. Die `.env` wird nicht committet, Credentials im Team privat teilen.
 
+### Sprachmodell einrichten (sonst antwortet Orca nur nach festen Regeln)
+
+1. `cp .env.example .env`, falls noch nicht geschehen.
+2. In der `.env` **einen** Schlüssel eintragen: `ORCA_ANTHROPIC_API_KEY=` (eigener Schlüssel von console.anthropic.com) oder `LLM_GW_API_KEY=` (SIXT-Gateway aus dem Briefing). Jeder nutzt seinen eigenen Schlüssel, die `.env` wird nie committet.
+3. Server neu starten und http://localhost:8000/api/llm öffnen. Dort steht, welches Modell antwortet und woher der Schlüssel kommt (ohne den Wert zu zeigen). Steht dort „Regel-Agent“, wurde kein Schlüssel gefunden.
+
+Ohne Schlüssel läuft die App vollständig, aber regelbasiert: Vorschläge, Preise und Reservierungen sind echt (SIXT-Server ohne Schlüssel), nur der Chat versteht dann weniger.
+
 ### Starten
 
 ```bash
