@@ -91,27 +91,35 @@
 
 <main class="approvals" id="approvals" hidden>
   <div class="approvals-head">
-    <div class="subnav" id="boss-nav" role="tablist" aria-label="Bereich wählen">
-      <button type="button" role="tab" data-view="approvals" aria-selected="true">Freigaben</button>
-      <button type="button" role="tab" data-view="rules" aria-selected="false">Firmenregeln</button>
-    </div>
     <h1 id="boss-title">Freigaben</h1>
     <p class="lede" id="approvals-lede"></p>
   </div>
   <div id="approval-list"></div>
-  <section class="rules-view" id="rules-view" aria-label="Firmenregeln" hidden>
-    <nav class="people" id="people" aria-label="Für wen gilt die Regel"></nav>
-    <div class="rules-main" id="rules-main"></div>
-  </section>
 </main>
 
 <main class="settings" id="settings" hidden>
   <div class="settings-inner">
-    <p class="settings-crumb">Einstellungen</p>
-    <h1>Konnektoren</h1>
-    <p class="lede">Verbinde die Quellen, aus denen Orca deine Fahrten erkennt. Orca liest nur, was es für die Buchung braucht, und ändert nichts.</p>
-    <div class="error settings-error" id="settings-error" role="alert" hidden></div>
-    <div class="connectors" id="connectors"></div>
+    <nav class="settings-nav" id="settings-nav" aria-label="Einstellungen">
+      <p class="settings-crumb">Einstellungen</p>
+      <button type="button" data-section="connectors" aria-current="page">Konnektoren<small>Kalender, E-Mail, SIXT</small></button>
+      <button type="button" data-section="rules">Firmenregeln<small>Budget und Vorgaben für das Team</small></button>
+    </nav>
+    <div class="settings-body">
+      <section id="sec-connectors" aria-labelledby="h-connectors">
+        <h1 id="h-connectors">Konnektoren</h1>
+        <p class="lede">Verbinde die Quellen, aus denen Orca deine Fahrten erkennt. Orca liest nur, was es für die Buchung braucht, und ändert nichts.</p>
+        <div class="error settings-error" id="settings-error" role="alert" hidden></div>
+        <div class="connectors" id="connectors"></div>
+      </section>
+      <section id="sec-rules" aria-labelledby="h-rules" hidden>
+        <h1 id="h-rules">Firmenregeln</h1>
+        <p class="lede" id="rules-lede"></p>
+        <div class="rules-view" id="rules-view">
+          <nav class="people" id="people" aria-label="Für wen gilt die Regel"></nav>
+          <div class="rules-main" id="rules-main"></div>
+        </div>
+      </section>
+    </div>
   </div>
 </main>
 

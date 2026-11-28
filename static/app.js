@@ -42,7 +42,7 @@ const errorText = {
 const state = {
   role: initialRole(), cases: [], employee: null, selected: null, detail: null, busy: false,
   seen: new Set(), shown: null, approvalsKey: '',
-  bossView: new URLSearchParams(location.search).get('view') === 'rules' ? 'rules' : 'approvals', rules: null, person: 'company', fresh: new Set(), ruleNote: '',
+  rules: null, person: 'company', fresh: new Set(), ruleNote: '',
 };
 
 // ---------- Schiene: Fahrten ----------
@@ -1202,7 +1202,7 @@ function renderApprovals(data) {
   const done = data.approvals.filter((d) => d.status !== 'pending');
   const max = data.guidelines.max_price_per_day;
   const limit = max ? ` Limit laut Firmenregel: ${max} € pro Tag.` : '';
-  if (state.bossView === 'approvals') $('approvals-lede').textContent = open.length ? `${open.length === 1 ? 'Eine Buchung wartet' : `${open.length} Buchungen warten`} auf dich.${limit}` : 'Gerade wartet nichts auf dich.';
+  $('approvals-lede').textContent = open.length ? `${open.length === 1 ? 'Eine Buchung wartet' : `${open.length} Buchungen warten`} auf dich.${limit}` : 'Gerade wartet nichts auf dich.';
   const first = !known.size;
   const was = (d) => (!known.has(d.id) ? (first ? '' : 'new') : known.get(d.id) !== d.status ? 'fresh' : '');
   const grew = (d) => (knownAdj.has(d.id) ? Math.max(0, (d.adjustments || []).length - knownAdj.get(d.id)) : 0);
@@ -1312,7 +1312,7 @@ function renderRulesMain() {
 function renderRules() {
   if (!state.rules) return;
   const n = state.rules.rules.length;
-  $('approvals-lede').textContent = `${n === 1 ? 'Eine Regel' : `${n} Regeln`} aktiv. Orca prüft jede Buchung dagegen, Abweichungen landen bei dir zur Freigabe.`;
+  $('rules-lede').textContent = `${n === 1 ? 'Eine Regel' : `${n} Regeln`} aktiv. Orca prüft jede Buchung dagegen, Abweichungen landen zur Freigabe bei ${state.rules.approver}.`;
   renderPeople();
   renderRulesMain();
   renderProtect();
@@ -1474,27 +1474,11 @@ $('rules-main').addEventListener('click', async (ev) => {
   protect.set = '';
 });
 
-async function setBossView(view) {
-  state.bossView = view;
-  document.querySelectorAll('#boss-nav button').forEach((b) => b.setAttribute('aria-selected', b.dataset.view === view));
-  $('boss-title').textContent = view === 'rules' ? 'Firmenregeln' : 'Freigaben';
-  $('approval-list').hidden = view !== 'approvals';
-  $('rules-view').hidden = view !== 'rules';
-  const q = view === 'rules' ? '?role=markus&view=rules' : '?role=markus';
-  history.replaceState(null, '', `${location.pathname}${q}${location.hash}`);
-  if (view === 'rules') {
-    state.rules = await loadRules();
-    renderRules();
-    refreshProtect();
-  } else {
-    state.approvalsKey = '';
-    tick();
-  }
+// Chef-Ansicht: nur Freigaben. Firmenregeln liegen in den Einstellungen.
+function setBossView() {
+  state.approvalsKey = null; // null statt '': sonst bleibt eine leere Liste ohne Text stehen
+  tick();
 }
-$('boss-nav').addEventListener('click', (ev) => {
-  const b = ev.target.closest('button');
-  if (b) setBossView(b.dataset.view);
-});
 
 // ---------- Nachfrage-Vorschau (Sicht von SIXT) ----------
 // Was SIXT aus den Firmen-Agenten sieht, bevor gebucht ist: je Station eine Spur über die nächsten Tage, eine Marke je Fahrt am Abholtag.
@@ -1706,7 +1690,7 @@ function setRole(role) {
   $('demand').hidden = role !== 'sixt';
   const q = role === 'markus' ? '?role=markus' : role === 'sixt' ? '?role=sixt' : '';
   history.replaceState(null, '', `${location.pathname}${q}${location.hash}`);
-  if (role === 'markus') setBossView(state.bossView);
+  if (role === 'markus') setBossView();
   else if (role === 'sixt') openDemand();
   else tick();
   if (state.pendingSettings) openSettings();
@@ -1726,7 +1710,7 @@ async function tick() {
       return;
     }
     if (state.role === 'markus') {
-      if (state.bossView === 'approvals') renderApprovals(await loadApprovals());
+      renderApprovals(await loadApprovals());
       return;
     }
     const data = await loadCases();
@@ -1813,13 +1797,9 @@ $('new-case').addEventListener('click', async () => {
 const summaryOf = (d) => Object.fromEntries(Object.entries(d).filter(([k]) => !['event', 'booking', 'messages', 'approval', 'employee'].includes(k)));
 
 // ---------- Einstellungen: Konnektoren ----------
-const CONN_ICON = {
-  calendar: svg('<rect x="3" y="4.500" width="18" height="16" rx="2.500"/><path d="M3 9.500h18M8 2.500v4M16 2.500v4"/>', 22),
-  mail: svg('<rect x="3" y="5" width="18" height="14" rx="2.500"/><path d="m3.500 6.500 8.500 6.500 8.500-6.500"/>', 22),
-  sixt: svg('<path d="M5 16.500V12l2-5h10l2 5v4.500M3.500 12h17M7 16.500v2M17 16.500v2"/>', 22),
-  slack: svg('<path d="M9 3v18M15 3v18M3 9h18M3 15h18"/>', 22),
-  microsoft: svg('<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>', 22),
-};
+// Echte Logos der Anbieter (Wikimedia Commons, Herkunft in static/logos/QUELLEN.md)
+const CONN_LOGO = { calendar: 'google-calendar', mail: 'gmail', sixt: 'sixt', slack: 'slack', microsoft: 'microsoft' };
+const connLogo = (id) => (CONN_LOGO[id] ? `<img src="/static/logos/${CONN_LOGO[id]}.svg" alt="" class="conn-logo conn-logo-${CONN_LOGO[id]}">` : '');
 const CONN_STATE = {
   connected: ['Verbunden', 'is-on'], demo: ['Demo-Daten', 'is-demo'], available: ['Nicht verbunden', ''],
   setup: ['Nicht eingerichtet', ''], soon: ['Bald verfügbar', 'is-soon'],
@@ -1833,7 +1813,7 @@ function connectorTile(c) {
   else if (c.status === 'connected' && (c.id === 'calendar' || c.id === 'mail')) action = `<button type="button" class="btn btn-quiet-ink conn-btn" data-disconnect="${esc(c.id)}">Trennen</button>`;
   else if (c.status === 'demo' && c.connect) action = `<a class="btn btn-line conn-btn" href="${esc(c.connect)}">Echten Kalender verbinden</a>`;
   return `<article class="conn${c.status === 'soon' ? ' is-soon' : ''}">
-    <div class="conn-top"><span class="conn-ico">${CONN_ICON[c.id] || ''}</span><span class="conn-state ${cls}">${c.status === 'connected' ? I.check(13, 3) : ''}${esc(label)}</span></div>
+    <div class="conn-top"><span class="conn-ico">${connLogo(c.id)}</span><span class="conn-state ${cls}">${c.status === 'connected' ? I.check(13, 3) : ''}${esc(label)}</span></div>
     <h2 class="conn-name">${esc(c.name)}</h2><p class="conn-kind">${esc(c.kind)}${c.account ? ` · ${esc(c.account)}` : ''}</p>
     <p class="conn-text">${esc(c.text)}</p>
     ${c.note ? `<p class="conn-note">${esc(c.note)}</p>` : ''}
@@ -1841,15 +1821,25 @@ function connectorTile(c) {
   </article>`;
 }
 
-async function openSettings() {
+async function openSettings(section = state.settingsSection || 'connectors') {
   state.pendingSettings = false;
+  state.settingsSection = section;
   if (!$('disconnected').hidden) state.offline = true; // Startbildschirm ohne Kalender: nach dem Schließen dorthin zurück
   ['workspace', 'approvals', 'demand', 'disconnected'].forEach((x) => { $(x).hidden = true; });
   document.querySelectorAll('#roles button').forEach((b) => b.setAttribute('aria-selected', 'false'));
   $('roles').classList.add('is-away'); // Auswahl-Pille ausblenden, solange die Einstellungen offen sind
   $('settings').hidden = false;
   $('settings-btn').setAttribute('aria-pressed', 'true');
-  history.replaceState(null, '', `${location.pathname}?settings=connectors`);
+  history.replaceState(null, '', `${location.pathname}?settings=${section}`);
+  document.querySelectorAll('#settings-nav button').forEach((b) => (b.dataset.section === section ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  $('sec-connectors').hidden = section !== 'connectors';
+  $('sec-rules').hidden = section !== 'rules';
+  if (section === 'rules') {
+    state.rules = await loadRules();
+    renderRules();
+    refreshProtect();
+    return;
+  }
   const err = new URLSearchParams(location.search).get('error') || state.settingsError;
   state.settingsError = null;
   $('settings-error').hidden = !err;
@@ -1880,9 +1870,16 @@ $('connectors').addEventListener('click', async (ev) => {
 $('settings-btn').hidden = false;
 {
   const q = new URLSearchParams(location.search);
-  if (q.get('settings') === 'connectors') {
+  const sec = q.get('settings') || (q.get('view') === 'rules' ? 'rules' : null); // alter Link ?role=markus&view=rules
+  if (sec === 'connectors' || sec === 'rules') {
+    state.settingsSection = sec;
     state.settingsError = q.get('error');
     state.pendingSettings = true; // setRole öffnet die Seite nach dem Start, damit die Rollenansicht sie nicht überschreibt
     setTimeout(() => { if (state.pendingSettings && !$('disconnected').hidden) openSettings(); }, 1500); // ohne Kalender gibt es kein setRole
   }
 }
+
+$('settings-nav').addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-section]');
+  if (b) openSettings(b.dataset.section);
+});

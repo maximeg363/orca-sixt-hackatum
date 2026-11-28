@@ -869,8 +869,17 @@ button { font: inherit; color: inherit; }
 .settings-btn:active { transform: scale(.94); }
 .settings-btn[aria-pressed="true"] { background: #fff; color: var(--ink); }
 .settings { flex: 1; min-height: 0; overflow-y: auto; padding: 40px 24px 80px; }
-.settings-inner { max-width: 1040px; margin: 0 auto; }
-.settings-crumb { color: var(--ink-3); font-size: 14px; font-weight: 700; margin-bottom: 6px; }
+.settings-inner { max-width: 1180px; margin: 0 auto; display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 40px; align-items: start; }
+.settings-nav { display: grid; gap: 4px; position: sticky; top: 0; }
+.settings-nav button { display: grid; gap: 2px; text-align: left; border: 0; background: transparent; padding: 10px 14px; border-radius: var(--radius); font-weight: 700; font-size: 15.5px; color: var(--ink); cursor: pointer; transition: background-color .15s ease-out, transform .1s ease-out; }
+.settings-nav button small { font-weight: 400; font-size: 13px; color: var(--ink-3); }
+.settings-nav button:hover { background: var(--surface); }
+.settings-nav button:active { transform: scale(.985); }
+.settings-nav button[aria-current="page"] { background: var(--black); color: #fff; }
+.settings-nav button[aria-current="page"] small { color: var(--on-black-2); }
+.settings-body { min-width: 0; }
+.settings-body .rules-view { max-width: none; margin: 28px 0 0; }
+.settings-crumb { color: var(--ink-3); font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; padding: 0 14px 8px; }
 .settings h1 { font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase; font-size: 48px; line-height: 1; letter-spacing: .012em; }
 .settings .lede { color: var(--ink-2); margin-top: 8px; max-width: 64ch; }
 .settings-error { margin-top: 16px; color: var(--danger); background: var(--danger-soft); border-color: #f5c2bd; }
@@ -878,8 +887,10 @@ button { font: inherit; color: inherit; }
 .conn { display: flex; flex-direction: column; gap: 6px; padding: 20px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-1); min-width: 0; }
 .conn.is-soon { background: transparent; box-shadow: none; border-style: dashed; }
 .conn-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-.conn-ico { width: 44px; height: 44px; border-radius: var(--radius-sm); background: var(--black); color: #fff; display: grid; place-items: center; }
-.conn.is-soon .conn-ico { background: var(--ground); color: var(--ink-3); border: 1px solid var(--line); }
+.conn-ico { width: 48px; height: 48px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--line); display: grid; place-items: center; }
+.conn-logo { width: 28px; height: 28px; object-fit: contain; }
+.conn-logo-sixt { width: 38px; }
+.conn.is-soon .conn-logo { filter: grayscale(1); opacity: .55; }
 .conn-state { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; padding: 3px 10px; border-radius: var(--pill); background: var(--ground); color: var(--ink-2); white-space: nowrap; }
 .conn-state.is-on { background: var(--ok-soft); color: var(--ok); }
 .conn-state.is-demo { background: var(--orange-soft); color: var(--orange-ink); }
