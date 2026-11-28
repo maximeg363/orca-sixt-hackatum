@@ -60,6 +60,38 @@ _queries: dict[str, list[dict]] = {}
 _offers: dict[str, tuple[float, list[dict]]] = {}
 _pool = ThreadPoolExecutor(max_workers=4)
 _pages = ThreadPoolExecutor(max_workers=8)
+_cur = threading.local()  # Case, an dem dieser Request gerade arbeitet (für das Live-Protokoll)
+STEP_LABELS = {
+    "change_trip": "Station und Zeiten umstellen", "find_cars": "Autos an der Station suchen", "select_car": "Auto in die Buchung übernehmen",
+    "set_protection": "Schutzpaket umstellen", "set_mileage": "Kilometerpaket umstellen", "set_extra": "Extra ändern",
+    "ev_route": "Strecke und Ladestopps berechnen", "show": "Daten zusammenstellen", "answer_question": "Deine Antwort übernehmen",
+    "note_for_approver": "Begründung für den Chef notieren",
+}
+
+
+def _step(text: str):
+    """Ein Schritt im Live-Protokoll des laufenden Chat-Zugs. Die UI zeigt die Schritte, während der Agent arbeitet."""
+    c = getattr(_cur, "case", None)
+    if c is None:
+        return
+    steps = c.setdefault("activity", [])
+    if not steps or steps[-1]["text"] != text:
+        steps.append({"at": time.time(), "text": text})
+
+
+def _begin(c: dict, first: str):
+    c["activity"], c["busy"] = [], True
+    _cur.case = c
+    _step(first)
+
+
+def _end(c: dict):
+    c["busy"] = False
+    _cur.case = None
+
+
+def activity(c: dict) -> dict:
+    return {"busy": bool(c.get("busy")), "steps": [s["text"] for s in c.get("activity") or []]}
 _pause = {"claude_until": 0.0}
 
 
@@ -254,6 +286,7 @@ def offers_for(b: dict, full: bool = False) -> list[dict]:
                 seen.add(o["offer_id"])
                 out.append(_offer(o))
     out.sort(key=lambda o: o["price_total"])
+    _step(f"{len(out)} Angebote von SIXT an der Station {b['station']['title']} geladen")
     _offers[key + ("|full" if full else "|quick")] = (time.time(), out)
     return out
 
@@ -309,7 +342,9 @@ def ensure(events: list[dict]):
             c = CASES.get(e["id"])
             if c and c["event"]["start"] == e["start"]:
                 continue
-            c = CASES[e["id"]] = {"id": e["id"], "event": e, "status": "preparing", "plan": trips.plan(e, events, COMPANY),
+            flight = None if e.get("all_day") else next((f for f in events if f["title"].lower().startswith("flug") and not f.get("all_day")
+                                                         and f["start"][:10] == e["start"][:10] and f["end"] <= e["start"]), None)
+            c = CASES[e["id"]] = {"id": e["id"], "event": e, "status": "preparing", "plan": trips.plan(e, events, COMPANY), "flight_event": flight,
                                   "booking": None, "messages": [], "merge": None, "linked_to": None, "error": None,
                                   "approval": None, "seq": 0}
             new.append(c)
@@ -451,6 +486,7 @@ def _options(c: dict) -> dict | None:
     if c.get("options_key") == key:
         return c.get("options")
     dr = sixt.call("CreateBooking", {"offer_matrix_id": o["matrix"], "offer_id": o["id"]})
+    _step("Kilometer, Schutz und Extras bei SIXT abgefragt")
     mileage = []
     for m in dr.get("mileage_plans") or []:
         km = re.match(r"\s*(\d+)\s*km", m.get("title", ""))
@@ -495,6 +531,7 @@ def _finish(c: dict):
     if o and not check["compliant"]:
         notes.append(check["reason"])
     b["check"] = {"compliant": not notes, "reason": check["reason"] if not notes else notes[0], "notes": notes}
+    _step("Firmenregeln geprüft: passt" if not notes else f"Firmenregeln geprüft: {notes[0]}")
     qs = _questions(c)
     c["questions"] = qs
     b["missing"] = [{"key": q["key"], "label": q["label"]} for q in qs]
@@ -764,14 +801,19 @@ def tool_ev(c: dict, city: str = "") -> tuple[str, list]:
 def act(c: dict, action: dict) -> dict:
     """Führt eine Aktion aus Chip oder Widget aus und antwortet als Agent."""
     t = action.get("type")
-    with LOCK:
-        before = _snap(c["booking"])
-        saved = _save(c)
-        try:
-            text, widgets = _act(c, t, action)
-        except (httpx.HTTPError, RuntimeError) as err:
-            text, widgets = _restore(c, saved, err), []
-        return _reply(c, before, text, widgets)
+    _begin(c, "Auswahl übernommen")
+    try:
+        with LOCK:
+            c["alert"] = False
+            before = _snap(c["booking"])
+            saved = _save(c)
+            try:
+                text, widgets = _act(c, t, action)
+            except (httpx.HTTPError, RuntimeError) as err:
+                text, widgets = _restore(c, saved, err), []
+            return _reply(c, before, text, widgets)
+    finally:
+        _end(c)
 
 
 def _save(c: dict) -> dict:
@@ -787,6 +829,22 @@ def _restore(c: dict, saved: dict, err: Exception) -> str:
 
 def _act(c: dict, t: str, action: dict) -> tuple[str, list]:
     if True:
+        if t == "apply_replan" and (c.get("replan") or {}).get("state") == "open":
+            r, b = c["replan"], c["booking"]
+            r["state"] = "applied"
+            b["station"], b["pickup"], b["return"], b["offer"] = r["station"], r["pickup"], r["return"], r["offer"]
+            c["flight"] = False
+            c["oneway_km"] = r.get("oneway_km") or c.get("oneway_km")
+            _finish(c)
+            again = ""
+            if c["status"] in ("pending", "approved"):
+                c["status"], c["approval"] = "open", None
+                again = f" Weil sich die Buchung geändert hat, braucht sie eine neue Freigabe von {EMP['approver']}."
+            return (f"Umgeplant: Abholung {_when(b['pickup'])} an der Station **{b['station']['title']}**, "
+                    f"**{b['offer']['title']}** für {eur(b['price_total'])}.{again}"), [_trip_widget(c)]
+        if t == "answer" and action.get("key") == "replan" and c.get("replan"):
+            c["replan"]["state"] = "declined"
+            return "In Ordnung, die Buchung bleibt, wie sie war. Sag Bescheid, wenn ich doch umplanen soll.", []
         if t == "select_offer":
             text, widgets = tool_select(c, action.get("offer_id", ""))
         elif t == "set_times":
@@ -851,9 +909,18 @@ def _reply(c: dict, before: dict, text: str, widgets: list, chips: list | None =
 # ---------- Chat ----------
 
 def chat(c: dict, text: str) -> dict:
+    _begin(c, "Nachricht gelesen")
+    try:
+        return _chat(c, text)
+    finally:
+        _end(c)
+
+
+def _chat(c: dict, text: str) -> dict:
     with LOCK:
         c["messages"].append(_msg("user", text))
         before = _snap(c["booking"])
+        c["alert"] = False
     out = None
     c["llm_error_now"] = False
     c["_chips"] = None
@@ -1094,9 +1161,11 @@ def _agent_claude(c: dict, text: str) -> tuple:
     widgets: list = []
     last = ""
     nudged = False
+    results_seen = False
     for _ in range(7):
         args = dict(model=CLAUDE_MODEL, max_tokens=8000, system=_system(c), tools=tools, messages=msgs,
                     output_config={"effort": CLAUDE_EFFORT})
+        _step("Orca überlegt" if not results_seen else "Orca formuliert die Antwort")
         if CLAUDE_MODEL.startswith("claude-haiku"):
             r = _claude.messages.create(**args)  # Haiku hat kein serverseitiges Ersatzmodell
         else:  # bei einer Ablehnung übernimmt ein Ersatzmodell
@@ -1127,6 +1196,7 @@ def _agent_claude(c: dict, text: str) -> tuple:
                 except (httpx.HTTPError, RuntimeError, KeyError, ValueError) as err:
                     results.append({"type": "tool_result", "tool_use_id": blk.id, "is_error": True, "content": _restore(c, saved, err)})
         msgs.append({"role": "user", "content": results})
+        results_seen = True
     return "Ich habe die Buchung angepasst. Schau rechts, ob alles passt.", widgets
 
 
@@ -1172,6 +1242,8 @@ def _agent_llm(c: dict, text: str) -> tuple:
 
 
 def _run_tool(c: dict, name: str, a: dict) -> tuple[str, list]:
+    if name in STEP_LABELS:
+        _step(STEP_LABELS[name] + (f": {a['query']}" if name == "find_cars" and a.get("query") else ""))
     if name == "change_trip":
         out, ws = [], []
         if a.get("station_query"):
@@ -1252,6 +1324,59 @@ def decide(c: dict, approve: bool, comment: str = "") -> dict:
         return c
 
 
+# ---------- Demo-Ereignis: Flug fällt aus, der Agent plant von selbst um ----------
+
+def flight_cancelled() -> dict | None:
+    """Der Flug zur nächsten Flug-Fahrt fällt aus (Demo-Meldung). Der Agent rechnet die Anfahrt mit dem Mietwagen
+    ab dem Firmenstandort, holt echte Angebote und meldet sich ungefragt im Chat."""
+    with LOCK:
+        c = next((x for x in CASES.values() if x.get("flight") and x.get("flight_event") and x.get("booking")
+                  and x["status"] in ("open", "pending", "approved", "declined") and not x.get("replan")), None)
+    if not c:
+        return None
+    home = find_station(COMPANY["home_branch_query"])
+    dest = c.get("dest")
+    km = _km((home["lat"], home["lon"]), PLACES[dest]) if dest and home.get("lat") else None
+    drive = int(km / 85 * 60) + 10 if km else 120
+    e, m = c["event"], c.get("merge")
+    start = _dt(e["start"])
+    end = _dt(m["end"]) if m and m["state"] == "yes" else _dt(e["end"])
+    want = start - timedelta(minutes=drive + 15)
+    want = want.replace(minute=want.minute - want.minute % 15)
+    back = end + timedelta(minutes=drive + 15)
+    back += timedelta(minutes=(15 - back.minute % 15) % 15)
+    pickup, ret = _fit(home, _iso(want), "pickup"), _fit(home, _iso(back), "return")
+    trial = {"station": home, "pickup": pickup, "return": ret}
+    offers = offers_for(trial)
+    cur = c["booking"]["offer"] or {}
+    o = next((x for x in offers if x["title"] == cur.get("title")), None) or _choose(offers, {**c, "oneway_km": km})
+    if not o:
+        return None
+    arrive = _dt(pickup) + timedelta(minutes=drive)
+    late = arrive > start + timedelta(minutes=5)
+    with LOCK:
+        old = c["booking"]
+        c["replan"] = {"station": home, "pickup": pickup, "return": ret, "offer": o, "state": "open", "oneway_km": km}
+        title = c["flight_event"]["title"]
+        text = (f"**{title} fällt aus** (Demo-Meldung). Ich habe sofort umgeplant, damit dein Termin steht: "
+                f"Abholung {_when(pickup)} an der Station **{home['title']}** statt am Flughafen, dann rund {drive // 60} Stunden {drive % 60:02d} Fahrt. "
+                f"**{o['title']}** kostet dort {eur(o['price_total'])} statt bisher {eur(old['price_total'])}.")
+        if late:
+            text += f" Früher öffnet die Station nicht, du wärst gegen {arrive:%H:%M} da. Das klären wir direkt danach."
+        stops = [{"kind": "pickup", "time": _when(pickup), "label": "Abholung", "sub": home["title"]},
+                 {"kind": "meeting", "time": _when(e["start"]), "label": e["title"], "sub": e.get("location") or ""}]
+        if m and m["state"] == "yes":
+            stops.append({"kind": "meeting", "time": _when(m["start"]), "label": m["title"], "sub": ""})
+        stops.append({"kind": "return", "time": _when(ret), "label": "Rückgabe", "sub": home["title"]})
+        widget = {"type": "trip", "stops": stops, "distance_km": round(km / 5) * 5 if km else None}
+        chips = [{"label": "Umplanung übernehmen", "action": {"type": "apply_replan"}},
+                 {"label": "Beim alten Plan bleiben", "action": {"type": "answer", "key": "replan", "value": "no"}}]
+        c["messages"].append(_msg("agent", text, [widget], chips))
+        c["alert"] = True
+        c["seq"] += 1
+    return c
+
+
 # ---------- Ausgabe für die API ----------
 
 def summary(c: dict) -> dict:
@@ -1260,7 +1385,8 @@ def summary(c: dict) -> dict:
     return {"id": c["id"], "status": c["status"], "title": c["event"]["title"], "start": c["event"]["start"], "end": c["event"]["end"],
             "all_day": c["event"].get("all_day", False), "location": c["event"].get("location"), "linked_to": c["linked_to"],
             "car": o.get("title"), "image": o.get("image"), "price_total": b.get("price_total"),
-            "open_questions": len(b.get("missing") or []), "compliant": (b.get("check") or {}).get("compliant"), "seq": c["seq"], "error": c["error"]}
+            "open_questions": len(b.get("missing") or []), "compliant": (b.get("check") or {}).get("compliant"), "seq": c["seq"], "error": c["error"],
+            "alert": bool(c.get("alert"))}
 
 
 def detail(c: dict) -> dict:

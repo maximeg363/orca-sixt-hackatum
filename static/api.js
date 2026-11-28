@@ -65,6 +65,12 @@ export const decide = (id, decision, comment) => post(`/api/approvals/${encodeUR
 
 export const resetDemo = () => post('/api/demo/reset');
 
+// Live-Protokoll des laufenden Chat-Zugs: { busy, steps: [Text] }. Während eine Nachricht läuft etwa alle 500 ms abfragen.
+export const loadActivity = (id) => json(`/api/cases/${encodeURIComponent(id)}/activity`);
+
+// Demo-Auslöser: Flug fällt aus. Der Agent plant die betroffene Fahrt um und meldet sich von selbst (summary.alert = true).
+export const demoFlightCancelled = () => post('/api/demo/flight-cancelled');
+
 // ---------- Firmenregeln (Chef) ----------
 // Antwort jeweils: { company, approver, people: [{id, name, role, count}], rules: [{id, scope, kind, value, text, source}],
 //   effective: {personId: [Zeile]}, groups, parser: 'llm' | 'regeln' }, nach dem Hinzufügen zusätzlich added und how.

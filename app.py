@@ -408,6 +408,24 @@ def delete_rule(rule_id: str):
     return rules_state()
 
 
+@app.get("/api/cases/{case_id}/activity")
+def case_activity(case_id: str):
+    """Live-Protokoll: was der Agent im laufenden Zug gerade tut. { busy, steps: [Text] }"""
+    return cases.activity(get_case(case_id))
+
+
+@app.post("/api/demo/flight-cancelled")
+def demo_flight_cancelled():
+    """Demo-Auslöser: Flug fällt aus, der Agent plant die betroffene Fahrt von selbst um und meldet sich im Chat."""
+    try:
+        c = cases.flight_cancelled()
+    except (httpx.HTTPError, RuntimeError) as err:
+        raise HTTPException(502, f"SIXT nicht erreichbar: {err}")
+    if not c:
+        raise HTTPException(404, "Keine Fahrt mit Flug gefunden")
+    return cases.summary(c)
+
+
 @app.post("/api/demo/reset")
 def demo_reset():
     rules.reset()

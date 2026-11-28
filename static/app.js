@@ -47,33 +47,64 @@ const state = {
 
 // ---------- Schiene: Fahrten ----------
 
+const fmtMonth = new Intl.DateTimeFormat('de-DE', { month: 'short' });
+const SPIN = '<span class="spinner" aria-hidden="true"></span>';
+const LINKED = svg('<path d="M9.500 14.500 14.500 9.500"/><path d="m11 6.500 1.200-1.200a4.200 4.200 0 0 1 6 6L17 12.500"/><path d="m13 17.500-1.200 1.200a4.200 4.200 0 0 1-6-6L7 11.500"/>', 15);
+const rail = { html: '', shown: null }; // zuletzt gezeichnete Liste und zuletzt in Sicht gerollte Fahrt
+
+// Statuszeile einer Fahrt: immer Zeichen plus Text, rechts der Preis.
 function caseLine(c) {
   const price = c.price_total != null ? `<span class="case-price">${eur.format(c.price_total)}</span>` : '';
-  if (c.status === 'preparing') return '<span class="spinner" aria-hidden="true"></span>Vorschlag wird gebaut';
-  if (c.status === 'error') return '<span class="tag tag-no">Kein Angebot</span>';
-  if (c.status === 'pending') return `<span class="tag tag-wait">Freigabe läuft</span>${price}`;
-  if (c.status === 'approved') return `<span class="tag tag-done">Reserviert</span>${price}`;
-  if (c.status === 'declined') return `<span class="tag tag-no">Abgelehnt</span>${price}`;
-  if (c.open_questions) return `<span class="tag tag-ask">${c.open_questions === 1 ? 'Eine Frage offen' : `${c.open_questions} Fragen offen`}</span>${price}`;
-  return `<span class="case-car">${esc(c.car || '')}</span>${price}`;
+  if (c.status === 'preparing') return `<span class="tag tag-prep">${SPIN}Vorschlag wird gebaut</span>`;
+  if (c.status === 'error') return `<span class="tag tag-no">${I.x(13)}Kein Angebot</span>`;
+  if (c.status === 'pending') return `<span class="tag tag-wait">${SPIN}Freigabe läuft</span>${price}`;
+  if (c.status === 'approved') return `<span class="tag tag-done">${I.check(13, 3)}Reserviert</span>${price}`;
+  if (c.status === 'declined') return `<span class="tag tag-no">${I.x(13)}Abgelehnt</span>${price}`;
+  if (c.open_questions) return `<span class="tag tag-ask"><i></i>${c.open_questions === 1 ? 'Eine Frage offen' : `${c.open_questions} Fragen offen`}</span>${price}`;
+  return `<span class="case-car">${I.car(14)}<span>${esc(c.car || '')}</span></span>${price}`;
 }
 
+// Eine Fahrt. Termine, die über dieselbe Fahrt laufen (status 'linked'), sitzen als Zeile in ihrer Karte.
 function caseRow(c) {
   const d = date(c.start);
-  const head = `<div class="case-date"><span class="case-dow">${esc(fmtDow.format(d).replace('.', ''))}</span><span class="case-day num">${d.getDate()}</span></div>`;
+  const head = `<span class="case-date"><span class="case-dow">${esc(fmtDow.format(d).replace('.', ''))}</span><span class="case-day num">${d.getDate()}</span><span class="case-month">${esc(fmtMonth.format(d).replace('.', ''))}</span></span>`;
   if (c.status === 'linked') {
-    return `<div class="case case-linked">${head}<div><div class="case-title">${esc(c.title)}</div><div class="case-place">Läuft über die Fahrt davor</div></div></div>`;
+    return `<div class="case case-linked">${head}<span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place">Läuft über die Fahrt davor</span></span></div>`;
   }
-  return `<button type="button" class="case" data-id="${esc(c.id)}" aria-current="${state.selected === c.id}">
+  const also = state.cases.filter((x) => x.status === 'linked' && x.linked_to === c.id).map((x) => {
+    const xd = date(x.start);
+    const at = xd.toDateString() !== d.toDateString() ? fmtShort.format(xd) : x.all_day ? '' : `${fmtTime.format(xd)} Uhr`;
+    return `<span class="case-also">${LINKED}<span>Gleiche Fahrt${at ? `, ${esc(at)}` : ''}</span><b>${esc(x.title)}</b></span>`;
+  }).join('');
+  return `<button type="button" class="case" data-id="${esc(c.id)}">
     ${head}
-    <div><div class="case-title">${esc(c.title)}</div><div class="case-place">${esc(city(c.location))}</div><div class="case-line">${caseLine(c)}</div></div>
+    <span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place">${esc(city(c.location))}</span>${also}<span class="case-line">${caseLine(c)}</span></span>
   </button>`;
 }
 
+// Zeichnet die Liste nur neu, wenn sich etwas geändert hat: Fokus, Hover und laufende Kreisel bleiben über den 2-Sekunden-Takt erhalten.
+// Die Auswahl ist nur ein Attribut, deshalb blendet die weiße Karte per Transition um.
 function renderRail() {
+  const list = $('list');
+  const ids = new Set(state.cases.map((c) => c.id));
+  const rows = state.cases.filter((c) => c.status !== 'linked' || !ids.has(c.linked_to));
   const n = state.cases.filter((c) => c.status !== 'linked').length;
   $('count').textContent = n === 1 ? '1 anstehend' : `${n} anstehend`;
-  $('list').innerHTML = state.cases.length ? state.cases.map(caseRow).join('') : '<p class="rail-loading">In den nächsten vier Wochen steht kein Auswärtstermin an.</p>';
+  const html = rows.length ? rows.map(caseRow).join('') : '<p class="rail-loading">In den nächsten vier Wochen steht kein Auswärtstermin an.</p>';
+  if (html !== rail.html) {
+    const focus = list.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+    rail.html = html;
+    list.innerHTML = html;
+    if (focus) [...list.querySelectorAll('button.case')].find((b) => b.dataset.id === focus)?.focus({ preventScroll: true });
+  }
+  list.querySelectorAll('button.case').forEach((b) => b.setAttribute('aria-current', b.dataset.id === state.selected));
+  if (state.selected !== rail.shown) {
+    const cur = list.querySelector('.case[aria-current="true"]');
+    if (cur) {
+      rail.shown = state.selected;
+      cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
   const pending = state.cases.filter((c) => c.status === 'pending').length;
   $('approval-count').hidden = !pending;
   $('approval-count').textContent = pending;
@@ -162,7 +193,25 @@ const W = {
     </div>`;
   },
   stations: (w) => `<div class="widget" role="group" aria-label="Station wählen"><div class="rows">${w.stations.map((s) => `<button type="button" class="row" aria-pressed="${s.id === w.selected}" data-station="${esc(s.id)}" ${act({ type: 'set_station', station_id: s.id }, `Station ${s.title}`)}><span class="row-ico">${stationIcon(s.type)}</span><span class="row-main"><span class="row-title">${esc(s.title)}</span><span class="row-sub">${esc(s.hours_text)}</span></span><span class="row-end"></span><span class="row-pick">${I.check(13, 3)}</span></button>`).join('')}</div></div>`,
-  protection: (w) => `<div class="widget" role="group" aria-label="Schutz wählen"><div class="rows">${w.options.map((p) => `<button type="button" class="row" aria-pressed="${p.id === w.selected}" data-protection="${esc(p.id)}" ${act({ type: 'set_protection', id: p.id }, p.title)}><span class="row-ico">${I.shield(15)}</span><span class="row-main"><span class="row-title">${esc(p.title)}</span><span class="row-sub">${esc(p.text)}</span></span><span class="row-end">${p.per_day ? `+${eur.format(p.per_day)} pro Tag` : 'inklusive'}</span><span class="row-pick">${I.check(13, 3)}</span></button>`).join('')}</div><p class="w-note">Der Preis für den Vollschutz ist ein Demo-Wert.</p></div>`,
+  protection: (w) => `<div class="widget" role="group" aria-label="Schutz wählen"><div class="rows">${w.options.map((p) => {
+    const level = p.stars != null ? `<span class="level" role="img" aria-label="Stufe ${p.stars} von 3">${[1, 2, 3].map((n) => `<i${n <= p.stars ? ' class="on"' : ''}></i>`).join('')}</span>` : '';
+    const feats = p.features?.length ? `<span class="row-feats">${p.features.map((f) => `<span>${I.check(12, 3)}<span>${esc(f)}</span></span>`).join('')}</span>` : '';
+    return `<button type="button" class="row${feats ? ' is-tall' : ''}" aria-pressed="${p.id === w.selected}" data-protection="${esc(p.id)}" ${act({ type: 'set_protection', id: p.id }, p.title)}><span class="row-ico">${I.shield(15)}</span><span class="row-main"><span class="row-title">${esc(p.title)}${level}</span><span class="row-sub">${esc(p.text)}</span>${feats}</span><span class="row-end">${p.per_day ? `+${eur.format(p.per_day)} pro Tag` : 'inklusive'}</span><span class="row-pick">${I.check(13, 3)}</span></button>`;
+  }).join('')}</div>${w.real ? '' : '<p class="w-note">Der Preis für den Vollschutz ist ein Demo-Wert.</p>'}</div>`,
+  // Kilometerpakete: zeigt je Paket, ob die eigene Strecke hineinpasst.
+  mileage: (w) => `<div class="widget" role="group" aria-label="Kilometerpaket wählen">${w.trip_km ? `<div class="w-head"><span class="w-title">Deine Strecke: rund ${w.trip_km} km hin und zurück</span></div>` : ''}<div class="rows">${w.options.map((p) => {
+    const over = w.trip_km && p.included_km != null ? w.trip_km - p.included_km : null;
+    const fit = !w.trip_km ? '' : p.included_km == null
+      ? `<span class="km"><svg class="km-bar" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect width="100" height="6"/></svg><span>Reicht für jede Strecke</span></span>`
+      : `<span class="km${over > 0 ? ' is-over' : ''}"><svg class="km-bar" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect width="${Math.min(100, Math.round((w.trip_km / Math.max(p.included_km, 1)) * 100))}" height="6"/></svg><span>${over > 0 ? `${over} km darüber` : over === 0 ? 'Reicht genau' : `Reicht, ${-over} km Reserve`}</span></span>`;
+    return `<button type="button" class="row${fit ? ' is-tall' : ''}" aria-pressed="${p.id === w.selected}" data-mileage="${esc(p.id)}" ${act({ type: 'set_mileage', id: p.id }, p.title)}><span class="row-ico">${I.pin(15)}</span><span class="row-main"><span class="row-title">${esc(p.title)}</span><span class="row-sub">${esc(p.text)}</span>${fit}</span><span class="row-end">${p.price_total ? `+${eur.format(p.price_total)} gesamt` : 'inklusive'}</span><span class="row-pick">${I.check(13, 3)}</span></button>`;
+  }).join('')}</div></div>`,
+  // Extras: Schalter zum An- und Abwählen. Lange Listen zeigen erst die ersten fünf.
+  extras: (w) => {
+    const on = new Set(w.selected || []);
+    const more = w.options.length - 5;
+    return `<div class="widget" role="group" aria-label="Extras wählen"><div class="rows${more > 0 ? ' is-short' : ''}">${w.options.map((x) => `<button type="button" class="row is-switch" role="switch" aria-checked="${on.has(x.id)}" data-extra="${esc(x.id)}" data-title="${esc(x.title)}" ${act({ type: 'set_extra', id: x.id, on: !on.has(x.id) }, `${x.title} ${on.has(x.id) ? 'entfernen' : 'dazu'}`)}><span class="row-main"><span class="row-title">${esc(x.title)}</span><span class="row-sub">${esc(x.label)}</span></span><span class="switch" aria-hidden="true"></span></button>`).join('')}</div>${more > 0 ? `<button type="button" class="w-more" data-more>${more === 1 ? 'Ein weiteres Extra' : `${more} weitere Extras`} zeigen</button>` : ''}</div>`;
+  },
   rules: (w) => `<div class="widget" role="group" aria-label="Firmenregeln"><div class="w-head"><span class="w-title">${esc(w.company)}</span><span class="w-meta">Firmenregeln</span></div><ul class="rule-list">${w.rules.map((r) => `<li>${I.check(16)}<span>${esc(r)}</span></li>`).join('')}</ul></div>`,
   policy: (w) => `<div class="widget w-policy" role="group" aria-label="Hinweis zu den Firmenregeln">
       <div class="policy-top">${I.alert(20)}<span><b>${esc(w.offer.title)}: ${esc(w.reason)}</b>${esc(w.rule)}</span></div>
@@ -262,10 +311,17 @@ function syncSelection(d = state.detail) {
   });
   thread.querySelectorAll('.row[data-station]').forEach((n) => n.setAttribute('aria-pressed', n.dataset.station === b.station?.id));
   thread.querySelectorAll('.row[data-protection]').forEach((n) => n.setAttribute('aria-pressed', n.dataset.protection === b.protection));
+  thread.querySelectorAll('.row[data-mileage]').forEach((n) => n.setAttribute('aria-pressed', n.dataset.mileage === b.mileage));
+  thread.querySelectorAll('.row[data-extra]').forEach((n) => {
+    const on = (b.extras || []).includes(n.dataset.extra);
+    n.setAttribute('aria-checked', on);
+    n.dataset.act = JSON.stringify({ type: 'set_extra', id: n.dataset.extra, on: !on });
+    n.dataset.label = `${n.dataset.title} ${on ? 'entfernen' : 'dazu'}`;
+  });
   thread.querySelectorAll('.w-offers.is-current .offer-row').forEach((row) => {
     if (!row.dataset.ready) {
       const on = row.querySelector('.offer[aria-pressed="true"]');
-      if (on && on.offsetLeft + on.offsetWidth > row.clientWidth) row.scrollTo({ left: on.offsetLeft - 64, behavior: 'instant' });
+      if (on && on.offsetLeft + on.offsetWidth * 0.5 > row.clientWidth) row.scrollTo({ left: on.offsetLeft, behavior: 'instant' });
       row.dataset.ready = '1';
     }
     carouselState(row);
@@ -334,72 +390,170 @@ function renderChatHead() {
 
 // ---------- Buchung (rechts) ----------
 
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const ICO = {
+  seat: svg('<circle cx="12" cy="7.500" r="3.500"/><path d="M5 20.500c.700-4.200 3.500-6.500 7-6.500s6.300 2.300 7 6.500"/>', 14),
+  bag: svg('<rect x="5" y="7.500" width="14" height="12.500" rx="2.500"/><path d="M9 7.500V5.500A1.500 1.500 0 0 1 10.500 4h3A1.500 1.500 0 0 1 15 5.500v2M9.500 11.500v5M14.500 11.500v5"/>', 14),
+  road: svg('<path d="M7 20.500 9.500 3.500M17 20.500 14.500 3.500M12 5v2.500M12 10.500V13M12 16v3"/>', 15),
+  plus: svg('<circle cx="12" cy="12" r="8.500"/><path d="M12 8.500v7M8.500 12h7"/>', 15),
+  lock: svg('<rect x="5" y="10.500" width="14" height="10" rx="2.500"/><path d="M8.500 10.500V8a3.500 3.500 0 0 1 7 0v2.500"/>', 18),
+  more: svg('<path d="m6 14.500 6-6 6 6"/>', 14, 2.4),
+};
+
+// Preis zählt um. Unterbrechbar: ein neuer Wechsel startet beim gerade angezeigten Betrag, nicht beim alten Ziel.
+const count = { raf: 0, now: null };
 function tween(el, from, to) {
-  if (from == null || from === to || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  cancelAnimationFrame(count.raf);
+  const start = count.now ?? from;
+  count.now = null;
+  if (!el || start == null || start === to || calm()) return;
   const t0 = performance.now();
+  el.classList.add('is-counting');
+  el.textContent = eur.format(start);
   const step = (t) => {
-    const p = Math.min(1, (t - t0) / 520);
-    el.textContent = eur.format(from + (to - from) * (1 - (1 - p) ** 3));
-    if (p < 1) requestAnimationFrame(step);
+    const p = Math.min(1, (t - t0) / 640);
+    const v = start + (to - start) * (1 - (1 - p) ** 4);
+    count.now = p < 1 ? v : null;
+    el.textContent = eur.format(p < 1 ? v : to);
+    if (p < 1) count.raf = requestAnimationFrame(step);
+    else el.classList.remove('is-counting');
   };
-  requestAnimationFrame(step);
+  count.raf = requestAnimationFrame(step);
 }
 
-function bookingFoot(d) {
+// Autowechsel auf der Bühne: das alte Auto fährt nach links ab, das neue kommt von rechts.
+// Web Animations statt Keyframes, damit ein zweiter Wechsel mitten in der Bewegung dort ansetzt, wo das Auto gerade steht.
+function swapCar(o, animate) {
+  const box = $('stage-cars');
+  const src = o?.image_large || o?.image || '';
+  const cur = box.querySelector('.stage-car:not(.is-leaving)');
+  if (cur && cur.dataset.src === src) return;
+  const quiet = calm();
+  box.querySelectorAll('.is-leaving').forEach((n) => n.remove());
+  if (cur && !animate) cur.remove();
+  else if (cur) {
+    const cs = getComputedStyle(cur);
+    const from = { transform: cs.transform === 'none' ? 'translateX(0) scale(1)' : cs.transform, opacity: cs.opacity };
+    cur.getAnimations().forEach((a) => a.cancel());
+    cur.classList.add('is-leaving');
+    cur.classList.remove('is-pending');
+    cur.animate([from, quiet ? { opacity: 0 } : { transform: 'translateX(-32%) scale(.94)', opacity: 0 }], { duration: quiet ? 160 : 300, easing: 'cubic-bezier(.5, 0, .85, .35)', fill: 'forwards' })
+      .finished.then(() => cur.remove(), () => {});
+  }
+  $('stage').classList.toggle('is-noimg', !src);
+  if (!src) return;
+  const img = new Image();
+  img.className = 'stage-car is-pending';
+  img.alt = o.title;
+  img.dataset.src = src;
+  box.append(img);
+  const show = () => {
+    if (!img.isConnected || img.classList.contains('is-leaving')) return;
+    img.classList.remove('is-pending');
+    if (!animate) return;
+    img.animate(quiet ? [{ opacity: 0 }, { opacity: 1 }] : [{ transform: 'translateX(36%) scale(.95)', opacity: 0, filter: 'blur(8px)' }, { transform: 'translateX(0) scale(1)', opacity: 1, filter: 'blur(0)' }],
+      { duration: quiet ? 200 : 660, delay: quiet || !cur ? 0 : 110, easing: 'cubic-bezier(.2, .9, .25, 1)', fill: 'backwards' });
+  };
+  img.src = src;
+  img.decode().then(show, show);
+}
+
+// Ein Bild, das nicht lädt, verschwindet, statt als kaputtes Symbol auf der Bühne zu stehen.
+document.addEventListener('error', (ev) => {
+  const img = ev.target;
+  const host = img instanceof HTMLImageElement ? img.closest('.stage, .b-peek-car') : null;
+  if (!host) return;
+  host.classList.add('is-noimg');
+  img.remove();
+}, true);
+
+const whenHtml = (s) => `<span>${esc(fmtShort.format(date(s)))},</span> <span>${esc(fmtTime.format(date(s)))} Uhr</span>`;
+const specsHtml = (o) => [
+  o.passengers && `<span class="spec" title="${esc(o.passengers)} Sitze">${ICO.seat}${esc(o.passengers)}<span class="sr-only"> Sitze</span></span>`,
+  o.bags && `<span class="spec" title="${esc(o.bags)} Koffer">${ICO.bag}${esc(o.bags)}<span class="sr-only"> Koffer</span></span>`,
+  o.transmission && `<span class="spec">${esc(o.transmission)}</span>`,
+  o.electric && `<span class="spec spec-ev">${I.bolt(13)}Elektro</span>`,
+].filter(Boolean).join('');
+
+// Fakten der Buchung, zweispaltig. Für die Buchungsspalte und die Freigabe-Karte des Chefs. changed(...) markiert vom Chat geänderte Zeilen.
+function factsHtml(b, changed = () => '') {
+  const [kst, ...kstName] = String(b.cost_center || '').split(' ');
+  const km = b.mileage_info;
+  const over = km?.included_km != null && b.trip_km != null && km.included_km < b.trip_km ? b.trip_km - km.included_km : 0;
+  const extras = b.extras_info || [];
+  return `<dl class="facts">
+    <div class="fact${changed('station', 'pickup')}"><dt>${I.key(15)}Abholung</dt><dd>${whenHtml(b.pickup)}<small title="${esc(b.station.address || '')}">${esc(b.station.title)}</small></dd></div>
+    <div class="fact${changed('station', 'return')}"><dt>${I.back(15)}Rückgabe</dt><dd>${whenHtml(b.return)}<small>${esc(b.station.title)}</small></dd></div>
+    <div class="fact${changed('protection')}"><dt>${I.shield(15)}Schutz</dt><dd>${esc(b.protection_info.title)}<small>${esc(b.protection_info.text || '')}</small></dd></div>
+    ${km ? `<div class="fact${changed('mileage')}"><dt>${ICO.road}Kilometer</dt><dd>${esc(km.title)}<small>${b.trip_km != null ? `Strecke rund ${esc(b.trip_km)} km` : esc(km.text || '')}${over ? ` <b class="fact-warn">${esc(over)} km darüber</b>` : ''}</small></dd></div>` : ''}
+    ${extras.length ? `<div class="fact${changed('extras')}"><dt>${ICO.plus}Extras</dt><dd>${extras.map((x) => esc(x.title || x.label)).join(', ')}</dd></div>` : ''}
+    <div class="fact"><dt>${I.tag(15)}Kostenstelle</dt><dd>${esc(kst)}<small>${esc(kstName.join(' '))}</small></dd></div>
+  </dl>`;
+}
+
+const checkHtml = (b, text, extra = '') => `<div class="check${b.check.compliant ? '' : ' is-over'}">${b.check.compliant ? I.check(16) : I.alert(16)}<span>${esc(b.check.compliant ? 'Passt zu den Firmenregeln' : text)}</span>${extra}</div>`;
+
+// Fuß der Buchung: Regelstatus, offene Punkte, Preis und der Knopf. Nach dem Buchen die Strecke Gebucht, Freigabe, Reserviert.
+function bookingFoot(d, prev = null) {
   const b = d.booking;
-  const total = `<div class="total"><span class="total-label">Gesamt für ${b.days} ${b.days === 1 ? 'Tag' : 'Tage'}<br>${eur.format(b.price_day)} pro Tag</span><span class="total-price num" id="total">${eur.format(b.price_total)}</span></div>`;
+  const o = b.offer;
+  const open = $('booking').classList.contains('is-open');
+  const peek = `<button type="button" class="b-peek" data-peek aria-expanded="${open}" aria-controls="b-detail"><span class="b-peek-car">${o?.image ? `<img src="${esc(o.image)}" alt="">` : ''}</span><span class="b-peek-text"><span class="b-peek-name">${esc(o ? o.title : 'Kein Angebot')}</span><span class="b-peek-more">Details${ICO.more}</span></span></button>`;
+  const diff = prev && Math.abs(prev.total - b.price_total) >= 0.005 ? b.price_total - prev.total : 0;
+  const delta = diff ? `<span class="total-delta${diff < 0 ? ' is-less' : ''}">${diff < 0 ? '−' : '+'}${eur.format(Math.abs(diff))}</span>` : '';
+  const head = `${peek}${checkHtml(b, b.check.reason)}`;
+  const total = `<div class="total"><span class="total-label">Gesamt für ${b.days} ${b.days === 1 ? 'Tag' : 'Tage'}${delta}</span><span class="total-price num" id="total">${eur.format(b.price_total)}</span></div>`;
   if (d.status === 'pending' || d.status === 'approved') {
     const ok = d.status === 'approved';
-    return `${total}<ol class="steps">
-      <li class="is-done"><i>${I.check(14)}</i><span>Gebucht</span></li>
-      <li class="${ok ? 'is-done' : 'is-now'}"><i>${ok ? I.check(14) : '<span class="spinner"></span>'}</i><span>Freigabe durch ${esc(b.approver)}<small>${ok ? 'Erteilt' : 'Die Anfrage liegt bei ihm'}</small></span></li>
-      <li class="${ok ? 'is-done' : ''}"><i>${ok ? I.check(14) : I.key(13)}</i><span>Reserviert${ok ? `<small>Nummer ${esc(d.approval.reservation)} · Testbuchung, simuliert</small>` : '<small>Bezahlt wird bei der Abholung</small>'}</span></li>
-    </ol>`;
+    const fresh = prev && prev.status !== d.status ? (prev.status === 'pending' ? ' is-fresh from-half' : ' is-fresh') : '';
+    const isNew = (i) => (fresh && (prev.status === 'pending' ? i > 0 : i === 0) ? ' is-new' : '');
+    return `${head}${total}<ol class="steps${ok ? ' is-approved' : ''}${fresh}">
+      <li class="is-done${isNew(0)}"><i>${I.check(14, 3)}</i><span>Gebucht</span></li>
+      <li class="${ok ? 'is-done' : 'is-now'}${ok ? isNew(1) : ''}"><i>${ok ? I.check(14, 3) : SPIN}</i><span>${ok ? 'Freigegeben' : 'Freigabe läuft'}</span></li>
+      <li class="is-goal${ok ? ` is-done${isNew(2)}` : ''}"><i>${ok ? I.check(14, 3) : I.key(13)}</i><span>Reserviert</span></li>
+    </ol>
+    <p class="b-fine">${ok ? `Reservierung ${esc(d.approval.reservation)} · Testbuchung, simuliert` : `Die Anfrage liegt bei ${esc(b.approver)}. Bezahlt wird bei der Abholung.`}</p>`;
   }
   const n = b.missing.length;
-  const label = !b.can_checkout ? (n === 1 ? 'Noch eine Frage offen' : `Noch ${n} Fragen offen`) : d.status === 'declined' ? 'Erneut buchen' : b.check.compliant ? 'Jetzt buchen' : 'Buchen und Freigabe anfragen';
-  const fine = b.can_checkout ? `Ein Klick genügt. Danach gibt ${esc(b.approver)} frei, bezahlt wird bei der Abholung.` : 'Beantworte die Frage im Chat, dann ist der Knopf frei.';
-  return `${total}<button type="button" class="cta" id="cta" ${b.can_checkout ? '' : 'disabled'}>${esc(label)}</button><p class="b-fine">${fine}</p>`;
+  const declined = d.status === 'declined' ? `<p class="b-note">${I.x(16)}<span>${esc(b.approver)} hat abgelehnt${d.approval?.comment ? `: ${esc(d.approval.comment)}` : '.'}</span></p>` : '';
+  const asks = n ? `<div class="open-list">${b.missing.map((m) => `<button type="button" class="open-item" data-ask>${esc(m.label)}</button>`).join('')}</div>` : '';
+  const label = !b.can_checkout ? (n === 1 ? 'Noch eine Frage offen' : n ? `Noch ${n} Fragen offen` : 'Noch nicht buchbar') : d.status === 'declined' ? 'Erneut buchen' : b.check.compliant ? 'Jetzt buchen' : 'Buchen und Freigabe anfragen';
+  const fine = b.can_checkout ? `Ein Klick genügt. Danach gibt ${esc(b.approver)} frei, bezahlt wird bei der Abholung.` : n === 1 ? 'Beantworte die Frage im Chat, dann ist der Knopf frei.' : n ? 'Beantworte die Fragen im Chat, dann ist der Knopf frei.' : '';
+  const ready = prev && !prev.can && b.can_checkout ? ' is-ready' : '';
+  return `${head}${declined}${asks}${total}<button type="button" class="cta${ready}" id="cta" ${b.can_checkout ? '' : 'disabled'}>${b.can_checkout ? '' : ICO.lock}<span>${esc(label)}</span></button>${fine ? `<p class="b-fine">${fine}</p>` : ''}`;
 }
 
+// Die Spalte bleibt stehen, nur ihr Inhalt wechselt: so kann das Auto wechseln, der Preis umzählen und eine Zeile aufleuchten,
+// ohne dass alles neu aufgebaut wird. state.shown merkt sich, was zuletzt zu sehen war.
 function renderBooking() {
   const d = state.detail;
   const el = $('booking');
   if (!d || !d.booking) {
-    const text = d?.status === 'error' ? 'Kein Angebot geladen' : 'Dein Vorschlag wird gebaut';
-    el.innerHTML = `<div class="stage"><div class="stage-empty">${text}</div></div><div class="b-scroll"><div class="facts">${'<div class="fact"><span></span><div><div class="skeleton"></div><div class="skeleton"></div></div></div>'.repeat(3)}</div></div>`;
+    const failed = d?.status === 'error';
+    tween(null);
+    el.classList.remove('is-open');
+    el.innerHTML = `<div class="b-detail"><div class="stage"><div class="stage-empty">${failed ? '' : SPIN}<span>${failed ? 'Kein Angebot geladen' : 'Dein Vorschlag wird gebaut'}</span></div></div><div class="b-scroll"><div class="facts">${'<div class="fact"><div class="skeleton"></div><div class="skeleton"></div></div>'.repeat(4)}</div></div></div>`;
     state.shown = null;
     return;
   }
   const b = d.booking;
   const o = b.offer;
-  const prev = state.shown && state.shown.id === d.id ? state.shown : null;
+  const prev = state.shown && state.shown.id === d.id && $('stage-cars') ? state.shown : null;
   const flash = prev && prev.seq !== d.seq ? new Set(b.changed) : new Set();
   const changed = (...keys) => (keys.some((k) => flash.has(k)) ? ' is-changed' : '');
-  const specs = o ? [o.passengers && `${o.passengers} Sitze`, o.bags && `${o.bags} Koffer`, o.transmission, o.electric && 'Elektro'].filter(Boolean) : [];
-  const swap = prev && o && prev.offer !== o.id;
-  el.innerHTML = `
-    <div class="stage">
-      <div class="stage-head"><div class="stage-name">${esc(o ? o.title : 'Kein Angebot')}</div><div class="stage-sub">${esc(o?.subtitle || '')}</div></div>
-      ${o?.image ? `<img class="stage-car${swap || !prev ? ' is-in' : ''}" src="${esc(o.image_large || o.image)}" alt="${esc(o.title)}">` : ''}
-      <div class="stage-specs">${specs.map((s) => `<span class="flag${s === 'Elektro' ? ' flag-ev' : ''}">${esc(s)}</span>`).join('')}</div>
-    </div>
-    <div class="b-scroll">
-      <dl class="facts">
-        <div class="fact${changed('station', 'pickup')}">${I.key(18)}<div><dt>Abholung</dt><dd>${esc(when(b.pickup))}<small>${esc(b.station.title)}${b.station.address ? `, ${esc(b.station.address.split(',')[0])}` : ''}</small></dd></div></div>
-        <div class="fact${changed('station', 'return')}">${I.back(18)}<div><dt>Rückgabe</dt><dd>${esc(when(b.return))}<small>${esc(b.station.title)}</small></dd></div></div>
-        <div class="fact${changed('protection')}">${I.shield(18)}<div><dt>Schutz</dt><dd>${esc(b.protection_info.title)}<small>${esc(b.protection_info.text)}</small></dd></div></div>
-        <div class="fact">${I.tag(18)}<div><dt>Kostenstelle</dt><dd>${esc(b.cost_center)}</dd></div></div>
-      </dl>
-      <div class="check${b.check.compliant ? '' : ' is-over'}">${b.check.compliant ? I.check(16) : I.alert(16)}${esc(b.check.compliant ? 'Passt zu den Firmenregeln' : b.check.reason)}</div>
-      ${b.missing.length ? `<div class="open-list"><b>Vor dem Buchen noch offen</b>${b.missing.map((m) => `<span>${esc(m.label)}</span>`).join('')}</div>` : ''}
-    </div>
-    <div class="b-foot">${bookingFoot(d)}</div>`;
-  if (prev) {
-    tween($('total'), prev.total, b.price_total);
-    if (!prev.can && b.can_checkout) $('cta')?.classList.add('is-ready');
+  const swap = Boolean(prev && prev.offer !== o?.id);
+  if (!prev) {
+    tween(null);
+    el.innerHTML = '<div class="b-detail" id="b-detail"><div class="stage" id="stage"><div id="stage-head"></div><div class="stage-carbox"><div class="stage-cars" id="stage-cars"></div></div><div id="stage-foot"></div></div><div class="b-scroll" id="b-body"></div></div><div class="b-foot" id="b-foot"></div>';
   }
-  state.shown = { id: d.id, seq: d.seq, offer: o?.id, total: b.price_total, can: b.can_checkout };
+  const fresh = swap ? ' is-in' : '';
+  $('stage-head').outerHTML = `<div class="stage-head${fresh}" id="stage-head"><div class="stage-name">${esc(o ? o.title : 'Kein Angebot')}</div><div class="stage-sub">${esc(o?.subtitle || '')}</div></div>`;
+  $('stage-foot').outerHTML = `<div class="stage-foot${fresh}" id="stage-foot">${o ? `<div class="stage-price"><b>${eur.format(b.price_day)}</b><span>/ Tag</span></div><div class="stage-specs">${specsHtml(o)}</div>` : ''}</div>`;
+  swapCar(o, !prev || swap);
+  $('b-body').innerHTML = factsHtml(b, changed);
+  $('b-foot').innerHTML = bookingFoot(d, prev);
+  if (prev) tween($('total'), prev.total, b.price_total);
+  state.shown = { id: d.id, seq: d.seq, offer: o?.id, total: b.price_total, can: b.can_checkout, status: d.status };
 }
 
 // ---------- Ablauf ----------
@@ -477,8 +631,34 @@ $('thread').addEventListener('click', (ev) => {
   else run(el.dataset.label, () => sendAction(id, action, el.dataset.label));
 });
 
+// Auf schmalen Schirmen ist die Buchung eine Leiste: Tipp auf das Auto klappt die Details auf, Tipp daneben oder Escape schließt sie.
+function peekBooking(open) {
+  const el = $('booking');
+  el.classList.toggle('is-open', open);
+  el.querySelector('[data-peek]')?.setAttribute('aria-expanded', open);
+}
+
 $('booking').addEventListener('click', (ev) => {
-  if (ev.target.closest('#cta')) run('', () => checkout(state.selected));
+  const el = $('booking');
+  if (ev.target === el) return peekBooking(false);
+  if (ev.target.closest('[data-peek]')) return peekBooking(!el.classList.contains('is-open'));
+  if (ev.target.closest('[data-ask]')) {
+    peekBooking(false);
+    $('message').focus();
+    return;
+  }
+  const cta = ev.target.closest('#cta');
+  if (!cta || cta.disabled || state.busy) return;
+  // Sofortige Rückmeldung: der Knopf zeigt, dass gebucht wird, bis die Antwort da ist. Bei einem Fehler kommt er zurück.
+  cta.classList.add('is-busy');
+  cta.setAttribute('aria-busy', 'true');
+  cta.innerHTML = `${SPIN}<span>Wird gebucht</span>`;
+  run('', () => checkout(state.selected)).finally(() => {
+    if ($('cta')?.classList.contains('is-busy')) renderBooking();
+  });
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && $('booking').classList.contains('is-open')) peekBooking(false);
 });
 
 // ---------- Eingabe und Bedienung im Chat ----------
@@ -527,7 +707,11 @@ $('suggest').addEventListener('click', (ev) => {
 // Der Abstand über der ersten Nachricht folgt der echten Höhe des Kopfes.
 new ResizeObserver(() => {
   const h = $('chat-head').offsetHeight;
-  if (h) chatEl.style.setProperty('--chat-head-h', `${h}px`);
+  if (!h) return;
+  const el = $('thread-scroll');
+  const atEnd = el.scrollHeight - el.clientHeight - el.scrollTop < 8;
+  chatEl.style.setProperty('--chat-head-h', `${h}px`);
+  if (atEnd) el.scrollTo({ top: el.scrollHeight, behavior: 'instant' });
 }).observe($('chat-head'));
 
 // Knopf "zum Ende", sobald man im Verlauf nach oben gescrollt hat.
@@ -549,9 +733,17 @@ $('thread').addEventListener('click', (ev) => {
     row.scrollBy({ left: Number(nav.dataset.scroll) * Math.max(252, row.clientWidth - 120), behavior: reducedMotion() ? 'instant' : 'smooth' });
     return;
   }
+  const more = ev.target.closest('[data-more]');
+  if (more) {
+    more.previousElementSibling.classList.remove('is-short');
+    more.previousElementSibling.querySelector('.row:nth-child(6)')?.focus();
+    more.remove();
+    return;
+  }
   const pick = ev.target.closest('.offer, .row');
   if (!pick || state.busy || !state.detail?.booking) return;
-  [...pick.parentElement.children].forEach((n) => n.matches('.offer, .row') && n.setAttribute('aria-pressed', n === pick));
+  if (pick.matches('.is-switch')) pick.setAttribute('aria-checked', pick.getAttribute('aria-checked') !== 'true');
+  else [...pick.parentElement.children].forEach((n) => n.matches('.offer, .row') && n.setAttribute('aria-pressed', n === pick));
   if (pick.matches('.offer')) pick.querySelector('.offer-delta').innerHTML = PICKED;
 }, true);
 $('thread').addEventListener('scroll', (ev) => {
@@ -563,7 +755,7 @@ addEventListener('resize', () => $('thread').querySelectorAll('.w-offers.is-curr
 $('thread').addEventListener('keydown', (ev) => {
   const el = ev.target.closest?.('.offer, .row');
   if (!el) return;
-  const items = [...el.parentElement.children].filter((n) => n.matches('.offer, .row'));
+  const items = [...el.parentElement.children].filter((n) => n.matches('.offer, .row') && n.offsetParent);
   const car = el.matches('.offer');
   const step = { [car ? 'ArrowRight' : 'ArrowDown']: 1, [car ? 'ArrowLeft' : 'ArrowUp']: -1 }[ev.key];
   const next = step ? items[items.indexOf(el) + step] : ev.key === 'Home' ? items[0] : ev.key === 'End' ? items[items.length - 1] : null;
