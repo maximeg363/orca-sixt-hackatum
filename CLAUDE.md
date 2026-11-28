@@ -12,6 +12,17 @@ Quellen: `docs/sixt-challenge-briefing.html` (offizielles Challenge-Deck von SIX
 - **LLM-Zugang über den SIXT-Gateway** (OpenAI-kompatibel): `base_url="https://llm.orange.sixt.com/v1"`, Key in `LLM_GW_API_KEY`, immer `timeout` setzen. Kleine und mittlere Modelle bevorzugen: `claude-haiku-5.5` (erste Wahl), `azure/gpt-6.1-terra`, `vertex_ai/gemini-4-hydrogen`, `azure/gpt-6-luna`. Limits: 60 Requests/min, 1M Tokens/min, Pausen zwischen Requests.
 Entscheidungsgrundlage der Story: `.lavish/demo-story.html`.
 
+## Grundsatz: Orca ist eine AI-App, keine Regel-App (verbindlich)
+
+- **Sprache versteht nur das Modell.** Alles, was Menschen schreiben (Chat, Kalendertitel und -beschreibungen, E-Mails, Slack, Reiserichtlinie als Text oder PDF), deutet das LLM über Tools oder strukturierte Ausgabe (JSON-Schema). Keine Regex, keine Schlüsselwortlisten und keine festen Ortslisten, um Bedeutung aus Text zu holen.
+- **Der Code entscheidet nur Prüfbares:** Richtlinien-Check (`trips.check`), Preise und Verfügbarkeit von SIXT, Zeitrechnung, Öffnungszeiten, Strecken. Er prüft auch die Ausgabe des Modells (Schema, `_grounded` für Beträge, Uhrzeiten und Wochentage). Das Modell extrahiert und formuliert, der Code urteilt.
+- **Regex nur für feste Formate:** ISO-Daten, Uhrzeiten, Preis-Labels von SIXT, HTML aus Mails entfernen, Ausgabe säubern (Gedankenstriche, Pfeile). Nie für die Absicht eines Menschen.
+- **Kein stiller Regel-Rückfall.** Fällt das Modell aus, sagt die App das ehrlich (Fehlerzustand, „Noch einmal“) und tut nicht so, als hätte sie verstanden.
+- **Neue Funktion = neues Tool oder neues Feld im Schema**, nicht neuer Regex. Wer Regel-Logik für Text findet, baut sie auf das Modell um.
+- **Bekannte Reste (Stand 28.11., umbauen):**
+  - `trips.py`: Ob ein Termin ein Auto braucht und wohin, kommt noch aus Wortlisten und Regex auf dem Titel (`TRIP_WORDS`, `title_city`, `flight_route`). „Business trip Paris“ klappt, „Visiting Bosch in Wolfsburg“ nicht. Ziel: das Modell klassifiziert die Termine gesammelt (strukturierte Ausgabe: `needs_car`, Ziel, Flug, Grund), der Code rechnet Stationen und Zeiten.
+  - `cases/util._city`: Zielort aus einer festen Liste von rund 350 Orten (`demo/orte.json`). Orte außerhalb der Liste (z. B. Wolfsburg) haben kein Ziel für Karte und Strecke. Ziel: Ort vom Modell, Koordinaten per Geocoding (Nominatim) oder SIXT.
+
 ## Wo steht was (zuerst lesen)
 
 - **`ARCHITECTURE.md`: Dateikarte.** Welche Datei wofür zuständig ist, welches Modul in `cases/` was macht, wie ein Klick durch die Schichten läuft. Vor jeder Änderung dort nachsehen und nur die zuständige Datei öffnen.
