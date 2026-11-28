@@ -548,7 +548,7 @@ def _build(c: dict):
         # _fit kennt die Zeiten je Wochentag und weicht bei Ruhetag auf den nächsten offenen Tag aus.
         b = {"station": st, "pickup": _fit(st, p["pickup"], "pickup"), "return": _fit(st, p["return"], "return"),
              "protection": "", "mileage": None, "extras": [], "offer": None, "changed": []}
-        c["flight"] = p["pickup_query"] != COMPANY["home_branch_query"]
+        c["flight"] = p["pickup_query"] != COMPANY["home_branch_query"] and not c.get("own_pickup")  # eigener Abholort ("von München") ist kein Flug
         dest = _city(c["event"].get("location") or "")
         c["dest"] = dest
         if dest and st.get("lat"):
@@ -3393,7 +3393,7 @@ def _extract_rules(text: str, now: datetime) -> dict:
     days = re.search(r"(\d+|zwei|drei|vier|two|three|four)\s+(?:tage|days)", t)
     if days:
         out["days"] = _NUM.get(days.group(1), int(days.group(1)) if days.group(1).isdigit() else 1)
-    pick = re.search(r"\b(?:ab|abholung in|abholen in|abholung am|from|pick ?up (?:in|at|from)|pickup (?:in|at|from))\s+(?:dem\s+|the\s+)?"
+    pick = re.search(r"\b(?:ab|von|abholung in|abholen in|abholung am|from|pick ?up (?:in|at|from)|pickup (?:in|at|from))\s+(?:dem\s+|the\s+)?"
                      r"(flughafen\s+|airport\s+)?([a-zäöüß]+)(\s+flughafen|\s+hauptbahnhof|\s+hbf|\s+airport|\s+central station|\s+train station)?", t)
     if pick and pick.group(2) in PLACES:
         suffix = " Flughafen" if (pick.group(1) or "").strip() or re.search(r"flughafen|airport", pick.group(3) or "") else " Hauptbahnhof" if pick.group(3) else ""
@@ -3524,7 +3524,8 @@ def adhoc_chat(c: dict, text: str) -> dict:
         c["event"] = e
         plan = trips.plan(e, [e], COMPANY)
         if d.get("pickup"):
-            plan["pickup_query"], plan["note"] = d["pickup"], f"Pickup at {d['pickup']}, as requested."
+            plan["pickup_query"], plan["note"] = d["pickup"], f"Pickup in {d['pickup']}, as requested."
+            c["own_pickup"] = True
         if d.get("back"):  # "zurück gegen 16 Uhr": die Rückgabe steht, _fit_drive schiebt sie nicht
             plan["return"] = f"{end:%Y-%m-%d}T{d['back']}"
             c["back_fixed"] = True
@@ -4954,7 +4955,7 @@ def _adhoc_talk(c: dict, now: datetime) -> tuple[dict, str]:
         "on which day and at what time her meeting there starts. As soon as that's clear, the code builds the suggestion with real SIXT offers.\n\n"
         "You answer as JSON following the schema. The fields only get what she said or what is clear from the conversation, everything else is null:\n"
         "date YYYY-MM-DD (counted from today), start and end HH:MM (start and end of her meeting; 'tomorrow morning' or 'in the afternoon' is not a time: null and ask), "
-        "days (only for several days), dest (destination city, lowercase, German spelling as in the list below, e.g. 'münchen'), pickup (only if she names a pickup station, e.g. 'München Flughafen'), "
+        "days (only for several days), dest (destination city, lowercase, German spelling as in the list below, e.g. 'münchen'), pickup (where she starts and picks up the car, if she says so: a city or a station, German spelling, e.g. 'München' for 'from Munich' or 'München Flughafen'; null if she doesn't say, then the code uses the office in " f"{COMPANY['home_city']}), "
         "passengers (people in the car, counting her), bags (true for lots of luggage or equipment), purpose (short English title, only if she names an occasion, "
         "e.g. 'Client meeting at Bosch'; a car wish is not an occasion), car_wish (brand, model or type she wants, e.g. 'Porsche' or 'estate'), "
         "electric (true: she wants to drive electric, false: explicitly not), complete (true when destination, day and start time are clear).\n\n"
@@ -5030,6 +5031,8 @@ def _adhoc_found(c: dict, text: str) -> tuple[dict, str]:
         _step("Orca is thinking")
         try:
             fields, reply = _adhoc_talk(c, now)
+            if found.get("pickup") and not fields.get("pickup"):
+                fields["pickup"] = found["pickup"]  # "von München nach Berlin": den Startort erkennt auch der Regel-Parser, er geht nicht verloren
             if found.get("date"):
                 fields["date"] = found["date"]  # ein ausdrücklich genannter Tag ("Donnerstag", "morgen", "3.12.") wird vom Code gerechnet, nicht vom Modell
             STATS["text_modell" if reply else "text_vorlage"] += 1
