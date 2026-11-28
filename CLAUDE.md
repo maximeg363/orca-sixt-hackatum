@@ -16,6 +16,8 @@ Entscheidungsgrundlage der Story: `.lavish/demo-story.html`.
 
 Neuer Kern-Flow (ersetzt Teile der Story unten, Details folgen in `PLAN.md`): Chef hinterlegt Firmenregeln, Mitarbeiter verbindet Kalender (später auch E-Mail), Agent legt anstehende Termine in eine Inbox, Klick auf einen Termin öffnet einen Chat mit fertigem Autovorschlag, „Buchung abschließen“ geht zur Freigabe an den Chef.
 
+**UI-Konzept (Team-Abstimmung, `docs/idee-transkript.md`):** zwei Hauptbereiche. Links/oben die **Übersicht aller anstehenden Termine bzw. Fahrten**, daneben das **Haupt-Chat-Fenster (agentisch)**, über das gebucht wird. Im Chat gibt man Kontext zur Buchung und bekommt immer das neueste Angebot, dann „Angebot annehmen“ und Freigabe durch den Chef. Company Guidelines sind firmenweiter Kontext für den Agenten und in ca. 90 % der Fälle reine Budgetregeln (z. B. max. 100 €/Tag, keine Premium-/Luxusklasse, ggf. keine E-Autos).
+
 Gebaut: **Kalender-MVP** (`app.py`, `static/index.html`). Google OAuth (nur `calendar.readonly`), Termine der nächsten 4 Wochen aus dem Primärkalender, Filter „Mit Ort“ und „Online“. Tokens nur im Speicher. Setup und Start: siehe `README.md`.
 Start: `uv run --with-requirements requirements.txt uvicorn app:app --reload --port 8000`
 
