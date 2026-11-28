@@ -314,7 +314,9 @@ function renderRail() {
   const rows = state.cases.filter((c) => c.status !== 'linked' || !ids.has(c.linked_to));
   const n = state.cases.filter((c) => c.status !== 'linked').length;
   fx.say($('count'), n === 1 ? '1 upcoming' : `${n} upcoming`);
-  const html = rows.length ? rows.map(caseRow).join('') : '<p class="rail-loading">No off-site meetings in the next twelve weeks.</p>';
+  // Ohne Modell sind Termine ungelesen (summary unread): ehrlich sagen statt "keine Termine" (kein stiller Rückfall)
+  const none = state.unread ? `Orca could not read ${state.unread === 1 ? '1 calendar event' : `${state.unread} calendar events`} right now. The language model is not reachable, trips appear once it is back.` : 'No off-site meetings in the next twelve weeks.';
+  const html = rows.length ? rows.map(caseRow).join('') : `<p class="rail-loading">${esc(none)}</p>`;
   if (html !== rail.html) {
     const focus = list.contains(document.activeElement) ? document.activeElement.dataset.id : null;
     fx.railWas = { was: fx.railBefore(list), first: !rail.html };
@@ -648,10 +650,10 @@ if (!customElements.get('orca-map')) {
     }
 
     connectedCallback() {
+      const view = this.querySelector('.map-view');
+      if (view && 'ResizeObserver' in window) (this.ro ??= new ResizeObserver(() => this.layout(view.clientWidth))).observe(view);
       if (!this.dataset.ready) {
         this.dataset.ready = '1';
-        const view = this.querySelector('.map-view');
-        if (view && 'ResizeObserver' in window) new ResizeObserver(() => this.layout(view.clientWidth)).observe(view);
         document.fonts?.ready.then(() => view && this.layout(view.clientWidth)); // Schrift geladen: Pillen neu messen, sonst stimmt die Breite nicht
         // Kachel lädt nicht (kein Netz): weg damit, dann bleibt das ruhige Raster als Grund statt eines Platzhalters
         this.addEventListener('error', (e) => { if (e.target.localName === 'image') e.target.remove(); }, true);
@@ -678,6 +680,7 @@ if (!customElements.get('orca-map')) {
 
     disconnectedCallback() {
       this.io?.disconnect();
+      this.ro?.disconnect();
       queueMicrotask(mapDrive);
     }
 
@@ -1068,8 +1071,10 @@ function renderThread(full) {
       thread.getBoundingClientRect();
       thread.classList.add('is-swap');
     }
-    // Live: die eigene Frage nach oben. Case geöffnet: der Anfang der letzten Orca-Nachricht bleibt unter dem Kopf sichtbar.
-    scrollDown(!full, live ? nodes.findLast((n) => n.classList.contains('msg-user')) || nodes[0] : nodes.findLast((n) => n.classList.contains('msg-agent')));
+    // Live: die eigene Frage nach oben. Case geöffnet: der Anfang der letzten Orca-Nachricht bleibt unter dem Kopf sichtbar,
+    // außer sie endet mit Antwort-Chips: dann ans Ende, sonst liegen die Chips unter dem Eingabefeld (am Beamer ganz außerhalb des Bildes).
+    const lastAgent = nodes.findLast((n) => n.classList.contains('msg-agent'));
+    scrollDown(!full, live ? nodes.findLast((n) => n.classList.contains('msg-user')) || nodes[0] : lastAgent?.querySelector('.chips .chip') ? null : lastAgent);
   }
   if (d.status === 'preparing') { // der Vorschlag wird gebaut: das Gespräch davor bleibt stehen, darunter läuft das Live-Protokoll der echten Schritte (watchBuild)
     thread.insertAdjacentHTML('beforeend', agentMsg(BUILDING, 'is-temp is-build'));
@@ -1437,7 +1442,13 @@ async function select(id) {
   $('chat-empty').hidden = true;
   ['chat-head', 'thread-scroll', 'composer'].forEach((x) => { $(x).hidden = false; });
   renderRail();
+  const prev = state.detail?.id;
   const d = await loadCase(id).catch(() => null);
+  if (!d && state.selected === id && prev) { // Laden schlug fehl: zurück zur Fahrt, die noch angezeigt wird
+    state.selected = prev;
+    history.replaceState(null, '', `${location.pathname}${location.search}#${encodeURIComponent(prev)}`);
+    renderRail();
+  }
   if (!d || state.selected !== id) return; // inzwischen wurde eine andere Fahrt gewählt, oder das Laden schlug fehl
   applyDetail(d, true);
   if (d.updates?.unseen) markSeen(id).catch(() => {}); // neue Infos gelten als gesehen, der Punkt in der Liste geht weg
@@ -1651,7 +1662,7 @@ function settle() {
 
 let failed = null; // die letzte Aktion oder Nachricht, die nicht durchging: "Noch einmal" unter der Fehlermeldung schickt genau sie erneut
 async function run(label, call) {
-  if (state.busy || !canTalk()) return;
+  if (state.busy || !canTalk() || state.detail?.id !== state.selected) return; // Wechsel läuft noch: nie die unsichtbare Fahrt buchen
   state.busy = true;
   $('composer').querySelector('.send').disabled = true;
   pending(label);
@@ -2174,7 +2185,7 @@ function renderRulesMain() {
         ${boss ? `        <div class="w-body add-rule">
           <form class="budget-form" id="budget-form">
             <span class="budget-top"><label for="budget">Budget per day</label><output class="budget-val num" id="budget-val" for="budget">${budget ? esc(money(budget.value)) : base && !isCompany ? `${esc(money(base.value))} <small>company</small>` : 'No limit'}</output></span>
-            <input id="budget" type="range" min="20" max="${Math.max(300, budget?.value || 0)}" step="5" value="${esc((budget || base)?.value ?? 90)}" aria-describedby="limit-mirror">
+            <input id="budget" type="range" min="20" max="${Math.max(300, (budget || base)?.value || 0)}" step="5" value="${esc((budget || base)?.value ?? 90)}" aria-describedby="limit-mirror">
             ${LIMIT_MIRROR}
             <p class="limit-foot" id="limit-foot"></p>
           </form>
@@ -2737,6 +2748,7 @@ async function tick() {
     const data = await loadCases();
     if (!data.connected) return;
     state.cases = data.cases;
+    state.unread = data.unread || 0;
     renderRail();
     renderPrefs(data.preferences);
     const cur = state.cases.find((c) => c.id === state.selected);
@@ -2748,7 +2760,7 @@ async function tick() {
       state.stale = false;
       const was = state.detail.status;
       // Nach einem Gespräch (Buchung erstellen) wächst der Verlauf weiter, statt neu aufzubauen: der Vorschlag kommt als nächste Nachricht.
-      applyDetail(fresh, was === 'error' || (was === 'preparing' && !state.seen.size));
+      applyDetail(fresh, state.detail.id !== fresh.id || was === 'error' || (was === 'preparing' && !state.seen.size));
       if (fresh.updates?.unseen) markSeen(fresh.id).catch(() => {}); // Info kam rein, während die Fahrt offen ist: steht schon im Chat
     }
     await syncStack(); // Entscheidungs-Stapel: offene Grundfragen nachladen, beim Start steht er in der Mitte
@@ -2795,6 +2807,7 @@ async function init() {
   $('roles').hidden = false;
   $('loading').remove();
   state.cases = data.cases;
+  state.unread = data.unread || 0;
   setRole(state.role);
   setInterval(tick, 2000);
 }
@@ -2983,10 +2996,12 @@ window.addEventListener('hashchange', () => {
 init();
 
 // ---------- Ad-hoc: Buchung ohne Termin ----------
-$('new-case').addEventListener('click', async () => {
-  if (state.busy) return;
-  const d = await createCase();
-  state.cases = [summaryOf(d), ...state.cases];
+$('new-case').addEventListener('click', async (ev) => {
+  const btn = ev.currentTarget;
+  if (state.busy || btn.disabled) return;
+  btn.disabled = true; // Mehrfachklick legt sonst mehrere Entwürfe an
+  const d = await createCase().finally(() => { btn.disabled = false; });
+  state.cases = [summaryOf(d), ...state.cases.filter((c) => c.id !== d.id)];
   await select(d.id);
   $('message').focus();
 });
@@ -3332,6 +3347,7 @@ async function loadStack(force = false) {
 
 // Im Zwei-Sekunden-Takt (tick): Stapel abgleichen und die Buchung rechts aktuell halten, falls sie sich anderswo geändert hat.
 async function syncStack() {
+  if (!stack.open && location.hash.slice(1) !== 'stapel') return; // Stapel ausgebaut: sonst kein Dauer-Abruf von /api/decisions
   await loadStack();
   if (!stack.open || stack.sending) return;
   const mode = stackMode();
@@ -3637,8 +3653,9 @@ $('list').addEventListener('click', async (ev) => {
 // Abschalten vor der Demo: ORCA_LIVE_RELOAD=0 in der .env.
 {
   let seen = null;
-  setInterval(async () => {
+  const timer = setInterval(async () => {
     const r = await devVersion();
+    if (r && !r.v) clearInterval(timer); // ORCA_LIVE_RELOAD=0: abgeschaltet, nicht weiter fragen (ohne Netz: weiter versuchen)
     if (!r?.v) return;
     if (seen && r.v !== seen && !state.busy && document.activeElement?.id !== 'message') location.reload();
     else seen = r.v;
