@@ -1,5 +1,6 @@
 """Backend: Google-Kalender-Login, Termine als JSON, passende SIXT-Angebote pro Termin. Kein HTML-Rendering."""
 
+import base64
 import os
 import secrets
 import time
@@ -31,6 +32,7 @@ CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")
 BASE_URL = os.environ.get("BASE_URL", "http://localhost:8000")
 REDIRECT_URI = f"{BASE_URL}/auth/callback"
 SCOPE = "https://www.googleapis.com/auth/calendar.readonly"
+MAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"  # für den E-Mail-Sync, Token liegt in SESSIONS[sid]
 # MOCK_CALENDAR=1: Demo-Kalender aus demo/calendar.json statt Google (gleicher API-Vertrag)
 MOCK_CALENDAR = os.environ.get("MOCK_CALENDAR") == "1"
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -54,30 +56,34 @@ def index():
 
 
 @app.get("/auth/google")
-def auth_google():
-    if MOCK_CALENDAR:
+def auth_google(scope: str = ""):
+    """Ohne scope: Kalender (Startbildschirm). scope=calendar oder scope=mail: aus der Konnektoren-Seite, zurück dorthin."""
+    if MOCK_CALENDAR and not scope:
         return RedirectResponse("/")
     if not CLIENT_ID or not CLIENT_SECRET:
-        return RedirectResponse("/?error=setup")
+        return RedirectResponse("/?settings=connectors&error=setup" if scope else "/?error=setup")
     state = secrets.token_urlsafe(24)
     params = {
         "client_id": CLIENT_ID,
         "redirect_uri": REDIRECT_URI,
         "response_type": "code",
-        "scope": SCOPE,
+        "scope": " ".join(["openid", "email", SCOPE] + ([MAIL_SCOPE] if scope == "mail" else [])),
+        "include_granted_scopes": "true",  # bereits erteilte Zugriffe bleiben erhalten
         "access_type": "offline",
         "prompt": "consent",
         "state": state,
     }
     resp = RedirectResponse("https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params))
     resp.set_cookie("oauth_state", state, httponly=True, samesite="lax", max_age=600)
+    resp.set_cookie("oauth_next", "/?settings=connectors" if scope else "/", httponly=True, samesite="lax", max_age=600)
     return resp
 
 
 @app.get("/auth/callback")
 def auth_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    nxt = request.cookies.get("oauth_next") or "/"
     if error:
-        return RedirectResponse(f"/?error={error}")
+        return RedirectResponse(f"{nxt}{'&' if '?' in nxt else '?'}error={error}")
     if not state or state != request.cookies.get("oauth_state"):
         raise HTTPException(400, "Ungültiger OAuth-State")
     r = httpx.post("https://oauth2.googleapis.com/token", data={
@@ -90,16 +96,28 @@ def auth_callback(request: Request, code: str = "", state: str = "", error: str 
     if r.status_code != 200:
         raise HTTPException(502, f"Token-Tausch fehlgeschlagen: {r.text}")
     tok = r.json()
-    sid = secrets.token_urlsafe(24)
+    sid = session_id(request) or secrets.token_urlsafe(24)  # vorhandene Verbindung erweitern statt ersetzen
     SESSIONS[sid] = {
         "access_token": tok["access_token"],
-        "refresh_token": tok.get("refresh_token"),
+        "refresh_token": tok.get("refresh_token") or SESSIONS.get(sid, {}).get("refresh_token"),
         "expires_at": time.time() + tok.get("expires_in", 3600) - 60,
+        "scopes": set(tok.get("scope", "").split()),
+        "email": id_email(tok.get("id_token", "")),
     }
-    resp = RedirectResponse("/")
+    resp = RedirectResponse(nxt)
+    resp.delete_cookie("oauth_next")
     resp.set_cookie("sid", sid, httponly=True, samesite="lax")
     resp.delete_cookie("oauth_state")
     return resp
+
+
+def id_email(id_token: str) -> str | None:
+    """E-Mail aus dem ID-Token, nur zur Anzeige auf der Konnektoren-Seite (Token kommt direkt von Google, keine Prüfung nötig)."""
+    try:
+        part = id_token.split(".")[1]
+        return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))).get("email")
+    except (IndexError, ValueError):
+        return None
 
 
 @app.post("/auth/logout")
@@ -365,6 +383,47 @@ def decide_approval(case_id: str, body: dict = Body(...)):
         return cases.detail(cases.decide(get_case(case_id), body.get("decision") == "approve", (body.get("comment") or "")[:300]))
     except ValueError as err:
         raise HTTPException(400, str(err))
+
+
+# ---------- Konnektoren: welche Quellen verbunden sind ----------
+
+def connector_list(request: Request) -> list[dict]:
+    sess = SESSIONS.get(session_id(request) or "", {})
+    google = bool(sess)
+    mail = MAIL_SCOPE in sess.get("scopes", set()) and not sess.get("mail_off")
+    ready = bool(CLIENT_ID and CLIENT_SECRET)
+    cal = "demo" if MOCK_CALENDAR else "connected" if google else "available" if ready else "setup"
+    return [
+        {"id": "calendar", "name": "Google Kalender", "kind": "Kalender", "status": cal, "account": sess.get("email") if google else None,
+         "text": "Orca liest deine Termine der nächsten vier Wochen und erkennt, wann du ein Auto brauchst.",
+         "note": "Demo-Kalender aktiv (MOCK_CALENDAR=1)." if MOCK_CALENDAR else None, "connect": "/auth/google?scope=calendar"},
+        {"id": "mail", "name": "Gmail", "kind": "E-Mail", "status": "connected" if mail else "available" if ready else "setup", "account": sess.get("email") if mail else None,
+         "text": "Buchungsbestätigungen, Einladungen und Absprachen aus deinem Postfach fließen als Kontext in deine Fahrten ein.",
+         "note": "Nur Lesezugriff.", "connect": "/auth/google?scope=mail"},
+        {"id": "sixt", "name": "SIXT", "kind": "Mietwagen", "status": "connected", "account": "Stage-Server (Hackathon)",
+         "text": "Stationen, Öffnungszeiten, Fahrzeuge und Preise kommen live über den SIXT MCP-Server.", "note": None, "connect": None},
+        {"id": "slack", "name": "Slack", "kind": "Chat", "status": "soon", "account": None,
+         "text": "Absprachen aus Channels wie „Thomas kommt mit“ landen direkt in der passenden Buchung.", "note": None, "connect": None},
+        {"id": "microsoft", "name": "Microsoft 365", "kind": "Kalender und E-Mail", "status": "soon", "account": None,
+         "text": "Outlook-Kalender und -Postfach für Firmen, die nicht mit Google arbeiten.", "note": None, "connect": None},
+    ]
+
+
+@app.get("/api/connectors")
+def connectors(request: Request):
+    return {"connectors": connector_list(request)}
+
+
+@app.post("/api/connectors/{cid}/disconnect")
+def disconnect(cid: str, request: Request):
+    sid = session_id(request)
+    if cid == "mail" and sid:
+        SESSIONS[sid]["mail_off"] = True
+    elif cid == "calendar" and sid:
+        SESSIONS.pop(sid, None)
+    elif cid not in ("mail", "calendar"):
+        raise HTTPException(400, "Diese Quelle lässt sich hier nicht trennen")
+    return {"connectors": connector_list(request)}
 
 
 # ---------- Firmenregeln (Chef): firmenweit oder pro Person, einzeln, als Satz oder per PDF ----------

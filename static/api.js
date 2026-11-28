@@ -52,6 +52,10 @@ export const loadCase = (id) => json(`/api/cases/${encodeURIComponent(id)}`);
 // Neue Buchung ohne Termin (status 'draft'): Ziel, Tag und Uhrzeit sammelt der Chat, danach normaler Ablauf.
 export const createCase = () => post('/api/cases/new');
 
+// Konnektoren: { connectors: [{ id, name, kind, status: connected|demo|available|setup|soon, account, text, note, connect }] }
+export const loadConnectors = () => json('/api/connectors');
+export const disconnectConnector = (id) => post(`/api/connectors/${encodeURIComponent(id)}/disconnect`);
+
 // Chatnachricht an den Agenten. Antwort: der aktualisierte Case.
 export const sendMessage = (id, text) => post(`/api/cases/${encodeURIComponent(id)}/messages`, { text });
 

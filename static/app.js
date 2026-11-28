@@ -1,6 +1,6 @@
 // UI-Schicht: Fahrten (links), Buchungs-Chat (Mitte), Buchung (rechts) und die Freigaben für den Chef.
 // Daten kommen aus api.js, Aussehen aus styles.css. Keine fetch-Aufrufe hier.
-import { loadCases, loadCase, createCase, loadActivity, sendMessage, sendAction, checkout, retryCase, loadApprovals, decide, authError, initialRole,
+import { loadCases, loadCase, createCase, loadConnectors, disconnectConnector, loadActivity, sendMessage, sendAction, checkout, retryCase, loadApprovals, decide, authError, initialRole,
   loadRules, addRule, addRuleText, deleteRule, uploadRulesPdf } from './api.js';
 
 const $ = (id) => document.getElementById(id);
@@ -1396,6 +1396,7 @@ const thumbWatch = new ResizeObserver(moveThumb); // Zähler erscheint, Namen la
 document.querySelectorAll('#roles button').forEach((b) => thumbWatch.observe(b));
 
 function setRole(role) {
+  closeSettings();
   state.role = role;
   document.querySelectorAll('#roles button').forEach((b) => b.setAttribute('aria-selected', b.dataset.role === role));
   moveThumb();
@@ -1407,6 +1408,7 @@ function setRole(role) {
   if (role === 'markus') setBossView(state.bossView);
   else if (role === 'sixt') openDemand();
   else tick();
+  if (state.pendingSettings) openSettings();
 }
 $('roles').addEventListener('click', (ev) => {
   const b = ev.target.closest('button');
@@ -1507,3 +1509,78 @@ $('new-case').addEventListener('click', async () => {
   $('message').focus();
 });
 const summaryOf = (d) => Object.fromEntries(Object.entries(d).filter(([k]) => !['event', 'booking', 'messages', 'approval', 'employee'].includes(k)));
+
+// ---------- Einstellungen: Konnektoren ----------
+const CONN_ICON = {
+  calendar: svg('<rect x="3" y="4.500" width="18" height="16" rx="2.500"/><path d="M3 9.500h18M8 2.500v4M16 2.500v4"/>', 22),
+  mail: svg('<rect x="3" y="5" width="18" height="14" rx="2.500"/><path d="m3.500 6.500 8.500 6.500 8.500-6.500"/>', 22),
+  sixt: svg('<path d="M5 16.500V12l2-5h10l2 5v4.500M3.500 12h17M7 16.500v2M17 16.500v2"/>', 22),
+  slack: svg('<path d="M9 3v18M15 3v18M3 9h18M3 15h18"/>', 22),
+  microsoft: svg('<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>', 22),
+};
+const CONN_STATE = {
+  connected: ['Verbunden', 'is-on'], demo: ['Demo-Daten', 'is-demo'], available: ['Nicht verbunden', ''],
+  setup: ['Nicht eingerichtet', ''], soon: ['Bald verfügbar', 'is-soon'],
+};
+const settingsErrors = { setup: 'Google ist noch nicht eingerichtet: GOOGLE_CLIENT_ID und GOOGLE_CLIENT_SECRET fehlen in der .env.', access_denied: 'Du hast den Zugriff bei Google abgelehnt. Es wurde nichts verbunden.' };
+
+function connectorTile(c) {
+  const [label, cls] = CONN_STATE[c.status] || ['', ''];
+  let action = '';
+  if (c.status === 'available' && c.connect) action = `<a class="btn btn-line conn-btn" href="${esc(c.connect)}">Verbinden</a>`;
+  else if (c.status === 'connected' && (c.id === 'calendar' || c.id === 'mail')) action = `<button type="button" class="btn btn-quiet-ink conn-btn" data-disconnect="${esc(c.id)}">Trennen</button>`;
+  else if (c.status === 'demo' && c.connect) action = `<a class="btn btn-line conn-btn" href="${esc(c.connect)}">Echten Kalender verbinden</a>`;
+  return `<article class="conn${c.status === 'soon' ? ' is-soon' : ''}">
+    <div class="conn-top"><span class="conn-ico">${CONN_ICON[c.id] || ''}</span><span class="conn-state ${cls}">${c.status === 'connected' ? I.check(13, 3) : ''}${esc(label)}</span></div>
+    <h2 class="conn-name">${esc(c.name)}</h2><p class="conn-kind">${esc(c.kind)}${c.account ? ` · ${esc(c.account)}` : ''}</p>
+    <p class="conn-text">${esc(c.text)}</p>
+    ${c.note ? `<p class="conn-note">${esc(c.note)}</p>` : ''}
+    ${action ? `<div class="conn-foot">${action}</div>` : ''}
+  </article>`;
+}
+
+async function openSettings() {
+  state.pendingSettings = false;
+  if (!$('disconnected').hidden) state.offline = true; // Startbildschirm ohne Kalender: nach dem Schließen dorthin zurück
+  ['workspace', 'approvals', 'demand', 'disconnected'].forEach((x) => { $(x).hidden = true; });
+  document.querySelectorAll('#roles button').forEach((b) => b.setAttribute('aria-selected', 'false'));
+  $('roles').classList.add('is-away'); // Auswahl-Pille ausblenden, solange die Einstellungen offen sind
+  $('settings').hidden = false;
+  $('settings-btn').setAttribute('aria-pressed', 'true');
+  history.replaceState(null, '', `${location.pathname}?settings=connectors`);
+  const err = new URLSearchParams(location.search).get('error') || state.settingsError;
+  state.settingsError = null;
+  $('settings-error').hidden = !err;
+  $('settings-error').textContent = err ? settingsErrors[err] || `Verbindung abgebrochen (${err}).` : '';
+  const { connectors } = await loadConnectors();
+  $('connectors').innerHTML = connectors.map(connectorTile).join('');
+}
+function closeSettings() {
+  if ($('settings').hidden) return;
+  $('settings').hidden = true;
+  $('settings-btn').setAttribute('aria-pressed', 'false');
+  $('roles').classList.remove('is-away');
+  if (state.offline) $('disconnected').hidden = false;
+}
+$('settings-btn').addEventListener('click', () => {
+  if ($('settings').hidden) openSettings();
+  else if (state.offline) { closeSettings(); history.replaceState(null, '', location.pathname); }
+  else setRole(state.role);
+});
+$('connectors').addEventListener('click', async (ev) => {
+  const b = ev.target.closest('[data-disconnect]');
+  if (!b) return;
+  b.disabled = true;
+  const { connectors } = await disconnectConnector(b.dataset.disconnect);
+  if (b.dataset.disconnect === 'calendar' && !connectors.find((c) => c.id === 'calendar' && c.status === 'demo')) location.href = '/';
+  else $('connectors').innerHTML = connectors.map(connectorTile).join('');
+});
+$('settings-btn').hidden = false;
+{
+  const q = new URLSearchParams(location.search);
+  if (q.get('settings') === 'connectors') {
+    state.settingsError = q.get('error');
+    state.pendingSettings = true; // setRole öffnet die Seite nach dem Start, damit die Rollenansicht sie nicht überschreibt
+    setTimeout(() => { if (state.pendingSettings && !$('disconnected').hidden) openSettings(); }, 1500); // ohne Kalender gibt es kein setRole
+  }
+}
