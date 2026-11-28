@@ -248,7 +248,7 @@ def _intro(c: dict, said: dict | None = None) -> dict:
     info = c.get("trip_info") or {}
     if info.get("from_event") and (info.get("passengers", 1) > 1 or info.get("bags")):  # Mitfahrer oder Material stehen im Termin
         n = info["passengers"]
-        why += f" Room for {n} {'people' if n > 1 else 'person'} and {o['bags']} bags, as described in the meeting."
+        why += f" Room for {n} {'people' if n > 1 else 'person'} and {o['bags']} bags."
     wish = c.get("wish") or {}
     if wish.get("done"):  # ausdrücklich gewünscht (Ad-hoc-Gespräch): das Urteil über die Firmenregeln kommt aus trips.check
         why = "As requested, and within budget." if b["check"]["compliant"] else f"As requested. {b['check']['reason']}, so {EMP['approver']} decides."

@@ -41,7 +41,8 @@ def _trip_questions(c: dict) -> list[dict]:
     return qs
 
 
-def _trip_answer(c: dict, key: str, value: str) -> tuple[str, list]:
+def _trip_answer(c: dict, key: str, value: str, bulky: bool = False) -> tuple[str, list]:
+    """bulky: sperriges Material (Messestand, Rollbanner, Werkzeugkisten). Dann zählt nicht die Kofferzahl, es muss ein Kombi oder größer sein."""
     info, b = c.setdefault("trip_info", {}), c["booking"]
     if key == "project":
         info["project"] = value.strip()[:80] or None
@@ -54,8 +55,10 @@ def _trip_answer(c: dict, key: str, value: str) -> tuple[str, list]:
     n = 2 if value == "bags" else max(1, _NUM.get(value, 1))
     for k in ("from_event", "label", "bulky"):  # ihre Antwort gilt jetzt statt der Lesart aus dem Termin
         info.pop(k, None)
-    info["passengers"], info["bags"] = n, value == "bags" or n >= 4
-    seats, bags = (5 if n >= 4 else n), (3 if info["bags"] else 0)
+    info["passengers"], info["bags"] = n, value == "bags" or n >= 4 or bulky
+    if bulky:
+        info["bulky"] = True
+    seats, bags = (5 if n >= 4 else n), (4 if bulky else 3 if info["bags"] else 0)
     need = _need(c)  # gemerkte Vorlieben zählen mit (Automatik, Koffer, Sitze)
     seats, bags = max(seats, need["seats"]), max(bags, need["bags"])
     o = b["offer"]

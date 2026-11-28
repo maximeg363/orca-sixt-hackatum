@@ -57,11 +57,14 @@ def _warm_wait(b: dict, limit: float = 12.0):
 
 def _mind_failed(err: Exception):
     """Schlüssel abgelehnt oder Limit erreicht: dieselbe Pause wie im Chat, damit nicht jeder Hintergrundlauf erneut anklopft.
-    Jeder andere Fehler zählt: nach drei in Folge (Netz weg, Modell nicht erreichbar) gelten eine Minute lang sofort die Vorlagen."""
+    Jeder andere Fehler zählt: nach drei in Folge (Netz weg, Modell nicht erreichbar) gelten eine Minute lang sofort die Vorlagen.
+    Ein überschrittenes eigenes Zeitlimit zählt nicht, sonst legen viele gleichzeitige Eröffnungen den Chat eine Minute lahm."""
     code = getattr(err, "status_code", 0)
     limit = "usage limits" in str(err)
     if code in (401, 403, 429) or limit:
         _pause["claude_until"] = time.time() + (600 if code in (401, 403) or limit else 30)
+    if isinstance(err, TimeoutError):  # eigenes Zeitlimit: das Modell ist erreichbar, nur dieser Lauf war zu lang (z. B. viele Eröffnungen gleichzeitig)
+        return
     _mind_trouble["fails"] += 1
     if _mind_trouble["fails"] >= 3:
         _mind_trouble.update(fails=0, until=time.time() + 60)
@@ -243,8 +246,8 @@ def _think_intro(c: dict) -> dict | None:
             f"The code's draft, all numbers in it are correct: {draft}\n\n"
             "First: does the suggestion fit exactly this event? If the event or its description mentions passengers, lots of luggage or equipment "
             "or the project, record that first with trip_details ('I'm driving alone' is people=1 too): the code then sizes the car accordingly, "
-            "and the question about it goes away. For bulky equipment (trade fair booth, roll-up banner, counter, tool boxes) the bag count is no measure: "
-            "then additionally pick an estate with find_cars (group STATION_WAGON, budget_only=true, select=true). "
+            "and the question about it goes away. For bulky equipment (trade fair booth, roll-up banner, counter, tool boxes) set equipment=true: "
+            "the code then switches to an estate car or bigger on its own. "
             "If the event clearly needs more beyond that (very long distance, different car needed), you may adjust it: find_cars with budget_only=true and select=true for another car (for equipment group STATION_WAGON), "
             "set_mileage for the kilometres, change_trip for the times. Only within the company rules and the remembered preferences and only with a reason "
             "that is in the event. If in doubt, change nothing and ask instead. If you need several tools, call them together in one turn.\n"
@@ -395,14 +398,18 @@ def _voice_run(c: dict, m: dict, why: str, label: str, more: str = ""):
 def tool_trip_details(c: dict, a: dict) -> tuple[str, list]:
     """Mitfahrende, Gepäck und Projekt aus einem frei formulierten Satz. Die Größe des Autos richtet der Code danach (_trip_answer)."""
     info, out = c.setdefault("trip_info", {}), []
-    if a.get("people") is not None or a.get("luggage") is not None:
+    if a.get("people") is not None or a.get("luggage") is not None or a.get("equipment"):
         try:
             n = min(9, max(1, int(a["people"]))) if a.get("people") is not None else int(info.get("passengers") or 1)
         except (TypeError, ValueError):
             n = 1
-        bags = bool(a["luggage"]) if a.get("luggage") is not None else bool(info.get("bags"))
-        out.append(_trip_answer(c, "passengers", "bags" if bags and n < 4 else str(min(n, 4)))[0])
+        bulky = bool(a.get("equipment"))
+        bags = bulky or (bool(a["luggage"]) if a.get("luggage") is not None else bool(info.get("bags")))
+        # Das Modell liest nur aus, der Code wählt das Auto: bei sperrigem Material mindestens ein Kombi (_wants, 4 Koffer)
+        out.append(_trip_answer(c, "passengers", "bags" if bags and n < 4 else str(min(n, 4)), bulky=bulky)[0])
         info["passengers"], info["bags"] = n, bags or n >= 4  # die genaue Zahl bleibt stehen (Schalter-Check, Gegenvorschlag)
+        # rechts in der Buchung sichtbar, was Orca weiß, und per Klick korrigierbar (finish.py, Aktion ask)
+        info["from_event"], info["label"] = True, f"Noted: {_who(n)}" + (", with equipment" if bulky else ", with luggage" if bags else "")
     if isinstance(a.get("project"), str):
         out.append(_trip_answer(c, "project", a["project"])[0])
     return " ".join(out) or "Nothing recorded.", []
@@ -425,6 +432,8 @@ TOOLS.append(
      "parameters": {"type": "object", "properties": {
          "people": {"type": "integer", "description": "People in the car in total, counting the traveller"},
          "luggage": {"type": "boolean", "description": "true for lots of luggage or equipment"},
+         "equipment": {"type": "boolean", "description": "true for bulky equipment that does not fit in suitcases (trade fair booth, roll-up banner, counter, "
+                       "tool boxes). The code then switches to an estate car or bigger within the company rules."},
          "project": {"type": "string", "description": "Project or client, empty for 'cost center only'"}}}})
 TOOLS.append(
     {"name": "ask_open_question", "description": "You ask one of the questions from 'Open questions' in your message in your own words: "
@@ -443,5 +452,5 @@ from .build import _human_error  # noqa: E402
 from .finish import _finish, _intro  # noqa: E402
 from .actions import _restore, _save, _soft_seen  # noqa: E402
 from .agent import _run_tool, _system  # noqa: E402
-from .questions import _trip_answer  # noqa: E402
+from .questions import _trip_answer, _who  # noqa: E402
 from .adhoc import WEEKDAYS, WEEKDAYS_EN, _wish_text  # noqa: E402
