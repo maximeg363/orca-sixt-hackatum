@@ -272,7 +272,9 @@ const stack = { open: false, data: null, items: [], done: 0, sending: 0, queue: 
 function caseLine(c) {
   const price = c.price_total != null ? `<span class="case-price">${eur.format(c.price_total)}</span>` : '';
   if (c.done) return c.alert ? `<span class="tag tag-alert"><i></i>Beleg liegt bereit</span>${price}` : `<span class="tag tag-closed">${RECEIPT}Abgerechnet</span>${price}`; // Auto zurück, Buchungsbeleg im Chat
+  if (c.updates?.action) return `<span class="tag tag-alert"><i></i>Neue Info, bitte prüfen</span>${price}`; // Quelle hat etwas gemeldet, das eine Entscheidung braucht
   if (c.alert) return `<span class="tag tag-alert"><i></i>Neue Meldung</span>${price}`; // Orca hat sich von selbst gemeldet
+  if (c.updates?.unseen && c.id !== state.selected) return `<span class="tag tag-info"><i></i>Neue Info</span>${price}`; // schon übernommen, nur noch nicht gesehen
   if (c.status === 'draft') return '<span class="tag tag-ask"><i></i>Im Chat klären</span>';
   if (c.status === 'preparing') return `<span class="tag tag-prep">${SPIN}Vorschlag wird gebaut</span>`;
   if (c.status === 'error') return `<span class="tag tag-no">${I.x(13)}Kein Angebot</span>`;
@@ -778,7 +780,22 @@ function messageHtml(m, d) {
   if (m.role === 'user') return `<div class="msg msg-user" data-mid="${esc(m.id)}"><div class="bubble">${esc(m.text)}</div></div>`;
   const chips = m.chips?.length ? `<div class="chips">${m.chips.map((c) => `<button type="button" class="chip ${c.action?.type === 'checkout' ? 'chip-go' : ''}" ${act(c.action, c.label)}>${esc(c.label)}</button>`).join('')}</div>` : '';
   const widgets = (m.widgets || []).map((w) => (W[w.type] ? W[w.type](w, d) : '')).join('');
-  return agentMsg(`${m.text ? `<div class="msg-text">${rich(m.text)}</div>` : ''}${widgets}${chips}`, '', m.id);
+  return agentMsg(`${sourceHtml(m.source)}${m.text ? `<div class="msg-text">${rich(m.text)}</div>` : ''}${widgets}${chips}`, '', m.id);
+}
+
+// Herkunft einer Nachricht aus der Quellen-Engine: Quelle, Absender und das Zitat, auf dem die Info beruht.
+const SOURCE_ICON = {
+  gmail: () => svg('<rect x="3" y="5.500" width="18" height="13" rx="2"/><path d="m3.500 7 8.500 6 8.500-6"/>', 14),
+  calendar: () => svg('<rect x="3.500" y="5" width="17" height="15" rx="2"/><path d="M3.500 10h17M8 3v4M16 3v4"/>', 14),
+  slack: () => svg('<path d="M5 9.500h14M5 14.500h14M9.500 5v14M14.500 5v14"/>', 14),
+};
+function sourceHtml(s) {
+  if (!s) return '';
+  const icon = (SOURCE_ICON[s.kind] || SOURCE_ICON.gmail)();
+  const who = s.author ? `<span class="msg-source-who">${esc(s.author.replace(/\s*<[^>]+>/, ''))}</span>` : '';
+  const demo = s.demo ? '<span class="msg-source-demo">Demo-Daten</span>' : '';
+  const quote = s.quote ? `<blockquote class="msg-quote">„${esc(s.quote)}“</blockquote>` : '';
+  return `<div class="msg-source">${icon}<b>${esc(s.label)}</b>${who}${demo}</div>${quote}`;
 }
 
 // ---------- Chat ----------
@@ -1261,6 +1278,7 @@ async function select(id) {
   const d = await loadCase(id).catch(() => null);
   if (!d || state.selected !== id) return; // inzwischen wurde eine andere Fahrt gewählt, oder das Laden schlug fehl
   applyDetail(d, true);
+  if (d.updates?.unseen) markSeen(id).catch(() => {}); // neue Infos gelten als gesehen, der Punkt in der Liste geht weg
 }
 
 function pending(label) {
@@ -2106,6 +2124,7 @@ async function tick() {
       const fresh = await loadCase(cur.id);
       if (state.busy || state.selected !== fresh.id) return; // inzwischen läuft eine Nachricht oder die Fahrt wurde gewechselt
       applyDetail(fresh, state.detail.status === 'preparing' || state.detail.status === 'error');
+      if (fresh.updates?.unseen) markSeen(fresh.id).catch(() => {}); // Info kam rein, während die Fahrt offen ist: steht schon im Chat
     }
     await syncStack(); // Entscheidungs-Stapel: offene Grundfragen nachladen, beim Start steht er in der Mitte
     if (!state.selected && !state.busy && !stackHolds()) {
@@ -2284,11 +2303,16 @@ document.addEventListener('keydown', (ev) => {
 
 // ---------- Versteckte Demo-Steuerung und Sprungmarken ----------
 // Strg+Umschalt+F: Flug fällt aus. Der Agent plant die betroffene Fahrt um und meldet sich von selbst im Chat.
-import { demoFlightCancelled } from './api.js';
+import { demoFlightCancelled, demoNextSignal, markSeen } from './api.js';
 document.addEventListener('keydown', (ev) => {
   if (ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === 'f') {
     ev.preventDefault();
     demoFlightCancelled().then(tick).catch((err) => console.warn(`Flugausfall nicht ausgelöst: ${err.message}`));
+  }
+  // Strg+Umschalt+M: das nächste Demo-Signal (Mail, Slack) kommt herein, die Engine ordnet es einer Fahrt zu
+  if (ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === 'm') {
+    ev.preventDefault();
+    demoNextSignal().then((s) => console.info(`Signal: ${s.source} ${s.title}`)).catch((err) => console.warn(`Kein Demo-Signal: ${err.message}`));
   }
 });
 // #case-id in der Adresse öffnet die Fahrt, auch ohne Neuladen

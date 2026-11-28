@@ -1608,3 +1608,17 @@ button.d-trip:focus-visible { outline-offset: -3px; border-radius: var(--radius-
 @media (max-width: 600px) {
   .roles button { padding: 0 10px; }
 }
+
+/* ---------- Quellen-Engine: neue Infos aus Gmail, Kalender, Slack ---------- */
+/* Punkt in der Schiene: neutral für schon übernommene Infos (Orange bleibt für das, was eine Entscheidung braucht) */
+.tag-info { color: var(--on-black); }
+.tag-info i { background: var(--on-black-2); }
+.case[aria-current="true"] .tag-info { color: var(--ink); }
+.case[aria-current="true"] .tag-info i { background: var(--ink-2); }
+/* Herkunft über der Agenten-Nachricht: Quelle, Absender, Zitat */
+.msg-source { display: flex; margin-bottom: -6px; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; line-height: 1.3; color: var(--ink-3); }
+.msg-source svg { flex: none; color: var(--ink-2); }
+.msg-source b { color: var(--ink-2); font-weight: 700; }
+.msg-source-who::before { content: "·"; margin-right: 6px; }
+.msg-source-demo { padding: 2px 8px; border-radius: var(--pill); border: 1px solid var(--line); font-size: 13px; }
+.msg-quote { margin: -6px 0 0; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--line); color: var(--ink-2); font-size: 15px; line-height: 1.45; max-width: 62ch; overflow-wrap: anywhere; }

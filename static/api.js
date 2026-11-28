@@ -93,6 +93,11 @@ export const loadActivity = (id) => json(`/api/cases/${encodeURIComponent(id)}/a
 // Demo-Auslöser: Flug fällt aus. Der Agent plant die betroffene Fahrt um und meldet sich von selbst (summary.alert = true).
 export const demoFlightCancelled = () => post('/api/demo/flight-cancelled');
 
+// Quellen-Engine: neue Infos zu einer Fahrt gelten als gesehen, sobald sie offen ist (summary.updates.unseen geht auf 0).
+export const markSeen = (id) => post(`/api/cases/${encodeURIComponent(id)}/seen`);
+// Demo-Auslöser: das nächste aufgezeichnete Signal (Gmail, Slack) kommt herein und landet bei der passenden Fahrt.
+export const demoNextSignal = () => post('/api/demo/signals');
+
 // ---------- Wie immer: gemerkte Gewohnheiten der Reisenden ----------
 // { preferences: [{ id, text, kind: automatic|min_bags|min_seats|no_evening_pickup|note, value, why, from, at }] }.
 // Dieselbe Liste kommt mit loadCases und mit jedem Case (preferences), damit die Schiene sie ohne eigene Abfrage aktuell hält.

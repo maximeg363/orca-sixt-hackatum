@@ -306,23 +306,28 @@ def _rule_new_trip(sig: dict, text: str) -> dict | None:
     return {"title": title, "city": city.title(), "date": d[0].isoformat(), "start": start, "end": end}
 
 
+NUM_WORD = {2: "zweit", 3: "dritt", 4: "viert", 5: "fünft"}
+
+
 def _summary(sig: dict, facts: list[dict]) -> str:
-    parts = []
-    for f in facts:
-        v = f["value"]
-        if f["key"] == "passengers":
-            parts.append(f"ihr seid zu {v}" if v > 1 else "du fährst allein")
-        elif f["key"] == "bags":
-            parts.append("viel Gepäck oder Material")
-        elif f["key"] == "flight":
-            parts.append(f"{v.get('number') or 'Flug'} landet jetzt um {v['arrival'][11:16]}")
-        elif f["key"] == "hotel":
-            parts.append(f"Hotel ab {_day(v['checkin'])}" + (f" bis {_day(v['checkout'])}" if v.get("checkout") else ""))
-        elif f["key"] == "project":
-            parts.append(f"Projekt {v}")
-        elif f["key"] == "note":
-            parts.append(str(v))
-    return (", ".join(parts) or sig.get("title") or "Neue Information").strip()
+    """Ein kurzer Satz, was neu ist (wenn das Modell keinen liefert)."""
+    by, parts = {f["key"]: f["value"] for f in facts}, []
+    n, bags = by.get("passengers"), by.get("bags")
+    if n and n > 1:
+        parts.append(f"Ihr seid zu {NUM_WORD.get(n, str(n))}" + (" und habt viel Gepäck dabei" if bags else ""))
+    elif bags:
+        parts.append("Du hast viel Gepäck oder Material dabei")
+    if isinstance(by.get("flight"), dict):
+        v = by["flight"]
+        parts.append(f"{v.get('number') or 'Dein Flug'} landet jetzt um {v['arrival'][11:16]} Uhr")
+    if isinstance(by.get("hotel"), dict):
+        v = by["hotel"]
+        parts.append(f"Hotel{' in ' + v['city'] if v.get('city') else ''} ab {_day(v['checkin'])}" + (f" bis {_day(v['checkout'])}" if v.get("checkout") else ""))
+    if by.get("project"):
+        parts.append(f"Die Fahrt gehört zum Projekt {by['project']}")
+    if by.get("note"):
+        parts.append(str(by["note"]))
+    return ". ".join(parts) if parts else (sig.get("title") or "Neue Information")
 
 
 def _day(iso: str) -> str:
@@ -407,14 +412,13 @@ def _attach(c: dict, sig: dict, facts: list[dict], summary: str, conf: float):
         memory.add_fact(c["id"], f["key"], f["value"], f.get("quote") or "", sig["source"], sig["id"])
     memory.set_signal(sig["id"], status="assigned", case_id=c["id"], summary=summary, confidence=round(conf, 2))
     quote = next((f.get("quote") for f in facts if f.get("quote")), None) or (sig.get("snippet") or "")[:160]
-    src = LABEL.get(sig["source"], sig["source"])
     if not _wait_booking(c):
         memory.add_update(c["id"], sig, summary, quote, "info", "applied", {})
-        _post(c, sig, f"Neu aus {src}: {summary}. Ich berücksichtige das, sobald der Vorschlag steht.", quote)
+        _post(c, sig, f"{summary}. Ich berücksichtige das, sobald der Vorschlag steht.", quote)
         return
     if conf < HIGH:
         u = memory.add_update(c["id"], sig, summary, quote, "action", "confirm", {})
-        _post(c, sig, f"Neu aus {src}: {summary}. Gehört das zu dieser Fahrt?", quote,
+        _post(c, sig, f"{summary}. Gehört das zu dieser Fahrt?", quote,
               [{"label": "Ja, gehört dazu", "action": {"type": "signal_confirm", "update": u["id"]}},
                {"label": "Nein, gehört nicht dazu", "action": {"type": "signal_dismiss", "update": u["id"]}}])
         return
@@ -423,7 +427,6 @@ def _attach(c: dict, sig: dict, facts: list[dict], summary: str, conf: float):
 
 def _propose(c: dict, sig: dict, summary: str, quote: str, facts: list[dict], u: dict | None = None):
     level, ch, lines = _changes(c, facts)
-    src = LABEL.get(sig["source"], sig["source"])
     if u is None:
         u = memory.add_update(c["id"], sig, summary, quote, level, "open", ch)
     else:
@@ -433,14 +436,14 @@ def _propose(c: dict, sig: dict, summary: str, quote: str, facts: list[dict], u:
             cases.act(c, {"type": "signal_apply", "update": u["id"], "auto": True})
             with cases.LOCK:
                 last = c["messages"][-1]
-                last["text"] = f"Neu aus {src}: {summary}. " + (last.get("text") or "")
+                last["text"] = f"{summary}. " + (last.get("text") or "")
                 last["source"] = _source_tag(sig, quote)
         else:
             u["state"] = "applied"
             memory.set_facts(sig["id"], c["id"], "applied")
-            _post(c, sig, f"Neu aus {src}: {summary}. Habe ich mir für die Fahrt gemerkt.", quote)
+            _post(c, sig, f"{summary}. Habe ich mir für die Fahrt gemerkt.", quote)
         return
-    _post(c, sig, f"Neu aus {src}: {summary}.\n\n" + " ".join(lines), quote,
+    _post(c, sig, f"{summary}. " + " ".join(lines), quote,
           [{"label": "Übernehmen", "action": {"type": "signal_apply", "update": u["id"]}},
            {"label": "So lassen", "action": {"type": "signal_dismiss", "update": u["id"]}}])
 
@@ -467,7 +470,7 @@ def _new_trip(sig: dict, nt: dict, summary: str, facts: list[dict]):
     quote = (sig.get("snippet") or "")[:160]
     with cases.LOCK:
         c["event"], c["plan"], c["status"] = e, trips.plan(e, [e], cases.COMPANY), "preparing"
-        m = cases._msg("agent", f"Neu aus {LABEL.get(sig['source'], sig['source'])}: {e['title']} am {cases._when(e['start'])}. "
+        m = cases._msg("agent", f"**{e['title']}** am {cases._when(e['start'])}. "
                                 "Dafür steht noch nichts im Kalender, ich baue dir schon mal den Vorschlag.")
         m["source"] = _source_tag(sig, quote)
         c["messages"] = [m]
@@ -489,7 +492,7 @@ def _calendar(sig: dict, cal: dict) -> bool:
         memory.set_signal(sig["id"], status="assigned", case_id=c["id"], summary="Termin geändert")
         if not _wait_booking(c):
             return True
-        text = (f"Neu aus dem Kalender: **{c['event']['title']}** wurde verschoben, jetzt {cases._when(cal['start'])}. "
+        text = (f"**{c['event']['title']}** wurde verschoben, jetzt {cases._when(cal['start'])}. "
                 f"Ich habe den Vorschlag neu gerechnet: Abholung {cases._when(c['booking']['pickup'])}, Rückgabe {cases._when(c['booking']['return'])}.")
         memory.add_update(c["id"], sig, "Termin verschoben", sig.get("snippet") or "", "info", "applied", {})
         _post(c, sig, text, f"vorher {cases._when(cal['old_start'])}" if cal.get("old_start") else "")
@@ -497,7 +500,7 @@ def _calendar(sig: dict, cal: dict) -> bool:
     if c and cal["change"] == "deleted":
         memory.set_signal(sig["id"], status="assigned", case_id=c["id"], summary="Termin abgesagt")
         memory.add_update(c["id"], sig, "Termin abgesagt", sig.get("snippet") or "", "action", "open", {})
-        _post(c, sig, f"Neu aus dem Kalender: **{c['event']['title']}** wurde abgesagt. Brauchst du das Auto trotzdem?", "")
+        _post(c, sig, f"**{c['event']['title']}** wurde abgesagt. Brauchst du das Auto trotzdem?", "")
         return True
     if cal["kind"] == "flight" and cal["change"] != "deleted":  # neuer oder geänderter Flug: normal zuordnen
         return False
