@@ -1925,3 +1925,31 @@ button.d-trip:focus-visible { outline-offset: -3px; border-radius: var(--radius-
   .approval:not(.is-done) .approval-note { padding: 8px 14px; }
   .approval:not(.is-done) .facts { gap: 10px 20px; padding-top: 12px; }
 }
+
+/* ---------- Arbeitsplatz der Reisenden: ein Ganzes ----------
+   Liste, Chat und Buchung sagen dasselbe: was offen ist, was angenommen ist, was als Nächstes kommt. */
+/* Etikett über Antwortknöpfen, deren Frage weiter oben im Verlauf steht ("Noch offen: Rückgabezeit") */
+.chips-for { flex-basis: 100%; color: var(--ink-3); font-size: 13px; line-height: 1.4; }
+/* Sprung vom offenen Punkt in der Buchung zu den Antwortknöpfen im Chat: sie melden sich einmal, nacheinander */
+@keyframes nudge { 40% { transform: scale(1.05); border-color: var(--ink); } }
+@media (prefers-reduced-motion: no-preference) {
+  .chips.is-nudge .chip { animation: nudge .5s var(--spring) both; }
+  .chips.is-nudge .chip:nth-of-type(2) { animation-delay: 50ms; }
+  .chips.is-nudge .chip:nth-of-type(3) { animation-delay: 100ms; }
+  .chips.is-nudge .chip:nth-of-type(n + 4) { animation-delay: 150ms; }
+}
+@media (prefers-reduced-motion: reduce) { .chips.is-nudge .chip { border-color: var(--ink); } }
+/* Annahme statt offener Frage (booking.assumed): leise neben den offenen Punkten, ohne orangen Punkt, sperrt nichts */
+.open-item.is-soft { padding-left: 13px; background: transparent; box-shadow: inset 0 0 0 1px var(--line); color: var(--ink-2); font-size: 13px; font-weight: 600; }
+.open-item.is-soft::before { display: none; }
+.open-item.is-soft:hover { background: var(--ground); }
+/* Kopfzeile auf dem Handy: Zeichen, Umschalter und Zahnrad passen ohne Überlauf nebeneinander */
+@media (max-width: 600px) {
+  .top { gap: 10px; padding: 0 12px; }
+}
+@media (max-width: 440px) {
+  .top { gap: 8px; padding: 0 10px; }
+  .roles button { padding: 0 7px; gap: 5px; }
+  .role-job { font-size: 13px; }
+  .settings-btn { width: 34px; height: 34px; }
+}

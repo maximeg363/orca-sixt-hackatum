@@ -259,7 +259,7 @@ const stack = { open: false, data: null, items: [], done: 0, sending: 0, queue: 
 // Statuszeile einer Fahrt: immer Zeichen plus Text, rechts der Preis.
 function caseLine(c) {
   const price = c.price_total != null ? `<span class="case-price">${eur.format(c.price_total)}</span>` : '';
-  if (c.done) return c.alert ? `<span class="tag tag-alert"><i></i>Beleg liegt bereit</span>${price}` : `<span class="tag tag-closed">${RECEIPT}Abgerechnet</span>${price}`; // Auto zurück, Buchungsbeleg im Chat
+  if (c.done) return c.alert ? `<span class="tag tag-alert"><i></i>Beleg liegt bereit</span>${price}` : `<span class="tag tag-closed">${RECEIPT}Zurück, Beleg im Chat</span>${price}`; // Auto zurück, Buchungsbeleg im Chat (keine Abrechnung: die kommt von SIXT)
   if (c.updates?.action) return `<span class="tag tag-alert"><i></i>Neue Info, bitte prüfen</span>${price}`; // Quelle hat etwas gemeldet, das eine Entscheidung braucht
   if (c.alert) return `<span class="tag tag-alert"><i></i>Neue Meldung</span>${price}`; // Orca hat sich von selbst gemeldet
   if (c.updates?.unseen && c.id !== state.selected) return `<span class="tag tag-info"><i></i>Neue Info</span>${price}`; // schon übernommen, nur noch nicht gesehen
@@ -286,7 +286,7 @@ function caseRow(c) {
   }
   return `<div class="case-item"><button type="button" class="case" data-id="${esc(c.id)}">
     ${head}
-    <span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place">${esc(c.status === 'draft' ? 'Ohne Termin, Details im Chat' : city(c.location))}</span><span class="case-line">${caseLine(c)}</span></span>
+    <span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place">${esc(c.status === 'draft' ? 'Ohne Kalendertermin' : city(c.location))}</span><span class="case-line">${caseLine(c)}</span></span>
   </button>${del}</div>`;
 }
 
@@ -326,6 +326,8 @@ function renderRail() {
 const AVATAR = '<img class="avatar" src="/static/orca.svg" alt="" width="32" height="32">';
 const agentMsg = (body, cls = '', mid = '') => `<div class="msg msg-agent ${cls}"${mid ? ` data-mid="${esc(mid)}"` : ''}>${AVATAR}<div class="msg-body">${body}</div></div>`;
 // Wartezustand: drei Punkte, daneben der aktuelle Schritt aus dem Live-Protokoll, darüber die erledigten (siehe watchActivity).
+// Vorschlag wird gebaut (status preparing): dasselbe Protokoll wie beim Warten auf eine Antwort, die Schritte kommen aus loadActivity (watchBuild).
+const BUILDING = '<div class="live" role="status" aria-label="Orca baut deinen Vorschlag"><ol class="live-done"></ol><div class="live-now"><span class="typing" aria-hidden="true"></span><span class="live-text"><span class="live-step">Ich baue deinen Vorschlag</span></span></div></div>';
 const TYPING = '<div class="msg-text say" aria-live="off" hidden></div><div class="live" role="status" aria-label="Orca arbeitet"><ol class="live-done"></ol><div class="live-now"><span class="typing" aria-hidden="true"></span><span class="live-text"><span class="typing-label"><span>Orca arbeitet daran</span><span>Dauert noch einen Moment</span></span></span></div></div>';
 const chevron = { left: svg('<path d="m15 5-7 7 7 7"/>', 18, 2.4), right: svg('<path d="m9 5 7 7-7 7"/>', 18, 2.4), down: svg('<path d="m5 9 7 7 7-7"/>', 18, 2.4) };
 const deltaText = (delta) => (Math.abs(delta) < 0.005 ? 'gleicher Preis' : `${delta > 0 ? '+' : '−'}${eur.format(Math.abs(delta))}`);
@@ -687,8 +689,10 @@ const W = {
     const ch = m?.charge;
     const chargeFig = ch?.stops ? ['Laden unterwegs', mapDur(ch.minutes)] : null;
     // Weniger ist mehr: Strecke, Fahrzeit und, nur wenn nötig, die Ladezeit. Die ganze Strecke steht rechts in der Buchung.
+    // Mehrere Ziele: Kilometer und Fahrzeit meinen beide die ganze Runde (Hinweg plus alle Abschnitte), sonst beide die einfache Strecke.
+    const mins = !many ? m?.minutes : m.minutes && m.legs.every((g) => g.minutes) ? m.minutes + m.legs.reduce((sum, g) => sum + g.minutes, 0) : null;
     const figs = !m ? [] : m.real
-      ? [[many ? 'Ganze Fahrt' : 'Strecke', km(many ? m.total_km : m.km)], m.minutes && ['Fahrzeit', mapDur(m.minutes)], chargeFig].filter(Boolean)
+      ? [[many ? 'Ganze Fahrt' : 'Strecke', km(many ? m.total_km : m.km)], mins && ['Fahrzeit', mapDur(mins)], chargeFig].filter(Boolean)
       : [['Einfache Strecke, geschätzt', km(w.distance_km ?? m.km ?? '')], chargeFig].filter(Boolean);
     const label = m ? `Karte der Fahrt: ${m.points.map((p) => p.label).join(', ')}${m.km ? `. ${m.km} Kilometer einfache Strecke` : ''}` : '';
     const note = (w.note ? `${w.note} ` : '') + (!m ? (w.distance_km ? 'Strecke geschätzt.' : '')
@@ -737,8 +741,8 @@ const W = {
     const fit = !w.trip_km ? '' : p.included_km == null
       ? `<span class="km${w.best === p.id ? ' is-best' : ''}"><span>${w.best === p.id && w.saving > 0 ? `Reicht für jede Strecke, spart rund ${eur.format(w.saving)}` : 'Reicht für jede Strecke'}</span></span>`
       : `<span class="km${over > 0 ? ' is-over' : ''}"><span>${over > 0 ? `${over} km darüber${p.surcharge ? `, rund ${eur.format(p.surcharge)} Nachzahlung` : ''}` : over === 0 ? 'Reicht genau' : `Reicht, ${-over} km Reserve`}</span></span>`;
-    return `<button type="button" class="row${fit ? ' is-tall' : ''}" aria-pressed="${p.id === w.selected}" data-mileage="${esc(p.id)}" ${act({ type: 'set_mileage', id: p.id }, p.title)}><span class="row-ico">${I.pin(15)}</span><span class="row-main"><span class="row-title">${esc(p.title)}</span><span class="row-sub">${esc(p.text)}</span>${fit}</span><span class="row-end">${p.price_total ? `+${eur.format(p.price_total)} gesamt` : 'inklusive'}</span><span class="row-pick">${I.check(13, 3)}</span></button>`;
-  }).join('')}</div>${w.trip_km ? '<p class="w-note">Die Strecke ist geschätzt (Luftlinie mal 1,25, alle Ziele und zurück). Pakete und Kilometerpreis kommen von SIXT.</p>' : ''}</div>`,
+    return `<button type="button" class="row${fit ? ' is-tall' : ''}" aria-pressed="${p.id === w.selected}" data-mileage="${esc(p.id)}" ${act({ type: 'set_mileage', id: p.id }, p.title)}><span class="row-ico">${I.pin(15)}</span><span class="row-main"><span class="row-title">${esc(p.title)}</span><span class="row-sub">${esc(p.text)}</span>${fit}</span><span class="row-end">${p.price_total ? `${p.price_total < 0 ? '−' : '+'}${eur.format(Math.abs(p.price_total))} gesamt` : 'inklusive'}</span><span class="row-pick">${I.check(13, 3)}</span></button>`;
+  }).join('')}</div>${w.trip_km ? '<p class="w-note">Die Strecke ist aus dem Plan geschätzt (alle Ziele und zurück). Pakete und Kilometerpreis kommen von SIXT.</p>' : ''}</div>`,
   // Extras: Schalter zum An- und Abwählen. Oben stehen die Extras, die zum Termin passen, je mit Grund (w.featured),
   // der Rest liegt hinter "alle zeigen". Ohne Vorschläge zeigen lange Listen erst die ersten fünf.
   extras: (w) => {
@@ -840,9 +844,17 @@ const W = {
   },
 };
 
+// Antwortknöpfe zu einer Grundfrage hängen an jeder Antwort, solange die Frage offen ist. Stellt die Nachricht die Frage nicht selbst
+// (kein Fragezeichen im Text), sagt ein leises Etikett über den Knöpfen, worauf sie antworten: sonst steht "Passt so" unter einer Stationsliste.
+const ASKS = { merge: 'Zweiter Termin', pickup_late: 'Abholzeit', return_early: 'Rückgabezeit', passengers: 'Mitfahrer und Gepäck', project: 'Projekt oder Kunde', reason: 'Begründung für die Freigabe', chain: 'Durchmieten oder getrennt' };
+function chipsFor(m) {
+  const key = m.chips?.find((c) => c.action?.type === 'answer')?.action.key;
+  return key && ASKS[key] && !(m.text || m.draft || '').includes('?') ? `<span class="chips-for">Noch offen: ${ASKS[key]}</span>` : '';
+}
+
 function messageHtml(m, d) {
   if (m.role === 'user') return `<div class="msg msg-user" data-mid="${esc(m.id)}"><div class="bubble">${esc(m.text)}</div></div>`;
-  const chips = m.chips?.length ? `<div class="chips">${m.chips.map((c) => `<button type="button" class="chip ${c.action?.type === 'checkout' ? 'chip-go' : ''}" ${act(c.action, c.label)}>${esc(c.label)}</button>`).join('')}</div>` : '';
+  const chips = m.chips?.length ? `<div class="chips">${chipsFor(m)}${m.chips.map((c) => `<button type="button" class="chip ${c.action?.type === 'checkout' ? 'chip-go' : ''}" ${act(c.action, c.label)}>${esc(c.label)}</button>`).join('')}</div>` : '';
   const widgets = (m.widgets || []).map((w) => (W[w.type] ? W[w.type](w, d) : '')).join('');
   // writing: Das Modell schreibt den Text gerade erst (watchWriting). Der unsichtbare Entwurf hält den Platz frei, damit Widgets und Chips nicht rutschen.
   const text = m.writing ? `<div class="msg-text is-writing" data-writing><div class="msg-ghost" aria-hidden="true">${rich(m.draft || '')}</div><div class="msg-ink"><span class="typing" aria-hidden="true"></span></div></div>`
@@ -1023,12 +1035,16 @@ function renderThread(full) {
     // Live: die eigene Frage nach oben. Case geöffnet: der Anfang der letzten Orca-Nachricht bleibt unter dem Kopf sichtbar.
     scrollDown(!full, live ? nodes.findLast((n) => n.classList.contains('msg-user')) || nodes[0] : nodes.findLast((n) => n.classList.contains('msg-agent')));
   }
-  if (d.status === 'preparing') thread.innerHTML = agentMsg('<div class="live" role="status"><div class="live-now"><span class="typing" aria-hidden="true"></span><span>Ich baue gerade deinen Vorschlag</span></div></div><ul class="work"><li>Station suchen</li><li>Angebote bei SIXT holen</li><li>Firmenregeln prüfen</li></ul>', 'is-temp');
+  if (d.status === 'preparing') { // der Vorschlag wird gebaut: das Gespräch davor bleibt stehen, darunter läuft das Live-Protokoll der echten Schritte (watchBuild)
+    thread.insertAdjacentHTML('beforeend', agentMsg(BUILDING, 'is-temp is-build'));
+    watchBuild(d.id);
+    scrollDown(!full);
+  }
   if (d.status === 'error') thread.innerHTML = agentMsg(`<div class="msg-text"><p>Für diesen Termin konnte ich bei SIXT kein Angebot holen: ${esc(d.error || 'unbekannter Fehler')}.</p></div><div class="chips"><button type="button" class="chip" data-retry>Erneut versuchen</button></div>`, 'is-temp');
   syncSelection(d);
   renderSuggest(d);
   watchWriting(); // eine Nachricht, deren Text das Modell gerade erst schreibt, wächst live weiter
-  $('message').placeholder = d.status === 'preparing' ? 'Gleich kannst du schreiben' : d.status === 'pending' || d.status === 'approved' ? 'Noch eine Frage zu dieser Fahrt?' : $('message').clientWidth < 560 ? 'Was soll anders sein?' : PLACEHOLDER;
+  $('message').placeholder = d.status === 'preparing' ? 'Gleich kannst du schreiben' : d.status === 'draft' ? (matchMedia('(max-width: 960px)').matches ? 'Wohin und wann?' : 'Wohin und wann? Zum Beispiel: Donnerstag 10 Uhr nach Stuttgart') : d.status === 'pending' || d.status === 'approved' ? 'Noch eine Frage zu dieser Fahrt?' : $('message').clientWidth < 560 ? 'Was soll anders sein?' : PLACEHOLDER;
 }
 
 function renderChatHead() {
@@ -1176,7 +1192,8 @@ function until(iso, now) {
   return `in ${Math.round((new Date(t).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 864e5)} Tagen`;
 }
 // Vor der Abholung zählt der Pass zur Abholung, unterwegs zur Rückgabe.
-function passClock(b, now = new Date()) {
+function passClock(b, now = new Date(), done = false) {
+  if (done) return { what: 'Fahrt', rest: 'abgeschlossen', plan: 'Auto zurück. Der Buchungsbeleg liegt im Chat.' }; // zurückgegeben (summary.done): keine Uhr mehr
   if (now < date(b.pickup)) return { what: 'Abholung', rest: until(b.pickup, now), plan: `Laut Plan: ${when(b.pickup)}` };
   if (now < date(b.return)) return { what: 'Rückgabe', rest: until(b.return, now), plan: `Laut Plan: ${when(b.return)}` };
   return { what: 'Fahrt', rest: 'beendet', plan: `Rückgabe laut Plan: ${when(b.return)}` };
@@ -1196,7 +1213,8 @@ function passHtml(d, fresh = false, newAdj = 0) {
   const b = d.booking;
   const a = d.approval || {};
   const s = b.station || {};
-  const c = passClock(b);
+  const done = !!d.done; // Auto zurück: der Pass wird zum Rückblick, ohne Uhr, Route und Mitbringen
+  const c = passClock(b, new Date(), done);
   const km = b.mileage_info;
   const prot = b.protection_info || {};
   const risk = riskText(prot.text);
@@ -1215,17 +1233,18 @@ function passHtml(d, fresh = false, newAdj = 0) {
     <div class="pass-station">
       <span class="row-ico">${stationIcon(s.type)}</span>
       <p><b>${esc(s.title || '')}</b>${s.address ? `<span>${esc(postal(s.address))}</span>` : ''}${s.hours_text ? `<span class="num">${esc(s.hours_text)}</span>` : ''}</p>
-      ${route ? `<a class="pass-route" href="${esc(route)}" target="_blank" rel="noopener" title="Öffnet OpenStreetMap in einem neuen Tab">${ROUTE}Route zur Station</a>` : ''}
+      ${route && !done ? `<a class="pass-route" href="${esc(route)}" target="_blank" rel="noopener" title="Öffnet OpenStreetMap in einem neuen Tab">${ROUTE}Route zur Station</a>` : ''}
     </div>
     <div class="pass-res"><b class="pass-no num">${esc(a.reservation || 'Nummer folgt')}</b><span>${a.real === true ? 'Testreservierung bei SIXT (Stage)' : a.reservation ? 'Simulierte Nummer' : 'Reservierungsnummer wird noch vergeben'}</span></div>
     <dl class="pass-rows">
       ${row(I.tag(15), adj.length ? 'Preis mit Änderung' : 'Vereinbarter Preis', `${eur.format(b.price_total)}<small>${esc(days)}</small>`)}
       ${km ? row(ICO.road, 'Kilometer', `${esc(km.title)}${km.included_km != null && !km.price_total ? '<small>inklusive</small>' : ''}`) : ''}
-      ${row(I.back(15), 'Rückgabe spätestens', `${whenHtml(b.return)}${b.return_station ? `<small class="pass-at" title="${esc(b.return_station.address || '')}">Einweg, Rückgabe an ${esc(b.return_station.title)}</small>` : ''}`)}
+      ${row(I.back(15), done ? 'Rückgabe laut Plan' : 'Rückgabe spätestens', `${whenHtml(b.return)}${b.return_station ? `<small class="pass-at" title="${esc(b.return_station.address || '')}">Einweg, Rückgabe an ${esc(b.return_station.title)}</small>` : ''}`)}
       ${risk || prot.title ? row(I.shield(15), 'Im Schadensfall zahlst du', esc(risk || prot.title)) : ''}
     </dl>
     ${changes}
-    <p class="pass-bring">${BRING}<span><b>Mitbringen:</b> Führerschein, Ausweis, Kreditkarte<small>Allgemeiner Hinweis, gilt für jede Anmietung.</small></span></p>
+    ${done ? `<p class="pass-bring">${RECEIPT}<span><b>Buchungsbeleg im Chat.</b> Den Endbetrag bestätigt die Rechnung von SIXT.</span></p>`
+    : `<p class="pass-bring">${BRING}<span><b>Mitbringen:</b> Führerschein, Ausweis, Kreditkarte<small>Allgemeiner Hinweis, gilt für jede Anmietung.</small></span></p>`}
   </div>`;
 }
 
@@ -1233,7 +1252,7 @@ function passHtml(d, fresh = false, newAdj = 0) {
 setInterval(() => {
   const d = state.detail;
   if (d?.status !== 'approved' || !d.booking || !$('pass-count')) return;
-  const c = passClock(d.booking);
+  const c = passClock(d.booking, new Date(), !!d.done);
   const head = `${c.what} ${c.rest}`;
   if ($('pass-count').textContent !== head) $('pass-count').textContent = head;
   if ($('pass-plan').textContent !== c.plan) $('pass-plan').textContent = c.plan;
@@ -1259,8 +1278,8 @@ function bookingFoot(d, prev = null) {
     const isNew = (i) => (fresh && (prev.status === 'pending' ? i > 0 : i === 0) ? ' is-new' : '');
     // Freigegeben: die Spalte ist jetzt der Abholpass (passHtml). Die drei Schritte bleiben als eine kompakte Zeile stehen.
     if (ok) {
-      return `${peek}${passPeek(passClock(b))}<ol class="steps is-approved is-compact${fresh}" aria-label="Stand der Buchung">
-      ${['Gebucht', d.approval?.by === 'orca' ? 'Per Vollmacht' : 'Freigegeben', 'Reserviert'].map((t, i) => `<li class="is-done${i === 2 ? ' is-goal' : ''}${isNew(i)}"><i>${I.check(11, 3.4)}</i><span>${t}</span></li>`).join('')}
+      return `${peek}${passPeek(passClock(b, new Date(), !!d.done))}<ol class="steps is-approved is-compact${fresh}" aria-label="Stand der Buchung">
+      ${['Gebucht', d.approval?.by === 'orca' ? 'Per Vollmacht' : 'Freigegeben', d.done ? 'Zurückgegeben' : 'Reserviert'].map((t, i) => `<li class="is-done${i === 2 ? ' is-goal' : ''}${isNew(i)}"><i>${I.check(11, 3.4)}</i><span>${t}</span></li>`).join('')}
     </ol>`;
     }
     return `${head}${total}<ol class="steps${ok ? ' is-approved' : ''}${fresh}">
@@ -1272,11 +1291,15 @@ function bookingFoot(d, prev = null) {
   }
   const n = b.missing.length;
   const declined = d.status === 'declined' ? `<p class="b-note">${I.x(16)}<span>${esc(b.approver)} hat abgelehnt${d.approval?.comment ? `: ${esc(d.approval.comment)}` : '.'}</span></p>` : '';
-  const asks = n ? `<div class="open-list">${b.missing.map((m) => `<button type="button" class="open-item" data-ask>${esc(m.label)}</button>`).join('')}</div>` : '';
+  // Offene Punkte sperren den Knopf (oranger Punkt). Annahmen (booking.assumed) sperren nichts und stehen leise daneben: so gilt die Buchung gerade.
+  // Die Kostenstelle als Annahme steht schon in den Fakten darüber. Ein Klick führt zu den Antwortknöpfen im Chat.
+  const soft = (b.assumed || []).filter((m) => m.key !== 'project');
+  const asks = n || soft.length ? `<div class="open-list">${b.missing.map((m) => `<button type="button" class="open-item" data-ask="${esc(m.key)}">${esc(m.label)}</button>`).join('')}${soft.map((m) => `<button type="button" class="open-item is-soft" data-ask="${esc(m.key)}" title="Stimmt das nicht? Sag es Orca im Chat">${esc(m.label)}</button>`).join('')}</div>` : '';
   // Der Knopf heißt immer nach der Aktion. Gesperrt trägt er ein Schloss, der Grund steht als offene Punkte direkt darüber.
   const label = d.status === 'declined' ? 'Erneut buchen' : b.check.compliant ? 'Jetzt buchen' : 'Buchen und Freigabe anfragen';
   const why = n === 1 ? 'Gesperrt, eine Frage ist noch offen' : `Gesperrt, ${n} Fragen sind noch offen`;
-  const fine = b.can_checkout ? `<p class="b-fine">${esc(b.approver)} gibt frei, bezahlt wird bei Abholung.</p>` : '';
+  // Was nach dem Klick passiert, in einem Satz: mit Vollmacht reserviert Orca selbst (booking.self_approve), sonst entscheidet der Chef.
+  const fine = b.can_checkout ? `<p class="b-fine">${b.self_approve ? `Im Rahmen der Vollmacht von ${esc(b.approver)} reserviert Orca sofort.` : `Danach gibt ${esc(b.approver)} frei.`} Bezahlt wird bei Abholung.</p>` : '';
   const ready = prev && !prev.can && b.can_checkout ? ' is-ready' : '';
   return `${head}${declined}${asks}${total}<button type="button" class="cta${ready}" id="cta" ${b.can_checkout ? '' : `disabled${n ? ` title="${why}"` : ''}`}>${b.can_checkout ? '' : ICO.lock}<span>${esc(label)}</span></button>${fine}`;
 }
@@ -1339,7 +1362,10 @@ function applyDetail(d, full = false) {
   const i = state.cases.findIndex((c) => c.id === d.id);
   if (i >= 0) state.cases[i] = { ...state.cases[i], ...Object.fromEntries(Object.keys(state.cases[i]).map((k) => [k, d[k]])) };
   renderRail();
-  if (full) renderChatHead();
+  // Der Kopf folgt dem Termin: aus "Neue Buchung" wird der Termin, sobald Ziel und Zeit stehen, auch ohne dass der Verlauf neu aufgebaut wird.
+  const headKey = JSON.stringify([d.status === 'draft', d.event?.title, d.event?.start, d.event?.end, d.event?.location]);
+  if (full || headKey !== state.headKey) renderChatHead();
+  state.headKey = headKey;
   renderThread(full);
   renderBooking();
   renderPrefs(d.preferences); // Wie immer: die Antwort kann eine Gewohnheit gemerkt oder vergessen haben
@@ -1530,13 +1556,31 @@ function watchWriting() {
   inkTimer = setTimeout(tick, 100);
 }
 
-function renderActivity(steps) {
+// Vorschlag wird gebaut: die Schritte des Servers (Station, Strecke, Angebote, Regeln) laufen mit, bis die Fahrt offen ist.
+// Das Bauen dauert länger als eine Antwort, darum bleiben mehr erledigte Schritte stehen. Der Takt der Liste (tick) holt den fertigen Vorschlag.
+let building = 0;
+function watchBuild(id) {
+  const token = ++building;
+  const on = () => token === building && state.selected === id && state.detail?.status === 'preparing';
+  let n = 0;
+  const poll = async () => {
+    if (!on()) return;
+    const a = await loadActivity(id).catch(() => null);
+    if (!on()) return;
+    if (a?.steps?.length) renderActivity(a.steps, 6);
+    if (++n % 2 === 0) tick(); // schneller als der Zwei-Sekunden-Takt merken, dass der Vorschlag steht
+    setTimeout(poll, 350);
+  };
+  poll();
+}
+
+function renderActivity(steps, keep = 3) {
   const live = $('thread').querySelector('.msg-agent.is-temp .live');
   if (!live || !steps.length || Number(live.dataset.n) === steps.length) return;
   const el = $('thread-scroll');
   const atEnd = el.scrollHeight - el.clientHeight - el.scrollTop < 40;
   live.dataset.n = steps.length;
-  live.querySelector('.live-done').innerHTML = steps.slice(0, -1).slice(-3).map((s, i, shown) => `<li${i === shown.length - 1 ? ' class="is-new"' : ''}>${I.check(12, 3)}<span>${esc(s)}</span></li>`).join('');
+  live.querySelector('.live-done').innerHTML = steps.slice(0, -1).slice(-keep).map((s, i, shown) => `<li${i === shown.length - 1 ? ' class="is-new"' : ''}>${I.check(12, 3)}<span>${esc(s)}</span></li>`).join('');
   live.querySelector('.live-text').innerHTML = `<span class="live-step">${esc(steps[steps.length - 1])}</span>`;
   if (atEnd) scrollDown();
 }
@@ -1597,9 +1641,18 @@ $('booking').addEventListener('click', (ev) => {
   const el = $('booking');
   if (ev.target === el) return peekBooking(false);
   if (ev.target.closest('[data-peek]')) return peekBooking(!el.classList.contains('is-open'));
-  if (ev.target.closest('[data-ask]')) {
+  const ask = ev.target.closest('[data-ask]');
+  if (ask) {
     peekBooking(false);
-    $('message').focus();
+    // Die Antwortknöpfe zur Frage hängen an der letzten Nachricht, oft unter einer Karte außerhalb des Bilds: dorthin rollen und sie kurz betonen.
+    // Eine Annahme ohne eigene Knöpfe und alles ohne Knöpfe landet in der Eingabe.
+    const chips = $('thread').querySelector('.msg:last-child .chips');
+    const mine = chips && [...chips.querySelectorAll('[data-act]')].some((c) => JSON.parse(c.dataset.act).key === ask.dataset.ask);
+    if (chips && (mine || !ask.matches('.is-soft'))) {
+      chips.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'instant' : 'smooth' });
+      fx.once(chips, 'is-nudge', 900);
+    }
+    $('message').focus({ preventScroll: true });
     return;
   }
   const cta = ev.target.closest('#cta');
@@ -2890,7 +2943,10 @@ function setRole(role, push = false) {
   go(viewUrl(role), push);
   if (role === 'markus') setBossView();
   else if (role === 'sixt') openDemand();
-  else tick();
+  else {
+    state.stale = true; // zurück bei den Fahrten: die offene Fahrt frisch holen (Vollmacht, Regeln oder Gewohnheiten können sich inzwischen geändert haben)
+    tick();
+  }
   if (state.pendingSettings) return void openSettings();
   if (!back) return;
   // Zurück aus den Einstellungen: die Chef-Ansicht steht, wo sie war, und der Fokus sitzt wieder auf der Vorgabe, die dorthin geführt hat
@@ -2926,10 +2982,13 @@ async function tick() {
     const cur = state.cases.find((c) => c.id === state.selected);
     if (cur && !state.detail && !state.busy) {
       select(cur.id); // erstes Laden war fehlgeschlagen: nachholen
-    } else if (cur && state.detail && !state.busy && (cur.seq !== state.detail.seq || cur.status !== state.detail.status)) {
+    } else if (cur && state.detail && !state.busy && (cur.seq !== state.detail.seq || cur.status !== state.detail.status || state.stale)) {
       const fresh = await loadCase(cur.id);
       if (state.busy || state.selected !== fresh.id) return; // inzwischen läuft eine Nachricht oder die Fahrt wurde gewechselt
-      applyDetail(fresh, state.detail.status === 'preparing' || state.detail.status === 'error');
+      state.stale = false;
+      const was = state.detail.status;
+      // Nach einem Gespräch (Buchung erstellen) wächst der Verlauf weiter, statt neu aufzubauen: der Vorschlag kommt als nächste Nachricht.
+      applyDetail(fresh, was === 'error' || (was === 'preparing' && !state.seen.size));
       if (fresh.updates?.unseen) markSeen(fresh.id).catch(() => {}); // Info kam rein, während die Fahrt offen ist: steht schon im Chat
     }
     await syncStack(); // Entscheidungs-Stapel: offene Grundfragen nachladen, beim Start steht er in der Mitte
@@ -3000,7 +3059,12 @@ function syncMemory() {
 
 // Fuß der Schiene. Zeichnet nur bei Änderung neu, damit Fokus und Hover den Zwei-Sekunden-Takt überstehen. Nur neue Pillen bewegen sich.
 function renderPrefs(list) {
-  if (!Array.isArray(list) || !$('prefs')) return; // Bereich „Wie immer“ ist ausgeblendet
+  if (!Array.isArray(list)) return;
+  if (!$('prefs')) { // die Liste im Fuß der Schiene ist ausgebaut (sie lebt in den Einstellungen): nur das Gedächtnis-Widget im Chat folgt dem Stand
+    memory.list = list;
+    memory.known = new Set(list.map((p) => p.id));
+    return void syncMemory();
+  }
   const fresh = new Set(memory.known ? list.filter((p) => !memory.known.has(p.id)).map((p) => p.id) : []);
   memory.list = list;
   memory.known = new Set(list.map((p) => p.id));

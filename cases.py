@@ -536,11 +536,14 @@ def ensure(events: list[dict]):
 
 
 def _build(c: dict):
+    _cur.case, c["activity"] = c, []  # Live-Protokoll auch beim Bauen: die UI zeigt die Schritte, solange die Fahrt "preparing" ist
     try:
         p = c["plan"]
+        _step(f"SIXT-Station suchen: {p['pickup_query']}")
         st = find_station(p["pickup_query"])
         if not st:
             raise RuntimeError(f"Keine SIXT-Station gefunden für {p['pickup_query']}")
+        _step(f"Station {st['title']} gefunden, Öffnungszeiten geprüft")
         # Abholung/Rückgabe in die Öffnungszeiten schieben, sonst lehnt SIXT ab (ERROR_BRANCH_CLOSED_AT_PICKUP_TIME).
         # _fit kennt die Zeiten je Wochentag und weicht bei Ruhetag auf den nächsten offenen Tag aus.
         b = {"station": st, "pickup": _fit(st, p["pickup"], "pickup"), "return": _fit(st, p["return"], "return"),
@@ -549,7 +552,9 @@ def _build(c: dict):
         dest = _city(c["event"].get("location") or "")
         c["dest"] = dest
         if dest and st.get("lat"):
+            _step(f"Strecke nach {dest.title()} berechnen")
             _measure(c, st)
+        _step("Angebote bei SIXT holen")
         offers = offers_for(b)
         b["offer"] = _choose(offers, c)
         if _mind_on() or c.get("wish"):
@@ -570,6 +575,8 @@ def _build(c: dict):
     except Exception as err:  # SIXT nicht erreichbar o. ä.: Case zeigt den Fehler, erneuter Aufruf versucht es wieder
         with LOCK:
             c["status"], c["error"] = "error", str(err)[:200]
+    finally:
+        _cur.case = None
 
 
 def retry(c: dict):
@@ -767,7 +774,7 @@ def _finish(c: dict):
         notes.append(f"Mit Schutz und Extras über dem Budget von {limit} € pro Tag")
     b["check"] = {"compliant": not notes, "reason": check["reason"] if not notes else notes[0], "notes": notes}
     _step("Firmenregeln geprüft: passt" if not notes else f"Firmenregeln geprüft: {notes[0]}")
-    qs = _questions(c) + _trip_questions(c)
+    qs = sorted(_questions(c) + _trip_questions(c), key=lambda q: bool(q.get("soft")))  # erst, was den Knopf sperrt, dann die Annahmen: Chat und Buchung fragen dasselbe
     c["questions"] = qs
     hard = [q for q in qs if not q.get("soft")]  # nur echte Entscheidungen sperren den Knopf, Kontextfragen sind Annahmen
     b["missing"] = [{"key": q["key"], "label": q["label"]} for q in hard]
@@ -994,7 +1001,7 @@ def tool_select(c: dict, offer_id: str) -> tuple[str, list]:
     ev_text, ev_w = _ev_switch(c)
     if o["compliant"]:
         return f"**{o['title']}** ist drin, {eur(b['price_total'])} gesamt. Liegt im Firmenbudget.{ev_text}", ev_w
-    alt = _choose(offers_for(b), c)
+    alt = _safe(lambda: _alt_in_budget(c))
     w = {"type": "policy", "offer": o, "reason": o["reason"], "rule": G["text"], "alternative": alt,
          "saving": round(o["price_total"] - alt["price_total"], 2) if alt else None, "approver": EMP["approver"]}
     return (f"**{o['title']}** ist drin, aber {o['reason'][:1].lower() + o['reason'][1:]}.{ev_text} Du kannst trotzdem buchen, "
@@ -1018,6 +1025,16 @@ def _ev_switch(c: dict) -> tuple[str, list]:
     return text, [w]
 
 
+def _alt_in_budget(c: dict) -> dict | None:
+    """Das Auto im Budget, das Orca statt des gewählten nennen darf: es erfüllt den erkennbaren Bedarf der Fahrt (Antworten zur Fahrt,
+    gemerkte Vorlieben, Begründung), wie beim Gegenvorschlag (_counter). None, wenn keines passt: dann wird keine Alternative genannt."""
+    want = _wants(c)
+    seats, bags = _note_needs(c.get("note") or "")
+    want["seats"], want["bags"] = max(want["seats"], seats), max(want["bags"], bags)
+    pool = [o for o in _loaded(c["booking"])[0] if o["compliant"] and _pref_ok(o, want)]
+    return _choose(pool, c) if pool else None
+
+
 def _brief_reasons(c: dict) -> list[str]:
     """Begründungen für den Chef zum Antippen, aus Termin und Auto abgeleitet (Plan B, das Modell formuliert mit approval_brief eigene)."""
     b, e = c["booking"], c["event"]
@@ -1036,7 +1053,7 @@ def _brief_widget(c: dict, reasons: list | None = None) -> dict:
     """Chef-Brief: so kommt die Anfrage beim Chef an (Auto, Limit, Mehrkosten gegenüber der Alternative im Budget), dazu Begründungen."""
     b = c["booking"]
     o = b["offer"]
-    alt = _choose(offers_for(b), c)
+    alt = _safe(lambda: _alt_in_budget(c))
     extra = round(o["price_total"] - alt["price_total"], 2) if alt and alt["id"] != o["id"] and alt["compliant"] else None
     own = [" ".join(str(r).split())[:110] for r in (reasons or []) if str(r).strip()][:3]
     return {"type": "brief", "approver": EMP["approver"], "from": EMP["name"], "event": c["event"]["title"], "car": o["title"],
@@ -1800,6 +1817,7 @@ def act(c: dict, action: dict, say: str | None = None) -> dict:
             c["alert"] = False
             before = _snap(c["booking"])
             saved = _save(c)
+            c.pop("_chips", None)  # Antwortvorschläge des Modells aus einem früheren Zug gehören nicht an diese Antwort
             try:
                 text, widgets = _act(c, t, action)
             except (httpx.HTTPError, RuntimeError) as err:
@@ -1873,6 +1891,7 @@ def _act(c: dict, t: str, action: dict) -> tuple[str, list]:
             text, widgets = tool_extra(c, str(action.get("id", "")), bool(action.get("on", True)))
         elif t == "set_note":
             text, widgets = tool_note(c, str(action.get("text", "")))
+            _finish(c)  # die Begründung steht: die offene Frage danach fällt weg, der Knopf rechts wird frei
         elif t == "show":
             text, widgets = tool_show(c, action.get("what", ""), action.get("city", ""))
         elif t == "answer" and action.get("key") == "chain" and (c.get("chain") or {}).get("state") == "open":
@@ -1937,7 +1956,9 @@ def _reply(c: dict, before: dict, text: str, widgets: list, chips: list | None =
             c["status"], c["approval"] = "open", None
             text = (text + " " if text else "") + f"Weil sich die Buchung geändert hat, braucht sie eine neue Freigabe von {EMP['approver']}."
     c["seq"] += 1
-    qs = c.get("questions") or []
+    qs = (c.get("questions") or []) if c["status"] in ("open", "declined") else []  # gebucht oder reserviert: keine Grundfragen mehr unter den Antworten
+    if qs and qs[0]["key"] == "reason" and any(w.get("type") == "brief" for w in widgets):
+        qs = []  # die Begründungen zum Antippen stehen im Chef-Brief darüber: keine zweite Frage, keine zweiten Knöpfe
     if by_model:
         if not chips and qs and "?" not in (text or ""):  # keine eigene Frage des Modells: Antwortknöpfe zur offenen Grundfrage zeigen
             chips = qs[0]["chips"]
@@ -1953,7 +1974,7 @@ def _reply(c: dict, before: dict, text: str, widgets: list, chips: list | None =
         chips = [{"label": "Jetzt buchen", "action": {"type": "checkout"}}]
     if chips and qs and qs[0]["key"] == "return_early" and any(w.get("type") == "returns" for w in widgets):
         chips = [ch for ch in chips if ch["action"].get("type") == "answer"]  # die Auswege stehen im Widget darüber: nur "Passt so" bleibt als Chip
-    if not chips and (c.get("chain") or {}).get("state") == "open":
+    if not chips and c["status"] in ("open", "declined") and (c.get("chain") or {}).get("state") == "open":
         chips = _chain_chips()  # der Vorschlag zum Durchmieten bleibt beantwortbar, solange nichts anderes gefragt ist
     m = _msg("agent", text, widgets, chips)
     c["messages"].append(m)
@@ -2473,7 +2494,8 @@ def _run_tool(c: dict, name: str, a: dict) -> tuple[str, list]:
     if name == "answer_question":
         return _act(c, "answer", {"type": "answer", "key": a.get("key"), "value": a.get("value")})
     if name == "note_for_approver":
-        c["note"] = (a.get("text") or "")[:400]
+        c["note"] = c["booking"]["note"] = (a.get("text") or "")[:400]
+        _finish(c)  # wie beim Antippen im Chef-Brief: die Frage nach der Begründung ist beantwortet, der Knopf wird frei
         return f"Begründung für {EMP['approver']} gespeichert.", []
     if name == "set_protection":
         return tool_protection(c, str(a.get("id", "")))
@@ -2510,7 +2532,7 @@ def checkout(c: dict) -> dict:
         c["status"] = "pending"
         alt = None
         if not b["check"]["compliant"]:  # für die Karte des Chefs: was hätte das Auto im Budget gekostet
-            best = _safe(lambda: _choose([o for o in offers_for(b) if o["compliant"]], c))
+            best = _safe(lambda: _alt_in_budget(c))  # nur ein Auto, das den Bedarf der Fahrt erfüllt: sonst steht keine Alternative auf der Karte
             if best and best["id"] != (b["offer"] or {}).get("id"):
                 alt = {"title": best["title"], "price_total": best["price_total"],
                        "extra": round(b["offer"]["price_total"] - best["price_total"], 2)}
@@ -3144,6 +3166,8 @@ def detail(c: dict) -> dict:
         b["station"] = {k: v for k, v in c["booking"]["station"].items() if not k.startswith("_")}
         rs = c["booking"].get("return_station")  # nur bei Einweg gesetzt, sonst None: Rückgabe an der Abholstation
         b["return_station"] = {k: v for k, v in rs.items() if not k.startswith("_")} if rs else None
+        total = b.get("price_total") or 0  # self_approve: mit Vollmacht reserviert Orca diese Buchung selbst (gleiche Bedingung wie in checkout)
+        b["self_approve"] = bool(MANDATE["on"] and (b.get("check") or {}).get("compliant") and total <= MANDATE["per_trip"] and MANDATE["used"] + total <= MANDATE["per_month"])
     return {**summary(c), "event": c["event"], "plan_note": c["plan"]["note"], "booking": b, "messages": c["messages"],
             "approval": c["approval"], "employee": EMP, "note": c.get("note"), "adjustments": c.get("adjustments") or [], "tolerance": TOLERANCE,
             "agent": "claude" if _claude else "gateway" if LLM_KEY and not MOCK_LLM else "regeln", "agent_error": c.get("llm_error"),
@@ -4449,6 +4473,7 @@ def _open(c: dict):
     """Zweiter Teil von _build, wenn ein Modell da ist: erst denkt das Modell mit, dann steht die Fahrt offen. Läuft im Pool _minds,
     damit die Vorschläge der anderen Fahrten währenddessen weitergebaut werden."""
     try:
+        c.setdefault("activity", []).append({"at": time.time(), "text": "Orca schaut auf Termin, Regeln und Vorschlag"})  # letzter Schritt im Live-Protokoll des Bauens
         said = _safe(lambda: _think_intro(c))
         with LOCK:
             try:
