@@ -74,13 +74,21 @@ def fit_hours(p: dict, opens: str | None, closes: str | None) -> dict:
     return p
 
 
+GROUPS = {"SUV": "SUVs", "CONVERTIBLE": "Cabrios", "COUPE": "Coupés", "VAN": "Transporter", "STATION_WAGON": "Kombis", "SEDAN": "Limousinen"}
+
+
 def check(offer: dict, guidelines: dict) -> dict:
     """Richtlinien-Check: deterministisch, nicht das LLM."""
-    if offer["price_day"] > guidelines["max_price_per_day"]:
-        return {"compliant": False, "reason": f"Über dem Budget von {guidelines['max_price_per_day']} € pro Tag"}
+    mx = guidelines.get("max_price_per_day")
+    if mx and offer["price_day"] > mx:
+        return {"compliant": False, "reason": f"Über dem Budget von {mx:g} € pro Tag"}
     if offer["electric"] and not guidelines.get("allow_electric", True):
-        return {"compliant": False, "reason": "E-Autos sind laut Richtlinie ausgeschlossen"}
-    return {"compliant": True, "reason": "Im Budget"}
+        return {"compliant": False, "reason": "E-Autos sind laut Firmenregel ausgeschlossen"}
+    if guidelines.get("electric_only") and not offer["electric"]:
+        return {"compliant": False, "reason": "Laut Firmenregel nur E-Autos"}
+    if offer.get("group") in guidelines.get("exclude_groups", []):
+        return {"compliant": False, "reason": f"{GROUPS.get(offer['group'], offer['group'])} sind laut Firmenregel ausgeschlossen"}
+    return {"compliant": True, "reason": "Im Budget" if mx else "Passt zu den Firmenregeln"}
 
 
 if __name__ == "__main__":
@@ -98,4 +106,7 @@ if __name__ == "__main__":
     g = {"max_price_per_day": 100, "allow_electric": False}
     assert not check({"price_day": 510.48, "electric": False}, g)["compliant"]
     assert not check({"price_day": 40, "electric": True}, g)["compliant"] and check({"price_day": 40, "electric": False}, g)["compliant"]
+    assert not check({"price_day": 40, "electric": False, "group": "SUV"}, {**g, "exclude_groups": ["SUV"]})["compliant"]
+    assert not check({"price_day": 40, "electric": False}, {"electric_only": True})["compliant"]
+    assert check({"price_day": 900, "electric": False}, {"max_price_per_day": None})["compliant"]
     print("trips ok")

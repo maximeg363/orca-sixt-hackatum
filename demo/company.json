@@ -2,7 +2,13 @@
   "company": "Brenner Maschinenbau GmbH",
   "home_city": "Ingolstadt",
   "home_branch_query": "Ingolstadt Hauptbahnhof",
-  "employee": {"name": "Lena Hoffmann", "cost_center": "KST-4100 Vertrieb Süd", "approver": "Markus Brenner"},
+  "employee": {"id": "lena", "name": "Lena Hoffmann", "cost_center": "KST-4100 Vertrieb Süd", "approver": "Markus Brenner"},
+  "team": [
+    {"id": "lena", "name": "Lena Hoffmann", "role": "Vertrieb Süd"},
+    {"id": "tobias", "name": "Tobias Weber", "role": "Servicetechnik"},
+    {"id": "aylin", "name": "Aylin Demir", "role": "Einkauf"},
+    {"id": "jonas", "name": "Jonas Keller", "role": "Werkstudent Marketing"}
+  ],
   "guidelines": {
     "max_price_per_day": 100,
     "allow_electric": true,

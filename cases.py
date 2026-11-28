@@ -22,13 +22,14 @@ from pathlib import Path
 
 import httpx
 
+import rules
 import sixt
 import trips
 
 DEMO = Path(__file__).with_name("demo")
 COMPANY = json.loads((DEMO / "company.json").read_text())
 CHAT = json.loads((DEMO / "chat.json").read_text())
-G = COMPANY["guidelines"]
+G = rules.guidelines(COMPANY["employee"]["id"])  # lebendes Dict: Regeländerungen des Chefs wirken sofort
 EMP = COMPANY["employee"]
 PLACES = CHAT["places"]
 DAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
@@ -616,8 +617,7 @@ def tool_show(c: dict, what: str, city: str = "") -> tuple[str, list]:
     if what == "protection":
         return "Der Basisschutz ist in den Firmenregeln der Standard.", [{"type": "protection", "options": CHAT["protection"], "selected": b["protection"], "days": b["days"]}]
     if what == "rules":
-        rules = [f"Höchstens {G['max_price_per_day']} € pro Tag, darüber mit Freigabe",
-                 "E-Autos sind erlaubt und bevorzugt" if G.get("allow_electric", True) else "Keine E-Autos",
+        rules = [*G["lines"],
                  f"Kostenstelle {EMP['cost_center']} steht auf jeder Buchung",
                  f"Jede Buchung geht zur Freigabe an {EMP['approver']}"]
         return "Das sind die Regeln deiner Firma für Mietwagen.", [{"type": "rules", "company": COMPANY["company"], "rules": rules}]
@@ -1000,6 +1000,33 @@ def detail(c: dict) -> dict:
     return {**summary(c), "event": c["event"], "plan_note": c["plan"]["note"], "booking": b, "messages": c["messages"],
             "approval": c["approval"], "employee": EMP, "note": c.get("note"),
             "agent": "llm" if LLM_KEY and not MOCK_LLM else "regeln"}
+
+
+def recheck(what: str):
+    """Nach geänderten Firmenregeln: Angebote neu prüfen und offene Fahrten im Chat informieren."""
+    with LOCK:
+        for _, lst in _offers.values():
+            for o in lst:
+                o.update(trips.check(o, G))
+        for c in CASES.values():
+            b = c.get("booking")
+            if not b or c["status"] not in ("open", "declined"):
+                continue
+            if b.get("offer"):
+                b["offer"].update(trips.check(b["offer"], G))
+            before = b["check"]["compliant"]
+            _finish(c)
+            o = b["offer"]
+            if o and before != b["check"]["compliant"]:
+                text = (f"{EMP['approver']} hat die Firmenregeln geändert ({what}). "
+                        + (f"Dein Vorschlag **{o['title']}** passt jetzt: {b['check']['reason']}." if b["check"]["compliant"]
+                           else f"Dein Vorschlag **{o['title']}** passt nicht mehr: {b['check']['reason']}."))
+                chips = [] if b["check"]["compliant"] else [{"label": "Autos im Budget zeigen", "action": {"type": "show", "what": "offers"}}]
+                c["messages"].append(_msg("agent", text, chips=chips))
+            c["seq"] += 1
+
+
+rules.ON_CHANGE.append(recheck)
 
 
 def reset():

@@ -14,6 +14,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+import rules
 import sixt
 import trips
 
@@ -212,6 +213,7 @@ def simplify_offer(o: dict) -> dict:
         "passengers": o.get("passengers_count"),
         "bags": o.get("bags_count"),
         "transmission": o.get("transmission_display"),
+        "group": o.get("group_type", ""),
     }
 
 
@@ -246,7 +248,7 @@ def event_offer(event_id: str, request: Request):
         raw = sixt.offers(branch["location_id"], p["pickup"], p["return"])
     except (httpx.HTTPError, RuntimeError) as err:
         raise HTTPException(502, f"SIXT nicht erreichbar: {err}")
-    g = COMPANY["guidelines"]
+    g = rules.guidelines(COMPANY["employee"]["id"])
     all_offers = [{**o, **trips.check(o, g)} for o in map(simplify_offer, raw)]
     compliant = sorted((o for o in all_offers if o["compliant"]), key=lambda o: o["price_day"])
     result = {
@@ -330,7 +332,7 @@ def retry_case(case_id: str):
 def list_approvals():
     items = [c for c in cases.CASES.values() if c["approval"]]
     items.sort(key=lambda c: -c["approval"]["requested_at"])
-    return {"approver": COMPANY["employee"]["approver"], "guidelines": COMPANY["guidelines"], "approvals": [cases.detail(c) for c in items]}
+    return {"approver": COMPANY["employee"]["approver"], "guidelines": rules.guidelines(COMPANY["employee"]["id"]), "approvals": [cases.detail(c) for c in items]}
 
 
 @app.post("/api/approvals/{case_id}")
@@ -342,7 +344,70 @@ def decide_approval(case_id: str, body: dict = Body(...)):
         raise HTTPException(400, str(err))
 
 
+# ---------- Firmenregeln (Chef): firmenweit oder pro Person, einzeln, als Satz oder per PDF ----------
+
+def rules_state() -> dict:
+    people = [{"id": "company", "name": "Ganze Firma", "role": "Gilt für alle"}] + COMPANY["team"]
+    for p in people:
+        p["count"] = sum(1 for r in rules.RULES if r["scope"] == p["id"])
+    return {"company": COMPANY["company"], "approver": COMPANY["employee"]["approver"], "people": people, "rules": rules.RULES,
+            "effective": {p["id"]: rules.effective(p["id"])["lines"] for p in COMPANY["team"]},
+            "groups": trips.GROUPS, "parser": "llm" if rules.LLM_KEY else "regeln"}
+
+
+@app.get("/api/rules")
+def list_rules():
+    return rules_state()
+
+
+@app.post("/api/rules")
+def add_rule(body: dict = Body(...)):
+    """Body: { scope, kind, value } für eine Regel oder { scope, text } für einen Satz in eigenen Worten."""
+    scope = body.get("scope") or "company"
+    try:
+        if (body.get("text") or "").strip():
+            items, how = rules.parse(body["text"].strip()[:2000])
+            added = rules.add_many(scope, items, "text")
+        else:
+            added, how = rules.add_many(scope, [(body.get("kind"), body.get("value"))]), "manuell"
+    except (ValueError, TypeError) as err:
+        raise HTTPException(400, str(err))
+    return {**rules_state(), "added": added, "how": how}
+
+
+@app.post("/api/rules/pdf")
+async def add_rules_pdf(request: Request, scope: str = "company", name: str = "Richtlinie.pdf"):
+    """Body: die PDF-Datei als Rohdaten (kein Multipart). Regeln werden extrahiert und sofort übernommen."""
+    data = await request.body()
+    if not data.startswith(b"%PDF"):
+        raise HTTPException(400, "Das ist keine PDF-Datei")
+    if len(data) > 10_000_000:
+        raise HTTPException(400, "PDF ist größer als 10 MB")
+    try:
+        text = rules.pdf_text(data)
+    except Exception:
+        raise HTTPException(400, "Die PDF konnte nicht gelesen werden")
+    if len(text.strip()) < 20:
+        raise HTTPException(400, "In der PDF steht kein lesbarer Text (eingescannt?)")
+    items, how = rules.parse(text)
+    try:
+        added = rules.add_many(scope, items, "pdf")
+    except ValueError as err:
+        raise HTTPException(400, str(err))
+    return {**rules_state(), "added": added, "how": how, "file": name[:120]}
+
+
+@app.delete("/api/rules/{rule_id}")
+def delete_rule(rule_id: str):
+    try:
+        rules.remove(rule_id)
+    except ValueError as err:
+        raise HTTPException(404, str(err))
+    return rules_state()
+
+
 @app.post("/api/demo/reset")
 def demo_reset():
+    rules.reset()
     cases.reset()
     return {"ok": True}
