@@ -278,6 +278,10 @@ def _build(c: dict):
         st = find_station(p["pickup_query"])
         if not st:
             raise RuntimeError(f"Keine SIXT-Station gefunden für {p['pickup_query']}")
+        # Abholung/Rückgabe in die Öffnungszeiten schieben, sonst lehnt SIXT ab (ERROR_BRANCH_CLOSED_AT_PICKUP_TIME)
+        w_pick, w_ret = _window(st, _dt(p["pickup"])), _window(st, _dt(p["return"]))
+        if w_pick and w_ret:
+            p = c["plan"] = trips.fit_hours(p, w_pick[0], w_ret[1])
         b = {"station": st, "pickup": p["pickup"], "return": p["return"], "protection": "basis", "offer": None, "changed": []}
         dest = _city(c["event"].get("location") or "")
         c["dest"] = dest

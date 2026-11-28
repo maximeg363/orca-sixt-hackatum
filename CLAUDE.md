@@ -36,6 +36,7 @@ Strikte Trennung in drei Schichten. Die UI kann komplett neu gestaltet werden (z
 |---|---|---|
 | `app.py` | Backend | Liefert nur JSON und Redirects, kein HTML-Rendering. Kennt die UI nicht. |
 | `trips.py` | Fachlogik | Braucht der Termin ein Auto, Abholort und -zeit, Öffnungszeiten, Richtlinien-Check. Reine Funktionen, Self-Check mit `python3 trips.py`. |
+| `cases.py` | Buchungs-Chats (Daniel) | Ein Case pro Auswärtstermin: Vorschlag, Agent (SIXT-Gateway mit `LLM_GW_API_KEY`, sonst Regel-Agent als Plan B), Widgets, Chips, Checkout, Freigabe. Gleicher-Tag-Termine werden verknüpft (`linked`). Baut auf `sixt.call` und `trips.*`. |
 | `sixt.py` | MCP-Client | `call(tool, args)`, `find_branch`, `offers`. Self-Check mit `uv run --with httpx python sixt.py`. |
 | `demo/company.json` | Mock | Firma, Mitarbeiterin, Kostenstelle, Approver, Guidelines (max. 100 €/Tag). |
 | `static/api.js` | Datenschicht | Alle `fetch`-Aufrufe und Domänenlogik (z. B. `eventKind`). Kein DOM. |
@@ -46,6 +47,12 @@ Strikte Trennung in drei Schichten. Die UI kann komplett neu gestaltet werden (z
 **API-Vertrag** (darauf baut jede UI):
 - `GET /api/events`: `401` = nicht verbunden, sonst `{ "source": "google" | "demo", "events": [{ id, title, start, end, all_day, location, online, attendees, link, trip: { kind: trip|flight|local|online|none, needs_car, reason } }] }` (Termine der nächsten 4 Wochen, sortiert)
 - `GET /api/events/{id}/offer`: nur für `needs_car`-Termine. `{ station: {id, title, type, hours}, pickup, return, note, suggestion, alternatives, guidelines, employee }`, Angebote je `{ id, acriss, title, subtitle, image, price_day, price_total, currency, electric, passengers, bags, transmission, compliant, reason }`. Echte SIXT-Daten über MCP, 10 min gecacht. `502` mit Klartext, wenn SIXT ablehnt.
+- **Cases (Buchungs-Chats):**
+  - `GET /api/cases`: `{ source, events, employee, company, cases: [summary] }`, summary.status `preparing | open | pending | approved | declined | linked | error`. Baut Vorschläge im Hintergrund, also pollen bis nicht mehr `preparing`.
+  - `GET /api/cases/{id}`: Case mit `booking`, `messages` (je `{role, text, widgets, chips}`), `approval`.
+  - `POST /api/cases/{id}/messages`: `{ text }` (Chat) oder `{ action: {type, ...}, label }` (Chip/Widget, z. B. `select_offer`, `checkout`). Antwort: aktualisierter Case.
+  - `POST /api/cases/{id}/retry`, `GET /api/approvals`, `POST /api/approvals/{id}` mit `{ decision: approve|decline, comment }`, `POST /api/demo/reset`.
+  - Rolle per URL: `?role=markus` (Freigeber), sonst Lena.
 - **Abholort-Logik:** Flug am selben Tag vor dem Termin: Flughafen-Station am Zielort. Sonst Station am Firmenstandort (`home_branch_query`). Der MCP findet Stationen nur über Stadtnamen, nicht über Adressen.
 - **Demo-Modus:** `MOCK_CALENDAR=1` in `.env` liefert `demo/calendar.json` (Termine relativ zu heute, mit echten Adressen) über denselben Vertrag. So können Inbox und Autovorschlag gebaut werden, bevor der Google-Sync steht.
 - `GET /auth/google`: startet den Google-Login, kommt auf `/` zurück, bei Fehler `/?error=<code>` (`setup` = Credentials fehlen)
