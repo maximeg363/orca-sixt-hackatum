@@ -21,6 +21,7 @@
   --cta-shadow: inset 0 1px 0 rgb(255 255 255 / .24), 0 8px 22px rgb(255 95 0 / .32);
   --orange-on-black: #ff9a57; --ok-on-black: #7fe0b4; --danger-on-black: #ffb4ab;
   --scrim: rgb(12 12 14 / .52);
+  --on-stage-2: rgb(255 255 255 / .82); --on-stage-3: rgb(255 255 255 / .62);
   --out: cubic-bezier(.16, 1, .3, 1);
   font-family: var(--text);
   color-scheme: light;
@@ -57,7 +58,7 @@ button { font: inherit; color: inherit; }
 .roles.has-thumb button[aria-selected="true"] { background: transparent; }
 .role-name { font-weight: 700; font-size: 15px; }
 .role-job { font-size: 13px; opacity: .72; }
-.role-count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--orange); color: var(--black); font-size: 13px; font-weight: 700; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; animation: pop .45s var(--spring) both; }
+.role-count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--orange); color: var(--black); font-size: 13px; font-weight: 700; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; animation: pop .45s var(--out) both; }
 .status { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--on-black-2); }
 .status-text { white-space: nowrap; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #3ccf6e; display: inline-block; margin-right: 8px; }
@@ -83,7 +84,7 @@ button { font: inherit; color: inherit; }
 .connect-card { max-width: 660px; display: grid; gap: 22px; justify-items: start; animation: rise .5s var(--out) both; }
 .connect-card h1 { font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase; font-size: clamp(40px, 6.2vw, 76px); line-height: .96; letter-spacing: .008em; text-wrap: balance; }
 .connect-card .lede { color: var(--on-black-2); font-size: 17px; line-height: 1.55; max-width: 52ch; text-wrap: pretty; }
-.connect-card .btn-large { margin-top: 6px; min-height: 56px; box-shadow: 0 10px 28px rgb(255 95 0 / .28); }
+.connect-card .btn-large { margin-top: 6px; min-height: 56px; box-shadow: 0 10px 28px rgb(0 0 0 / .42); }
 .fine { color: var(--ink-3); font-size: 13px; }
 .connect-card .fine { color: var(--on-black-3); }
 .error { color: #ffd9d4; background: rgb(180 35 24 / .35); border: 1px solid rgb(255 150 140 / .4); border-radius: var(--radius-sm); padding: 10px 14px; font-size: 15px; }
@@ -506,7 +507,7 @@ button { font: inherit; color: inherit; }
 .stage { position: relative; flex: 1 9999 320px; min-height: 176px; max-height: 348px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 4px; padding: 18px 20px 14px; background: var(--stage-floor), var(--stage); color: #fff; overflow: hidden; }
 .stage-head { position: relative; z-index: 1; min-width: 0; }
 .stage-name { font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase; font-size: 40px; line-height: .96; letter-spacing: .008em; text-wrap: balance; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.stage-sub { color: var(--on-black-2); font-size: 13px; margin-top: 5px; }
+.stage-sub { color: var(--on-stage-2); font-size: 13px; margin-top: 5px; }
 .stage-carbox { position: relative; min-height: 0; container-type: size; }
 .stage-cars { --car-h: min(76cqw, 232cqh); position: absolute; left: 49%; bottom: calc(6px - var(--car-h) * .225); width: calc(var(--car-h) * 1.75); height: var(--car-h); translate: -50% 0; pointer-events: none; filter: drop-shadow(0 10px 9px rgb(0 0 0 / .3)); }
 .stage-cars::before { content: ""; position: absolute; left: 13%; right: 10%; top: 72%; height: 10%; border-radius: 50%; background: radial-gradient(closest-side, rgb(0 0 0 / .62), rgb(0 0 0 / 0)); }
@@ -520,10 +521,10 @@ button { font: inherit; color: inherit; }
 .stage-foot { position: relative; z-index: 1; display: flex; align-items: flex-end; justify-content: space-between; gap: 6px 14px; min-height: 28px; }
 .stage-price { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
 .stage-price b { font-family: var(--display); font-weight: 900; font-stretch: condensed; font-size: 26px; line-height: 1; letter-spacing: .008em; font-variant-numeric: tabular-nums; }
-.stage-price span { color: var(--on-black-2); font-size: 13px; }
-.stage-specs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 12px; color: var(--on-black-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.stage-price span { color: var(--on-stage-2); font-size: 13px; }
+.stage-specs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 12px; color: var(--on-stage-2); font-size: 13px; font-variant-numeric: tabular-nums; }
 .spec { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-.spec svg { color: var(--on-black-3); }
+.spec svg { color: var(--on-stage-3); }
 .spec-ev { color: #fff; font-weight: 700; }
 .spec-ev svg { color: #fff; }
 .stage-head.is-in, .stage-foot.is-in { animation: stage-text .5s var(--out) both; }
@@ -602,7 +603,7 @@ button { font: inherit; color: inherit; }
 .steps li.is-goal.is-done i { background: var(--ok); }
 .steps.is-fresh::after { animation: track .7s var(--out) both; }
 .steps.from-half { --from: .5; }
-.steps li.is-new i { animation: pop .5s var(--spring) both; }
+.steps li.is-new i { animation: pop .5s var(--out) both; }
 .steps li.is-new + li.is-new i { animation-delay: .28s; }
 
 /* ---------- Freigaben (Chef) ---------- */
@@ -747,7 +748,7 @@ button { font: inherit; color: inherit; }
   .case { padding-block: 11px; }
   .booking .stage { min-height: 160px; padding: 14px 20px 12px; }
   .booking .stage-name { font-size: 34px; -webkit-line-clamp: 1; }
-  .booking .stage-cars { --car-h: min(64cqw, 310cqh); left: 58%; }
+  .booking .stage-cars { --car-h: min(62cqw, 262cqh); left: 61%; }
   .booking .facts { padding-block: 12px; row-gap: 10px; }
   .booking .fact:nth-child(n + 3) { padding-top: 10px; }
   .b-foot { padding-block: 12px 14px; gap: 8px; }
@@ -817,7 +818,7 @@ button { font: inherit; color: inherit; }
   .b-peek-more { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-2); font-size: 13px; }
   .b-peek-more svg { transition: transform .32s var(--spring); }
   .b-peek[aria-expanded="true"] .b-peek-more svg { transform: rotate(180deg); }
-  .total { margin: 0; }
+  .total { display: block; margin: 0; text-align: right; }
   .total-label { display: none; }
   .total-price { font-size: 32px; line-height: 1; }
   .cta, .steps { grid-column: 1 / -1; }

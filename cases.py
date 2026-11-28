@@ -938,7 +938,8 @@ def tool_stop(c: dict, city: str) -> tuple[str, list]:
     if feat:
         w = _extras_widget(c, feat)
         names = [x["title"] for f in w["featured"] for x in w["options"] if x["id"] == f["id"]]
-        text += f" Dazu {'passt' if len(names) == 1 else 'passen'} {' und '.join(names)}."
+        listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " und " + names[-1]
+        text += f" Dazu {'passt' if len(names) == 1 else 'passen'} {listed}."
         widgets.append(w)
     return text, widgets
 
