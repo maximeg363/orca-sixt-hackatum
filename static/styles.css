@@ -498,9 +498,8 @@ button { font: inherit; color: inherit; }
   .say .w.is-new, .msg .msg-ink .w.is-new { animation: word .26s ease-out backwards; }
   .msg.is-live:not(.is-done) .msg-body > .widget, .msg.is-live:not(.is-done) .w-offers > .w-head { animation: part .7s var(--spring) backwards; animation-delay: var(--d, 0ms); }
   .msg.is-live:not(.is-done) :is(.chip, .offer) { animation: part .6s var(--spring) backwards; animation-delay: calc(var(--d, 0ms) + var(--k, 0) * 60ms); }
-  /* Der laufende Schritt schimmert: auch ein langer SIXT-Aufruf sieht nach Arbeit aus, nicht nach Stillstand */
-  .live-step { background: linear-gradient(100deg, var(--ink) 35%, var(--ink-3) 50%, var(--ink) 65%) 0 0 / 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
-    animation: step-in .34s var(--spring) both, shimmer 1.8s linear infinite; }
+  /* Der laufende Schritt atmet: auch ein langer SIXT-Aufruf sieht nach Arbeit aus, nicht nach Stillstand */
+  .live-step { animation: step-in .34s var(--spring) both, breathe 1.6s ease-in-out .4s infinite; }
   :is(.chip, .offer):nth-child(2) { --k: 1; }
   :is(.chip, .offer):nth-child(3) { --k: 2; }
   :is(.chip, .offer):nth-child(4) { --k: 3; }
@@ -1273,6 +1272,7 @@ button { font: inherit; color: inherit; }
 @keyframes pop { from { transform: scale(.4); opacity: 0; } }
 @keyframes spin { to { transform: rotate(1turn); } }
 @keyframes shimmer { to { background-position: -200% 0; } }
+@keyframes breathe { 50% { opacity: .45; } }
 @keyframes flash { 0%, 35% { background-color: var(--orange-soft); } 100% { background-color: transparent; } }
 /* Schale: Buchung, Bühne, Fuß. Der Autowechsel selbst läuft in app.js (swapCar), damit er mitten in der Bewegung umkehrbar bleibt. */
 @keyframes pulse { from { opacity: .75; transform: scale(1); } to { opacity: 0; transform: scale(3.2); } }
