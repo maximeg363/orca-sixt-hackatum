@@ -24,6 +24,7 @@ from urllib.parse import quote
 
 import httpx
 
+import charging
 import memory
 import rules
 import sixt
@@ -422,44 +423,50 @@ def _range(title: str, when: str | None = None) -> int:
     return int(km * 0.8) if when and int(when[5:7]) in (11, 12, 1, 2, 3) else km
 
 
-def ev_plan(title: str, a, b, from_label: str, to_label: str) -> dict:
+def _winter(when: str | None) -> bool:
+    return bool(when) and int(when[5:7]) in (11, 12, 1, 2, 3)
+
+
+def _stop_out(s: dict) -> dict:
+    """Ladestopp für Karte und Zeitleiste: Name der Säule, Leistung, Akkustand vorher und nachher, Ladezeit."""
+    near = min(PLACES, key=lambda k: _km((s["lat"], s["lon"]), PLACES[k]))
+    name = s["name"] if not s["estimate"] else f"Schnelllader bei {near.title()}"
+    return {**s, "label": name, "near": name, "near_km": round(_km((s["lat"], s["lon"]), PLACES[near]) / 1.25)}
+
+
+def ev_plan(title: str, a, b, from_label: str, to_label: str, when: str | None = None) -> dict:
     r = road(a, b)  # echte Route für Strecke, Fahrzeit und Karte, sonst Luftlinie mal 1,25
     dist = r["km"] if r else _km(a, b)
     line = r["line"] if r else [list(a), list(b)]
-    rng = _range(title)
-    leg = rng * 0.75 * 0.85  # Autobahn-Abschlag und Reserve
-    n = max(0, math.ceil(dist / leg) - 1)
-    # Die Ladestopps sitzen auf der Linie: Position über den Anteil der Streckenlänge interpoliert
-    seg = [_km(p, q) for p, q in zip(line, line[1:])]
-    total = sum(seg) or 1
-
-    def at(f: float) -> tuple:
-        want, done = f * total, 0.0
-        for p, q, s in zip(line, line[1:], seg):
-            if s and done + s >= want:
-                t = (want - done) / s
-                return (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
-            done += s
-        return tuple(line[-1])
-
-    stops = []
-    for i in range(1, n + 1):
-        f = i / (n + 1)
-        pt = at(f)
-        near = min(PLACES, key=lambda k: _km(pt, PLACES[k]))
-        stops.append({"km": round(dist * f / 10) * 10, "near": near.title(), "minutes": 25, "lat": round(pt[0], 5), "lon": round(pt[1], 5),
-                      "at": round(f, 3), "near_km": round(_km(pt, PLACES[near]) / 1.25)})
+    p = charging.plan(line, dist, _range(title), _winter(when))
+    stops = [_stop_out(s) for s in p["stops"]]
+    n = len(stops)
     drive = r["min"] if r else dist / 105 * 60
+    charge = sum(s["minutes"] for s in stops)
     if n == 0:
-        verdict = f"Ja. Die rund {round(dist / 10) * 10} km schafft der Wagen ohne Laden."
+        verdict = f"Ja. Die rund {round(dist / 10) * 10} km schafft der Wagen ohne Laden, Ankunft mit rund {p['arrive_pct']} Prozent."
     else:
-        verdict = f"Ja, mit {n} Ladestopp{'s' if n > 1 else ''} von je etwa 25 Minuten."
-    return {"type": "ev", "from": from_label, "to": to_label, "car": title, "distance_km": round(dist / 10) * 10, "range_km": rng,
-            "leg_km": round(leg / 10) * 10, "stops": stops, "drive_min": round(drive + n * 25), "verdict": verdict,
-            "map": {"line": line, "real": bool(r), "km": round(dist), "minutes": round(drive + n * 25), "stops": stops,
+        verdict = f"Ja, mit {n} Ladestopp{'s' if n > 1 else ''} an Schnellladern auf der Strecke, zusammen etwa {charge} Minuten."
+    return {"type": "ev", "from": from_label, "to": to_label, "car": title, "distance_km": round(dist / 10) * 10, "range_km": p["range_km"],
+            "stops": stops, "drive_min": round(drive + charge), "verdict": verdict, "arrive_pct": p["arrive_pct"], "source": p["source"],
+            "map": {"line": line, "real": bool(r), "km": round(dist), "minutes": round(drive + charge), "stops": stops, "oneway": True,
                     "places": _map_places([line], [tuple(a), tuple(b)]),
                     "points": [{"kind": "pickup", "label": from_label, "lat": a[0], "lon": a[1]},
                                {"kind": "meeting", "label": to_label, "lat": b[0], "lon": b[1]}]}}
+
+
+_charge_cache: dict = {}
+
+
+def _trip_charge(c: dict, line: list, total_km: float, marks: list) -> dict | None:
+    """Ladeplan für die ganze Fahrt mit dem gebuchten E-Auto. None bei Verbrenner."""
+    o = c["booking"].get("offer") or {}
+    if not o.get("electric") or not total_km or len(line) < 2:
+        return None
+    key = (o["title"], c["event"]["start"][:10], round(total_km), len(line), tuple(line[0]), tuple(line[-1]))
+    if key not in _charge_cache:
+        _charge_cache[key] = charging.plan(line, total_km, _range(o["title"]), _winter(c["event"]["start"]), marks)
+    return _charge_cache[key]
 
 
 # ---------- Case anlegen und Vorschlag bauen ----------
@@ -774,7 +781,14 @@ def _intro(c: dict) -> dict:
     why = "Elektrisch, wie es die Firmenregeln bevorzugen, und im Budget." if o["electric"] else "Das günstigste passende Auto im Firmenbudget."
     km = c.get("oneway_km")
     if km and o["electric"]:
-        why += f" Hin und zurück sind es rund {round(km * 2 / 10) * 10} km, das geht ohne Laden."
+        ch = ((_trip_widget(c).get("map") or {}).get("charge")) or {}
+        if ch.get("stops"):
+            why += (f" Hin und zurück sind es rund {round(km * 2 / 10) * 10} km. Dafür plane ich {ch['stops']} Ladestopp{'s' if ch['stops'] > 1 else ''} "
+                    f"an Schnellladern auf der Strecke ein, zusammen etwa {ch['minutes']} Minuten. Du siehst sie auf der Karte.")
+        else:
+            why += f" Hin und zurück sind es rund {round(km * 2 / 10) * 10} km, das geht ohne Laden."
+            if ch.get("arrive_pct") is not None:
+                why += f" Du gibst das Auto mit etwa {ch['arrive_pct']} Prozent Akku zurück."
     where = c["plan"]["note"] if c.get("flight") else f"Abholung {_when(b['pickup'])} an der Station {b['station']['title']}."
     text = (f"Für **{e['title']}** steht dein Vorschlag: **{o['title']}** für {eur(b['price_total'])} gesamt. "
             f"{where} {why}")
@@ -843,7 +857,68 @@ def _trip_widget(c: dict) -> dict:
                       "minutes": int(c["drive_min"]) if c.get("drive_min") else None, "points": points, "legs": legs,
                       "total_km": round(km) + sum(g["km"] for g in legs) if legs else round(km) * 2 if km else None,
                       "places": _map_places([rt["line"], *[g["line"] for g in legs]], [(p["lat"], p["lon"]) for p in points])}
+        _add_charging(c, out, rt, legs, points)
     return out
+
+
+def _add_charging(c: dict, out: dict, rt: dict, legs: list, points: list):
+    """E-Auto: Ladestopps an echten Schnellladern auf der Karte und in der Zeitleiste, nur wenn die Fahrt sie braucht."""
+    m, km = out["map"], c.get("oneway_km")
+    if not km:
+        return
+    full = rt["line"] + ([p for g in legs for p in g["line"]] if legs else rt["line"][::-1])
+    total = km + sum(g["km"] for g in legs) if legs else km * 2
+    # Abschnitte der Fahrt: Hinweg bis zum ersten Termin, dann je ein Abschnitt pro weiterem Ziel, am Ende der Rückweg
+    marks, at = [(0, "Hinweg")], km
+    for i, g in enumerate(legs):
+        marks.append((at, "Rückweg" if i == len(legs) - 1 else f"Weiter nach {points[i + 2]['label']}"))
+        at += g["km"]
+    if not legs:
+        marks.append((km, "Rückweg"))
+    p = _trip_charge(c, full, total, marks)
+    if not p:
+        return
+    stops = [_stop_out(s) for s in p["stops"]]
+    out_min = sum(s["minutes"] for s in stops if s["km"] < km)
+    m["charge"] = {"needed": p["needed"], "stops": len(stops), "minutes": sum(s["minutes"] for s in stops), "outbound_min": out_min,
+                   "arrive_pct": p["arrive_pct"], "range_km": p["range_km"], "source": p["source"]}
+    if not stops:
+        return
+    # Karte: dieselbe Säule auf Hin- und Rückweg ist ein Marker mit beiden Ladezeiten
+    shown: dict = {}
+    for s in stops:
+        k = (round(s["lat"], 3), round(s["lon"], 3))
+        if k in shown:
+            shown[k] = {**shown[k], "minutes": f"{shown[k]['minutes']} + {s['minutes']}"}
+        else:
+            shown[k] = dict(s)
+    m["stops"] = list(shown.values())
+    # Zeitleiste: Ladestopps an ihrer Stelle, mit ungefährer Uhrzeit (Fahrzeit anteilig, ohne Verkehr)
+    b, e = c["booking"], c["event"]
+    per_km = (c.get("drive_min") or km / 85 * 60) / km
+    line = out["stops"]
+    ret = line.pop()  # Rückgabe kommt ans Ende
+    after = [s for s in stops if s["km"] >= km]
+    before = [s for s in stops if s["km"] < km]
+
+    def item(s, t):
+        sub = f"{s['kw']} kW, " if s["kw"] else ""
+        sub += f"{s['arrive_pct']} auf {s['leave_pct']} Prozent, etwa {s['minutes']} Minuten"
+        if s.get("estimate"):
+            sub += " (Lage geschätzt)"
+        return {"kind": "charge", "time": t, "label": f"Laden: {s['label']}", "sub": sub}
+    t0, waited = _dt(b["pickup"]), 0
+    for i, s in enumerate(before):
+        line.insert(1 + i, item(s, _when(_iso(t0 + timedelta(minutes=s["km"] * per_km + waited)))))
+        waited += s["minutes"]
+    t1, waited = (_dt(e["end"]) if e.get("end") and not e.get("all_day") and not legs else None), 0
+    for s in after:
+        when = _when(_iso(t1 + timedelta(minutes=(s["km"] - km) * per_km + waited))) if t1 else "Unterwegs"
+        line.append(item(s, when))
+        waited += s["minutes"]
+    line.append(ret)
+    if out_min:
+        out["note"] = f"Auf dem Hinweg kommen rund {out_min} Minuten Laden dazu. Plane die Abfahrt entsprechend früher ein."
 
 
 # ---------- Tools: was Chips, Widgets und der Agent an der Buchung tun können ----------
@@ -885,13 +960,34 @@ def tool_select(c: dict, offer_id: str) -> tuple[str, list]:
         return "Dieses Angebot ist nicht mehr verfügbar. Ich zeige dir die aktuellen.", [_offers_widget(c, offers_for(b), "Aktuelle Angebote")]
     b["offer"] = o
     _finish(c)
+    ev_text, ev_w = _ev_switch(c)
     if o["compliant"]:
-        return f"**{o['title']}** ist drin, {eur(b['price_total'])} gesamt. Liegt im Firmenbudget.", []
+        return f"**{o['title']}** ist drin, {eur(b['price_total'])} gesamt. Liegt im Firmenbudget.{ev_text}", ev_w
     alt = _choose(offers_for(b), c)
     w = {"type": "policy", "offer": o, "reason": o["reason"], "rule": G["text"], "alternative": alt,
          "saving": round(o["price_total"] - alt["price_total"], 2) if alt else None, "approver": EMP["approver"]}
-    return (f"**{o['title']}** ist drin, aber {o['reason'][:1].lower() + o['reason'][1:]}. Du kannst trotzdem buchen, "
-            f"dann entscheidet {EMP['approver']}. Tipp unten eine Begründung an oder schreib mir deine eigene."), [w, _brief_widget(c)]
+    return (f"**{o['title']}** ist drin, aber {o['reason'][:1].lower() + o['reason'][1:]}.{ev_text} Du kannst trotzdem buchen, "
+            f"dann entscheidet {EMP['approver']}. Tipp unten eine Begründung an oder schreib mir deine eigene."), ev_w + [w, _brief_widget(c)]
+
+
+def _ev_switch(c: dict) -> tuple[str, list]:
+    """Wechsel auf ein E-Auto: reicht der Akku für die ganze Fahrt? Wenn nicht, Karte mit den geplanten Ladestopps."""
+    if not (c["booking"].get("offer") or {}).get("electric"):
+        return "", []
+    w = _trip_view(c)
+    ch = (w.get("map") or {}).get("charge")
+    if not ch:
+        return "", []
+    if not ch["stops"]:
+        return f" Der Akku reicht für die ganze Fahrt, du gibst das Auto mit etwa {ch['arrive_pct']} Prozent zurück.", []
+    n = ch["stops"]
+    text = (f" Für die ganze Fahrt reicht der Akku nicht ganz. Ich habe {'einen Ladestopp' if n == 1 else f'{n} Ladestopps'} an Schnellladern "
+            f"direkt an der Strecke eingeplant, zusammen etwa {ch['minutes']} Minuten.")
+    if ch["outbound_min"]:
+        text += f" Davon {ch['outbound_min']} Minuten auf dem Hinweg, plane die Abfahrt etwas früher ein."
+    else:
+        text += " Geladen wird erst auf dem Rückweg, dein Termin ist davon nicht betroffen."
+    return text, [w]
 
 
 def _brief_reasons(c: dict) -> list[str]:
@@ -1657,7 +1753,7 @@ def tool_ev(c: dict, city: str = "") -> tuple[str, list]:
     car = b["offer"] if b["offer"] and b["offer"]["electric"] else next((o for o in evs if o["compliant"]), evs[0])
     widgets = []
     if dest and st.get("lat"):
-        w = ev_plan(car["title"], (st["lat"], st["lon"]), PLACES[dest], st["title"], dest.title())
+        w = ev_plan(car["title"], (st["lat"], st["lon"]), PLACES[dest], st["title"], dest.title(), c["event"]["start"])
         widgets.append(w)
         text = f"{w['verdict']} Gerechnet mit dem **{car['title']}** und rund {w['range_km']} km Reichweite."
     else:

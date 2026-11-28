@@ -519,7 +519,7 @@ function mapSvg(m, o = {}) {
   // Marker: Start (Haus), Termine (Nadel), Ladestopps (Blitz). Dieselben Zeichen wie in der Zeitleiste darunter.
   const marks = [
     ...m.points.map((p, i) => ({ kind: p.kind === 'pickup' ? 'a' : 'b', x: X(p.lon), y: Y(p.lat), r: 11, name: p.label, extra: p.time || '', when: i === 0 ? '' : i === 1 ? ' is-end' : ' is-late' })),
-    ...(m.stops || []).map((s) => ({ kind: 'c', x: X(s.lon), y: Y(s.lat), r: 10, name: s.near_km <= 25 ? `Laden bei ${s.near}` : 'Laden', extra: `km ${s.km}`, at: Math.min(9, Math.max(1, Math.round(s.at * 10))) })),
+    ...(m.stops || []).map((s) => ({ kind: 'c', x: X(s.lon), y: Y(s.lat), r: 10, name: s.label || (s.near_km <= 25 ? `Laden bei ${s.near}` : 'Laden'), extra: `${s.minutes} min`, at: Math.min(9, Math.max(1, Math.round(s.at * 10))) })),
   ];
   // Pillen: erste Lage für die übliche Breite, orca-map setzt sie für die echte Breite neu (mapPlace).
   const samples = []; // die Route als Punkte in gleichem Abstand (4 Einheiten), damit jedes Stück Strecke gleich viel zählt
@@ -532,12 +532,13 @@ function mapSvg(m, o = {}) {
       t -= len;
     });
   });
-  marks.forEach((k) => { k.lw = Math.ceil(mapText(k.name, 700) + (k.extra ? 8 + mapText(k.extra, 500) : 0)) + 24; });
+  // Ladestopps nur als Symbol, ohne Pille: Details stehen in der Zeitleiste darunter
+  marks.forEach((k) => { k.lw = k.kind === 'c' ? 0 : Math.ceil(mapText(k.name, 700) + (k.extra ? 8 + mapText(k.extra, 500) : 0)) + 24; });
   const spots = mapPlace(marks, samples, 592);
   const icon = { a: I.home(13), b: I.pin(13), c: '<svg width="13" height="13" viewBox="-7 -8 14 16" aria-hidden="true"><path class="map-bolt" d="M1.500-7.500-4.500 1.500h4l-1 6 6-9h-4Z"/></svg>' };
   const pins = marks.map((k, i) => `<svg class="map-mark is-${k.kind}${k.when || ''}" x="${((k.x / Wd) * 100).toFixed(2)}%" y="${((k.y / Hd) * 100).toFixed(2)}%" data-x="${k.x.toFixed(1)}" data-y="${k.y.toFixed(1)}" data-r="${k.r}"${k.at ? ` data-at="${k.at}"` : ''}>
       ${k.kind === 'b' ? `<circle class="map-ping" r="${k.r}"/>` : ''}<g class="map-pin"><circle r="${k.r}"/><svg x="-6.500" y="-6.500" width="13" height="13">${icon[k.kind]}</svg></g>
-      <g class="map-tag"><rect x="${spots[i].dx}" y="${spots[i].dy}" width="${k.lw}" height="26" rx="13"/><text x="${spots[i].dx + k.lw / 2}" y="${spots[i].dy + 13}" text-anchor="middle" dominant-baseline="central">${esc(k.name)}${k.extra ? `<tspan dx="8">${esc(k.extra)}</tspan>` : ''}</text></g></svg>`).join('');
+      ${k.kind === 'c' ? `<title>${esc(k.name)}, ${esc(k.extra)}</title>` : `<g class="map-tag"><rect x="${spots[i].dx}" y="${spots[i].dy}" width="${k.lw}" height="26" rx="13"/><text x="${spots[i].dx + k.lw / 2}" y="${spots[i].dy + 13}" text-anchor="middle" dominant-baseline="central">${esc(k.name)}${k.extra ? `<tspan dx="8">${esc(k.extra)}</tspan>` : ''}</text></g>`}</svg>`).join('');
 
   const geo = `viewBox="0 0 ${Wd} ${Hd}" preserveAspectRatio="xMidYMid slice" aria-hidden="true"`;
   const figs = (o.figs || []).map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join('');
@@ -565,6 +566,7 @@ if (!customElements.get('orca-map')) {
       const nodes = [...this.querySelectorAll('.map-mark')];
       const marks = nodes.map((n) => {
         const rect = n.querySelector('.map-tag rect');
+        if (!rect) return { x: Number(n.dataset.x), y: Number(n.dataset.y), r: Number(n.dataset.r), lw: 0 }; // Ladestopp: nur Symbol
         const tw = n.querySelector('.map-tag text').getBBox().width; // misst auch den Abstand zur Uhrzeit (tspan dx) mit
         if (tw) rect.setAttribute('width', Math.ceil(tw) + 24);
         return { x: Number(n.dataset.x), y: Number(n.dataset.y), r: Number(n.dataset.r), lw: Number(rect.getAttribute('width')) };
@@ -573,6 +575,7 @@ if (!customElements.get('orca-map')) {
       tags.forEach(({ dx, dy }, i) => {
         const rect = nodes[i].querySelector('.map-tag rect');
         const text = nodes[i].querySelector('.map-tag text');
+        if (!rect) return;
         rect.setAttribute('x', dx);
         rect.setAttribute('y', dy);
         text.setAttribute('x', dx + Number(rect.getAttribute('width')) / 2);
@@ -659,13 +662,16 @@ const W = {
     const km = (n) => `${n}<small>km</small>`;
     const many = m?.legs?.length > 0;
     // Kennzahlen auf der Kartenbühne: Strecke, Fahrzeit, ganze Fahrt. Ohne echte Route nur die geschätzte Strecke.
+    const ch = m?.charge;
+    const chargeFig = ch && (ch.stops ? ['Laden unterwegs', `${ch.stops}<small>${ch.stops === 1 ? 'Stopp' : 'Stopps'}</small>${mapDur(ch.minutes)}`] : ['Akku bei Rückgabe', `${ch.arrive_pct}<small>%</small>`]);
     const figs = !m ? [] : m.real
-      ? [[many ? 'Bis zum ersten Termin' : 'Einfache Strecke', km(m.km)], m.minutes && ['Fahrzeit', mapDur(m.minutes)], m.total_km && [many ? 'Ganze Fahrt' : 'Hin und zurück', km(m.total_km)]].filter(Boolean)
-      : [['Einfache Strecke, geschätzt', km(w.distance_km ?? m.km ?? '')]];
+      ? [[many ? 'Bis zum ersten Termin' : 'Einfache Strecke', km(m.km)], m.minutes && ['Fahrzeit', mapDur(m.minutes)], m.total_km && [many ? 'Ganze Fahrt' : 'Hin und zurück', km(m.total_km)], chargeFig].filter(Boolean)
+      : [['Einfache Strecke, geschätzt', km(w.distance_km ?? m.km ?? '')], chargeFig].filter(Boolean);
     const label = m ? `Karte der Fahrt: ${m.points.map((p) => p.label).join(', ')}${m.km ? `. ${m.km} Kilometer einfache Strecke` : ''}` : '';
-    const note = !m ? (w.distance_km ? `Rund ${w.distance_km} km einfache Strecke (Schätzung über die Luftlinie).` : '')
-      : m.real ? 'Route: OpenStreetMap, Fahrzeit ohne Verkehr. Karte: Esri.' : 'Schätzung über die Luftlinie, die Route war gerade nicht abrufbar. Karte: Esri.';
-    return `<div class="widget w-trip" role="group" aria-label="Tagesablauf">${m ? mapSvg(m, { label, figs }) : ''}${timeline(w.stops.map((s) => ({ time: s.time, label: s.label, sub: s.sub, cls: s.kind === 'meeting' ? 'is-stop' : '', icon: s.kind === 'pickup' ? I.home(13) : s.kind === 'return' ? I.back(13) : I.pin(13) })))}${note ? `<p class="w-note">${esc(note)}</p>` : ''}</div>`;
+    const evNote = ch ? ` Laden: Schätzung mit rund ${ch.range_km} km echter Reichweite (Winter, Autobahn), Ladesäulen aus OpenStreetMap.` : '';
+    const note = (w.note ? `${w.note} ` : '') + (!m ? (w.distance_km ? `Rund ${w.distance_km} km einfache Strecke (Schätzung über die Luftlinie).` : '')
+      : (m.real ? 'Route: OpenStreetMap, Fahrzeit ohne Verkehr. Karte: Esri.' : 'Schätzung über die Luftlinie, die Route war gerade nicht abrufbar. Karte: Esri.') + evNote);
+    return `<div class="widget w-trip" role="group" aria-label="Tagesablauf">${m ? mapSvg(m, { label, figs }) : ''}${timeline(w.stops.map((s) => ({ time: s.time, label: s.label, sub: s.sub, cls: s.kind === 'meeting' ? 'is-stop' : s.kind === 'charge' ? 'is-charge' : '', icon: s.kind === 'pickup' ? I.home(13) : s.kind === 'return' ? I.back(13) : s.kind === 'charge' ? I.bolt(13) : I.pin(13) })))}${note ? `<p class="w-note">${esc(note)}</p>` : ''}</div>`;
   },
   offers: (w, d) => {
     const n = w.offers.length === 1 ? 'Ein Auto' : `${w.offers.length} Autos`;
@@ -683,19 +689,19 @@ const W = {
     // Mit Karte: Urteil, echte Strecke mit den Ladestopps und die Kennzahlen stehen zusammen auf der Kartenbühne.
     if (w.map) {
       const n = w.stops.length;
-      const figs = [['Strecke', `${w.map.km}<small>km</small>`], [n ? 'Fahrzeit mit Laden' : 'Fahrzeit', mapDur(w.drive_min)], ['Ladestopps', n ? `${n}<small>je 25 min</small>` : '0'], ['Reichweite', `${w.range_km}<small>km</small>`]];
+      const figs = [['Strecke', `${w.map.km}<small>km</small>`], [n ? 'Fahrzeit mit Laden' : 'Fahrzeit', mapDur(w.drive_min)], n ? ['Ladestopps', `${n}<small>${n === 1 ? 'Stopp' : 'Stopps'}</small>`] : ['Akku am Ziel', `${w.arrive_pct}<small>%</small>`], ['Reichweite', `${w.range_km}<small>km</small>`]];
       const label = `Karte der Strecke von ${w.from} nach ${w.to}, ${w.map.km} Kilometer, ${n === 1 ? 'ein Ladestopp' : `${n} Ladestopps`}`;
       const src = w.map.real ? 'Route: OpenStreetMap. Karte: Esri.' : 'Strecke: Schätzung über die Luftlinie. Karte: Esri.';
       return `<div class="widget w-ev" role="group" aria-label="Elektrisch auf dieser Strecke">
       ${mapSvg(w.map, { label, figs, head: `<div class="verdict">${esc(w.verdict)}</div>` })}
-      <p class="w-note">Schätzung für ${esc(w.car)}. Reichweite und Ladepunkte sind Beispielwerte, keine Live-Daten. ${src}</p>
+      <p class="w-note">Schätzung für ${esc(w.car)}. Reichweite geschätzt (Winter, Autobahn), Ladesäulen aus OpenStreetMap, Belegung nicht live. ${src}</p>
     </div>`;
     }
     return `<div class="widget w-ev" role="group" aria-label="Elektrisch auf dieser Strecke">
       <div class="verdict">${esc(w.verdict)}</div>
       ${routeSvg(w)}
       <dl class="stats">${stat('Strecke', `${w.distance_km}<small>km</small>`)}${stat('Reichweite', `${w.range_km}<small>km</small>`)}${stat('Ladestopps', w.stops.length)}${stat('Fahrzeit', `${Math.floor(w.drive_min / 60)}<small>h</small>${String(w.drive_min % 60).padStart(2, '0')}<small>min</small>`)}</dl>
-      <p class="w-note">Schätzung für ${esc(w.car)}. Reichweite und Ladepunkte sind Beispielwerte, keine Live-Daten.</p>
+      <p class="w-note">Schätzung für ${esc(w.car)}. Reichweite geschätzt (Winter, Autobahn), Ladesäulen aus OpenStreetMap, Belegung nicht live.</p>
     </div>`;
   },
   stations: (w) => `<div class="widget" role="group" aria-label="Station wählen"><div class="rows">${w.stations.map((s) => `<button type="button" class="row" aria-pressed="${s.id === w.selected}" data-station="${esc(s.id)}" ${act({ type: 'set_station', station_id: s.id }, `Station ${s.title}`)}><span class="row-ico">${stationIcon(s.type)}</span><span class="row-main"><span class="row-title">${esc(s.title)}</span><span class="row-sub">${esc(s.hours_text)}</span></span><span class="row-end"></span><span class="row-pick">${I.check(13, 3)}</span></button>`).join('')}</div></div>`,
