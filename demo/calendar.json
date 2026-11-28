@@ -6,9 +6,9 @@
   {"day": 3, "start": "15:00", "end": "17:00", "title": "Workshop Bosch Feuerbach", "location": "Robert Bosch GmbH, Wernerstraße 1, 70469 Stuttgart", "attendees": 9},
   {"day": 4, "start": "09:00", "end": "09:45", "title": "1:1 mit Markus", "online": true, "attendees": 2},
   {"day": 4, "start": "11:00", "end": "12:00", "title": "Fokuszeit Angebote"},
-  {"day": 8, "start": "10:00", "end": "15:00", "title": "Werksbesichtigung BMW Dingolfing", "location": "BMW Group Werk Dingolfing, Landshuter Str. 56, 84130 Dingolfing", "attendees": 3},
+  {"day": 8, "start": "10:00", "end": "15:00", "title": "Werksbesichtigung BMW Dingolfing", "location": "BMW Group Werk Dingolfing, Landshuter Str. 56, 84130 Dingolfing", "attendees": 3, "description": "Werksführung mit Herrn Aigner, danach Abstimmung zur Roboterzelle Halle 52. Ich fahre allein, nur Laptop und Sicherheitsschuhe."},
   {"day": 10, "start": "14:00", "end": "15:00", "title": "Quartalsreview Vertrieb", "online": true, "attendees": 12},
-  {"day": 14, "all_day": true, "end_day": 16, "title": "Messe all about automation", "location": "Messe Friedrichshafen, Neue Messe 1, 88046 Friedrichshafen"},
+  {"day": 14, "all_day": true, "end_day": 16, "title": "Messe all about automation", "location": "Messe Friedrichshafen, Neue Messe 1, 88046 Friedrichshafen", "description": "Unser Stand: Halle B4, Nr. 212. Thomas fährt mit. Wir bringen den Messestand (zwei Rollbanner, Theke) und drei Musterkoffer mit."},
   {"day": 17, "start": "08:30", "end": "12:00", "title": "Kundenbesuch Siemens Healthineers", "location": "Siemens Healthineers, Henkestraße 127, 91052 Erlangen", "attendees": 4},
   {"day": 22, "start": "10:00", "end": "11:00", "title": "Lieferantengespräch ZF", "location": "ZF Friedrichshafen AG, Löwentaler Str. 20, 88046 Friedrichshafen", "attendees": 3},
   {"day": 24, "start": "16:00", "end": "17:00", "title": "Team-Retro", "location": "Brenner Maschinenbau, Raum Donau, Ingolstadt", "attendees": 8}
