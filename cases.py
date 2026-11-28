@@ -755,12 +755,17 @@ def _mileage_widget(c: dict) -> dict:
     b = c["booking"]
     k = _km_check(c)
     base = next((m for m in k["options"] if m.get("included_km")), None)
+    best = k["best"] if k["best"] and k["saving"] > 0 else None
     verdict = ""
     if k["trip_km"] and base:
-        verdict = (f"Rund {base['over_km']} km mehr als inklusive" if base["over_km"]
-                   else f"Passt: rund {k['trip_km']} von {base['included_km']} km")
+        if not base["over_km"]:
+            verdict = f"Passt: rund {k['trip_km']} von {base['included_km']} km"
+        elif best and best["id"] != base["id"]:
+            verdict = f"Rund {eur(base['surcharge'])} Nachzahlung oder {eur(best['price_total'])} für unbegrenzt"
+        else:
+            verdict = f"Rund {base['over_km']} km mehr als inklusive"
     return {"type": "mileage", "options": k["options"], "selected": b.get("mileage"), "trip_km": k["trip_km"], "verdict": verdict,
-            "best": k["best"]["id"] if k["best"] and k["saving"] > 0 else None, "saving": k["saving"], "estimate": bool(k["trip_km"])}
+            "best": best["id"] if best else None, "saving": k["saving"], "estimate": bool(k["trip_km"])}
 
 
 def _extras_widget(c: dict) -> dict:

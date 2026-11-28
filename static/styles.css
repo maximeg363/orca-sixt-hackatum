@@ -494,6 +494,10 @@ button { font: inherit; color: inherit; }
 .fact dd { margin: 2px 0 0; font-weight: 700; font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .fact dd small { display: block; font-weight: 400; font-size: 13px; line-height: 1.4; color: var(--ink-2); }
 .fact dd > span { white-space: nowrap; }
+/* Bleibt eine Zeile allein (meist die Kostenstelle), läuft sie flach über beide Spalten */
+.fact:last-child:nth-child(odd) { grid-column: 1 / -1; display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding-right: 0; }
+.fact:last-child:nth-child(odd) dd { margin: 0; text-align: right; }
+.fact:last-child:nth-child(odd) dd small { display: inline; margin-left: 6px; }
 .fact-warn { display: inline-block; color: var(--orange-ink); font-weight: 700; white-space: nowrap; }
 /* Vom Chat geändert: die Zeile leuchtet einmal auf, der neue Wert rückt ein */
 .fact.is-changed::after { content: ""; position: absolute; inset: 6px 6px -6px -10px; z-index: -1; border-radius: var(--radius-sm); background: var(--orange-soft); animation: tint 1.8s ease-out both; }
@@ -572,7 +576,9 @@ button { font: inherit; color: inherit; }
 .approval-total { display: block; font-family: var(--display); font-weight: 900; font-stretch: condensed; font-size: 40px; line-height: .9; letter-spacing: .004em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .approval-day { display: block; margin-top: 6px; color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .approval .facts { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 20px; padding: 16px 0 0; border-top: 1px solid var(--line); }
-.approval .fact:nth-child(n) { padding: 0; border: 0; }
+.approval .fact:nth-child(n) { grid-column: auto; display: block; padding: 0; border: 0; }
+.approval .fact:nth-child(n) dd { margin: 2px 0 0; text-align: left; }
+.approval .fact:nth-child(n) dd small { display: block; margin: 0; }
 .approval-note { background: var(--ground); border-radius: var(--radius-sm); padding: 10px 14px; font-size: 15px; line-height: 1.45; }
 .approval-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 2px; }
 .approval-actions .btn { min-height: 52px; padding: 0 24px; font-size: 17px; border-radius: var(--radius); }

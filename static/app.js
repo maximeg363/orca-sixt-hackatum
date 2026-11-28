@@ -173,6 +173,23 @@ function routeSvg(w) {
     </svg></div>`;
 }
 
+// Kilometer-Check: Inklusiv-Kilometer gegen die geschätzte Strecke, der Überhang steht daneben.
+function kmCheck(w) {
+  const base = (w.options || []).find((p) => p.included_km != null);
+  if (!w.trip_km || !base) return '';
+  const incl = base.included_km;
+  const over = Math.max(0, w.trip_km - incl);
+  const part = Math.round((Math.min(w.trip_km, incl) / Math.max(w.trip_km, incl, 1)) * 1000) / 10;
+  const label = over ? `${incl} Kilometer inklusive, Strecke rund ${w.trip_km} Kilometer, ${over} Kilometer darüber` : `Strecke rund ${w.trip_km} Kilometer, ${incl} Kilometer inklusive`;
+  return `<div class="kmc${over ? ' is-over' : ''}">
+      <div class="verdict">${esc(w.verdict || `Strecke rund ${w.trip_km} km`)}</div>
+      <svg class="kmc-bar" viewBox="0 0 100 10" preserveAspectRatio="none" role="img" aria-label="${esc(label)}"><rect class="kmc-in" width="${part}" height="10"/>${over ? `<rect class="kmc-over" x="${part}" width="${100 - part}" height="10"/>` : ''}</svg>
+      <div class="kmc-legend">${over
+    ? `<span><i class="kmc-dot"></i><b>${incl} km</b> inklusive</span><span><i class="kmc-dot is-over"></i><b>${over} km</b> darüber, Strecke rund ${w.trip_km} km</span>`
+    : `<span><i class="kmc-dot"></i><b>Rund ${w.trip_km} km</b> Strecke</span><span><i class="kmc-dot is-free"></i><b>${incl - w.trip_km} km</b> Reserve</span>`}</div>
+    </div>`;
+}
+
 const W = {
   trip: (w) => `<div class="widget" role="group" aria-label="Tagesablauf">${timeline(w.stops.map((s) => ({ time: s.time, label: s.label, sub: s.sub, cls: s.kind === 'meeting' ? 'is-stop' : '', icon: s.kind === 'pickup' ? I.key(13) : s.kind === 'return' ? I.back(13) : I.pin(13) })))}${w.distance_km ? `<p class="w-note">Rund ${w.distance_km} km einfache Strecke</p>` : ''}</div>`,
   offers: (w, d) => {
@@ -201,13 +218,13 @@ const W = {
     return `<button type="button" class="row${feats ? ' is-tall' : ''}" aria-pressed="${p.id === w.selected}" data-protection="${esc(p.id)}" ${act({ type: 'set_protection', id: p.id }, p.title)}><span class="row-ico">${I.shield(15)}</span><span class="row-main"><span class="row-title">${esc(p.title)}${level}</span><span class="row-sub">${esc(p.text)}</span>${feats}</span><span class="row-end">${p.per_day ? `+${eur.format(p.per_day)} pro Tag` : 'inklusive'}</span><span class="row-pick">${I.check(13, 3)}</span></button>`;
   }).join('')}</div>${w.real ? '' : '<p class="w-note">Der Preis für den Vollschutz ist ein Demo-Wert.</p>'}</div>`,
   // Kilometerpakete: zeigt je Paket, ob die eigene Strecke hineinpasst.
-  mileage: (w) => `<div class="widget" role="group" aria-label="Kilometerpaket wählen">${w.trip_km ? `<div class="w-head"><span class="w-title">Deine Strecke: rund ${w.trip_km} km hin und zurück</span></div>` : ''}<div class="rows">${w.options.map((p) => {
+  mileage: (w) => `<div class="widget" role="group" aria-label="Kilometerpaket wählen">${kmCheck(w)}<div class="rows">${w.options.map((p) => {
     const over = w.trip_km && p.included_km != null ? w.trip_km - p.included_km : null;
     const fit = !w.trip_km ? '' : p.included_km == null
-      ? `<span class="km"><svg class="km-bar" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect width="100" height="6"/></svg><span>Reicht für jede Strecke</span></span>`
-      : `<span class="km${over > 0 ? ' is-over' : ''}"><svg class="km-bar" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect width="${Math.min(100, Math.round((w.trip_km / Math.max(p.included_km, 1)) * 100))}" height="6"/></svg><span>${over > 0 ? `${over} km darüber` : over === 0 ? 'Reicht genau' : `Reicht, ${-over} km Reserve`}</span></span>`;
+      ? `<span class="km${w.best === p.id ? ' is-best' : ''}"><span>${w.best === p.id && w.saving > 0 ? `Reicht für jede Strecke, spart rund ${eur.format(w.saving)}` : 'Reicht für jede Strecke'}</span></span>`
+      : `<span class="km${over > 0 ? ' is-over' : ''}"><span>${over > 0 ? `${over} km darüber${p.surcharge ? `, rund ${eur.format(p.surcharge)} Nachzahlung` : ''}` : over === 0 ? 'Reicht genau' : `Reicht, ${-over} km Reserve`}</span></span>`;
     return `<button type="button" class="row${fit ? ' is-tall' : ''}" aria-pressed="${p.id === w.selected}" data-mileage="${esc(p.id)}" ${act({ type: 'set_mileage', id: p.id }, p.title)}><span class="row-ico">${I.pin(15)}</span><span class="row-main"><span class="row-title">${esc(p.title)}</span><span class="row-sub">${esc(p.text)}</span>${fit}</span><span class="row-end">${p.price_total ? `+${eur.format(p.price_total)} gesamt` : 'inklusive'}</span><span class="row-pick">${I.check(13, 3)}</span></button>`;
-  }).join('')}</div></div>`,
+  }).join('')}</div>${w.trip_km ? '<p class="w-note">Die Strecke ist geschätzt (Luftlinie mal 1,25, hin und zurück). Pakete und Kilometerpreis kommen von SIXT.</p>' : ''}</div>`,
   // Extras: Schalter zum An- und Abwählen. Lange Listen zeigen erst die ersten fünf.
   extras: (w) => {
     const on = new Set(w.selected || []);
