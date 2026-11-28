@@ -491,7 +491,8 @@ def _options(c: dict) -> dict | None:
     for m in dr.get("mileage_plans") or []:
         km = re.match(r"\s*(\d+)\s*km", m.get("title", ""))
         mileage.append({"id": m["plan_number"], "title": m.get("title", ""), "text": m.get("description", ""),
-                        "included_km": int(km.group(1)) if km else None, "price_total": _num(m.get("price_label")), "default": bool(m.get("is_selected"))})
+                        "included_km": int(km.group(1)) if km else None, "price_total": _num(m.get("price_label")),
+                        "extra_km": _num(m.get("extra_mileage_cost")), "default": bool(m.get("is_selected"))})
     protection = [{"id": str(p["id"]), "title": p.get("name", ""), "text": p.get("deductible_text", ""), "features": p.get("features") or [],
                    "per_day": round(p.get("price") or 0, 2), "stars": p.get("stars", 0)} for p in dr.get("packages") or []]
     extras = [{"id": a["charge_code"], "title": a.get("name", ""), "price": _num(a.get("price_label")),
@@ -576,13 +577,15 @@ def _intro(c: dict) -> dict:
     more = next((m for m in b["options"]["mileage"] if m["included_km"] is None), None)
     km_chip = None
     if plan and km and plan.get("included_km") and km > plan["included_km"] and more:
+        fee = round((km - plan["included_km"]) * (plan.get("extra_km") or 0), 2)
         text += (f" Im Preis sind {plan['included_km']} km, deine Strecke hat hin und zurück rund {km} km: "
-                 f"unbegrenzte Kilometer kosten einmalig {eur(more['price_total'])}.")
+                 + (f"das wären rund {eur(fee)} Nachzahlung, " if fee else "")
+                 + f"unbegrenzte Kilometer kosten einmalig {eur(more['price_total'])}.")
         km_chip = {"label": f"Unbegrenzte Kilometer für {eur(more['price_total'])}", "action": {"type": "set_mileage", "id": more["id"]}}
     chips = ([km_chip] if km_chip else []) + [{"label": "Andere Autos zeigen", "action": {"type": "show", "what": "offers"}},
              {"label": "Geht das elektrisch?" if not o["electric"] else "Lieber ein Verbrenner", "action": {"type": "show", "what": "ev" if not o["electric"] else "plain"}},
              {"label": "Station wechseln", "action": {"type": "show", "what": "stations"}}]
-    widgets = [_trip_widget(c)]
+    widgets = [_trip_widget(c)] + ([_mileage_widget(c)] if km_chip else [])  # Kilometer-Check von selbst, wenn die Strecke nicht reicht
     if qs:
         text += "\n\n" + qs[0]["text"]
         chips = qs[0]["chips"] + ([km_chip] if km_chip else [])
@@ -706,9 +709,13 @@ def tool_mileage(c: dict, mid: str) -> tuple[str, list]:
     hit = next((m for m in plans if m["id"] == str(mid)), None) or (next((m for m in plans if m["included_km"] is None), None) if "unbe" in str(mid).lower() else None)
     if not hit:
         return "Dieses Kilometerpaket gibt es für das Auto nicht.", [_mileage_widget(c)]
+    before = (_km_check(c)["current"] or {}).get("surcharge") or 0
     b["mileage"] = hit["id"]
     _finish(c)
-    return f"Kilometerpaket **{hit['title']}** ist gewählt. Gesamt {eur(b['price_total'])}.", []
+    after = (_km_check(c)["current"] or {}).get("surcharge") or 0
+    note = (f" Das erspart dir rund {eur(before)} Nachzahlung für die Strecke." if before and not after
+            else f" Für deine Strecke kämen rund {eur(after)} Nachzahlung dazu." if after else "")
+    return f"Kilometerpaket **{hit['title']}** ist gewählt.{note} Gesamt {eur(b['price_total'])}.", []
 
 
 def tool_extra(c: dict, xid: str, on: bool = True) -> tuple[str, list]:
@@ -728,9 +735,32 @@ def _protection_widget(c: dict) -> dict:
     return {"type": "protection", "options": b["options"]["protection"], "selected": b["protection"], "days": b["days"], "real": b["options"]["real"]}
 
 
+def _km_check(c: dict) -> dict:
+    """Kilometer-Check: geschätzte Strecke gegen die Inklusiv-Kilometer. Nachzahlung je Paket = Überhang mal Kilometerpreis von SIXT."""
+    b = c["booking"]
+    km = b.get("trip_km")
+    opts = []
+    for m in b["options"]["mileage"]:
+        over = max(0, km - m["included_km"]) if km and m.get("included_km") else 0
+        fee = round(over * (m.get("extra_km") or 0), 2)
+        opts.append({**m, "over_km": over, "surcharge": fee, "cost": round(m["price_total"] + fee, 2)})
+    cur = next((m for m in opts if m["id"] == b.get("mileage")), None)
+    best = min(opts, key=lambda m: m["cost"]) if km and opts else None
+    worst = max(opts, key=lambda m: m["cost"]) if km and opts else None
+    return {"options": opts, "current": cur, "best": best, "trip_km": km,
+            "saving": round(worst["cost"] - best["cost"], 2) if best else 0}
+
+
 def _mileage_widget(c: dict) -> dict:
     b = c["booking"]
-    return {"type": "mileage", "options": b["options"]["mileage"], "selected": b.get("mileage"), "trip_km": b.get("trip_km")}
+    k = _km_check(c)
+    base = next((m for m in k["options"] if m.get("included_km")), None)
+    verdict = ""
+    if k["trip_km"] and base:
+        verdict = (f"Rund {base['over_km']} km mehr als inklusive" if base["over_km"]
+                   else f"Passt: rund {k['trip_km']} von {base['included_km']} km")
+    return {"type": "mileage", "options": k["options"], "selected": b.get("mileage"), "trip_km": k["trip_km"], "verdict": verdict,
+            "best": k["best"]["id"] if k["best"] and k["saving"] > 0 else None, "saving": k["saving"], "estimate": bool(k["trip_km"])}
 
 
 def _extras_widget(c: dict) -> dict:
@@ -762,8 +792,18 @@ def tool_show(c: dict, what: str, city: str = "") -> tuple[str, list]:
     if what == "protection":
         return "Das sind die Schutzpakete von SIXT für dieses Auto.", [_protection_widget(c)]
     if what == "mileage":
-        km = f" Deine Strecke hat hin und zurück rund {b['trip_km']} km." if b.get("trip_km") else ""
-        return f"Das sind die Kilometerpakete für dieses Auto.{km}", [_mileage_widget(c)]
+        k = _km_check(c)
+        cur, best = k["current"], k["best"]
+        if not k["trip_km"] or not cur:
+            return "Das sind die Kilometerpakete für dieses Auto. Für die Strecke fehlt mir das Ziel.", [_mileage_widget(c)]
+        if cur["surcharge"] and best and best["id"] != cur["id"]:
+            text = (f"Deine Strecke hat rund {k['trip_km']} km (Schätzung), im Paket sind {cur['included_km']} km. Das wären rund {eur(cur['surcharge'])} Nachzahlung "
+                    f"bei der Rückgabe. **{best['title']}** kostet {eur(best['price_total'])}.")
+        elif cur.get("included_km"):
+            text = f"Deine Strecke hat rund {k['trip_km']} km (Schätzung), im Paket sind {cur['included_km']} km. Das reicht."
+        else:
+            text = f"Du fährst mit unbegrenzten Kilometern, die rund {k['trip_km']} km sind also abgedeckt."
+        return text, [_mileage_widget(c)]
     if what == "extras":
         return "Diese Extras kannst du dazubuchen.", [_extras_widget(c)]
     if what == "rules":
