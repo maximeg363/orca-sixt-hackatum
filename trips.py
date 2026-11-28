@@ -19,13 +19,23 @@ def _ai(e: dict) -> dict:
 
 
 def is_flight(e: dict) -> bool:
-    return _ai(e).get("kind") == "flight"
+    """Anreise-Termin: Flug oder Zugfahrt (das Auto gehört dann zum Termin am Ziel, nicht zur Fahrt dorthin)."""
+    return _ai(e).get("kind") in ("flight", "train")
 
 
 def flight_route(e: dict) -> tuple[str | None, str] | None:
-    """(von, nach) eines Flug-Termins, deutsche Städtenamen, wie das Modell sie liefert."""
+    """(von, nach) eines Flug- oder Zug-Termins, deutsche Städtenamen, wie das Modell sie liefert."""
     f = _ai(e).get("flight") if is_flight(e) else None
     return (f.get("from"), f["to"]) if f and f.get("to") else None
+
+
+# Abholung am Ziel: am Flughafen nach einem Flug, am Hauptbahnhof nach einer Zugfahrt.
+# Puffer: aussteigen bis Abholung, Abgabe bis Abfahrt (Flughafen mit Check-in länger).
+ARRIVE = {"flight": ("Flughafen", "land", "at the airport", 30, 90), "train": ("Hauptbahnhof", "arrive", "at the station", 20, 30)}
+
+
+def _arrival(f: dict) -> tuple:
+    return ARRIVE["train" if _ai(f).get("kind") == "train" else "flight"]
 
 
 def dest_city(e: dict) -> str:
@@ -73,43 +83,40 @@ def _clamp(d: datetime, lo: int, hi: int) -> datetime:
 
 
 def plan(e: dict, events: list[dict], company: dict) -> dict:
-    """Abholort und Zeitraum. Flug am selben Tag davor: Flughafen am Ziel, sonst Station am Firmenstandort.
+    """Abholort und Zeitraum. Flug oder Zugfahrt am selben Tag davor ins Zielgebiet: Abholung am Flughafen bzw. Hauptbahnhof dort,
+    Rückgabe vor der Rückreise. Sonst Station am Firmenstandort.
     Ergebnis: pickup_query (Suchbegriff für den MCP), pickup/return als 'YYYY-MM-DDTHH:MM', note (Begründung)."""
+    dest = (e.get("location") or "").lower() + " " + dest_city(e)
+    legs = [(f, r) for f in events if f is not e and not f.get("all_day") and (r := flight_route(f))]
     if e.get("all_day"):
         start, end = date.fromisoformat(e["start"]), date.fromisoformat(e["end"]) - timedelta(days=1)
-        dest = (e.get("location") or "").lower() + " " + dest_city(e)
-        flights = [(f, r) for f in events if not f.get("all_day") and (r := flight_route(f))]
-        out = next((f for f, r in flights if _dt(f["start"]).date() == start and r[1].lower() in dest), None)
-        if out:  # Hinflug am ersten Tag: Abholung am Zielflughafen, Rückgabe vor dem Rückflug
-            city = flight_route(out)[1]
-            back = next((f for f, r in flights if _dt(f["start"]).date() == end and r[0] and r[0].lower() == city.lower()), None)
-            pickup = _clamp(_dt(out["end"]) + timedelta(minutes=30), 6, 22)
-            ret = _clamp(_dt(back["start"]) - timedelta(minutes=90), 6, 22) if back else None
-            note = f"You land in {city} on {start:%d %b} at {_dt(out['end']):%H:%M}, pickup right at the airport."
-            if back:
-                note += f" Return before your flight home at {_dt(back['start']):%H:%M}."
-            return {"pickup_query": f"{city} Flughafen", "pickup": f"{pickup:%Y-%m-%dT%H:%M}",
-                    "return": f"{ret:%Y-%m-%dT%H:%M}" if ret else f"{end}T18:00", "note": note}
-        return {
-            "pickup_query": company["home_branch_query"],
-            "pickup": f"{start}T08:00",
-            "return": f"{end}T18:00",
-            "note": f"Pickup at the office in {company['home_city']}, multi-day event.",
-        }
-    start, end = _dt(e["start"]), _dt(e["end"])
-    flight = next((f for f in events
-                   if is_flight(f) and not f.get("all_day")
-                   and _dt(f["start"]).date() == start.date() and _dt(f["end"]) <= start), None)
-    route = flight and flight_route(flight)
-    if route:
-        city = route[1]
-        pickup = _clamp(_dt(flight["end"]) + timedelta(minutes=30), 6, 22)
-        query, note = f"{city} Flughafen", f"You land in {city} at {_dt(flight['end']):%H:%M}, pickup right at the airport."
+        out = next((f for f, r in legs if _dt(f["start"]).date() == start and r[1].lower() in dest), None)
+        back_day = end
     else:
-        pickup = _clamp(start - timedelta(hours=2), 6, 22)
-        query, note = company["home_branch_query"], f"Pickup at the office in {company['home_city']}, about 2 hours of driving planned."
-    ret = _clamp(end + timedelta(hours=2), 6, 22)
-    return {"pickup_query": query, "pickup": f"{pickup:%Y-%m-%dT%H:%M}", "return": f"{ret:%Y-%m-%dT%H:%M}", "note": note}
+        start_dt, end_dt = _dt(e["start"]), _dt(e["end"])
+        start = back_day = start_dt.date()
+        # eintägig: jede Anreise am selben Tag vor dem Termin (der Flughafen Stuttgart bedient auch Neckarsulm)
+        out = next((f for f, r in legs if _dt(f["start"]).date() == start and _dt(f["end"]) <= start_dt), None)
+    if out:  # Anreise am ersten Tag: Abholung am Ziel, Rückgabe vor der Rückreise aus derselben Stadt
+        city = flight_route(out)[1]
+        where, verb, spot, after, before = _arrival(out)
+        back = next((f for f, r in legs if _dt(f["start"]).date() == back_day and r[0] and r[0].lower() == city.lower()
+                     and (e.get("all_day") or _dt(f["start"]) >= end_dt)), None)
+        pickup = _clamp(_dt(out["end"]) + timedelta(minutes=after), 6, 22)
+        ret = _clamp(_dt(back["start"]) - timedelta(minutes=_arrival(back)[4]), 6, 22) if back else None
+        if not ret:
+            ret = datetime.combine(back_day, datetime.min.time()).replace(hour=18) if e.get("all_day") else _clamp(end_dt + timedelta(hours=2), 6, 22)
+        note = f"You {verb} in {city} at {_dt(out['end']):%H:%M}, pickup right {spot}."
+        if back:
+            note += f" Return before you leave at {_dt(back['start']):%H:%M}."
+        return {"pickup_query": f"{city} {where}", "pickup": f"{pickup:%Y-%m-%dT%H:%M}", "return": f"{ret:%Y-%m-%dT%H:%M}", "note": note}
+    if e.get("all_day"):
+        return {"pickup_query": company["home_branch_query"], "pickup": f"{start}T08:00", "return": f"{end}T18:00",
+                "note": f"Pickup at the office in {company['home_city']}, multi-day event."}
+    pickup = _clamp(start_dt - timedelta(hours=2), 6, 22)
+    ret = _clamp(end_dt + timedelta(hours=2), 6, 22)
+    return {"pickup_query": company["home_branch_query"], "pickup": f"{pickup:%Y-%m-%dT%H:%M}", "return": f"{ret:%Y-%m-%dT%H:%M}",
+            "note": f"Pickup at the office in {company['home_city']}, about 2 hours of driving planned."}
 
 
 def fit_hours(p: dict, opens: str | None, closes: str | None) -> dict:
@@ -180,4 +187,14 @@ if __name__ == "__main__":
     pp = plan(paris, evs, co)
     assert pp["pickup_query"] == "Paris Flughafen" and pp["pickup"] == "2027-01-28T10:00" and pp["return"] == "2027-01-30T11:00", pp
     assert check({"price_day": 900, "electric": False}, {"max_price_per_day": None})["compliant"]
+    # Mit dem ICE nach Nürnberg, Termin dort, ICE zurück: Auto am Hauptbahnhof Nürnberg, Rückgabe vor dem Zug
+    ice = {"title": "ICE nach Nürnberg", "start": "2026-12-09T07:02:00+01:00", "end": "2026-12-09T08:15:00+01:00", "location": "München Hbf",
+           "ai": {**ai("train", "Nürnberg", {"from": "München", "to": "Nürnberg"}), "kind": "train"}}
+    ice_back = {"title": "ICE zurück", "start": "2026-12-09T16:30:00+01:00", "end": "2026-12-09T17:45:00+01:00", "location": "Nürnberg Hbf",
+                "ai": {**ai("train", "München", {"from": "Nürnberg", "to": "München"}), "kind": "train"}}
+    fs = {"title": "Frankenstahl", "start": "2026-12-09T11:00:00+01:00", "end": "2026-12-09T15:30:00+01:00",
+          "location": "Frankenstahl GmbH, 90461 Nürnberg", "ai": ai("trip", "Nürnberg")}
+    assert not classify(ice, co)["needs_car"] and is_flight(ice)
+    pn = plan(fs, [ice, fs, ice_back], co)
+    assert pn["pickup_query"] == "Nürnberg Hauptbahnhof" and pn["pickup"] == "2026-12-09T08:30" and pn["return"] == "2026-12-09T16:00", pn
     print("trips ok")

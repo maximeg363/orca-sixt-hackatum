@@ -20,8 +20,8 @@ from .live import _pause
 ROOT = Path(__file__).parent.parent
 TRIP_CACHE = ROOT / ".trip_cache.json"
 GEO_CACHE = ROOT / ".geo_cache.json"
-VERSION = 2  # erhöhen, wenn sich Prompt oder Schema ändern: alte Urteile gelten dann nicht mehr
-KINDS = ("trip", "flight", "local", "online", "none")
+VERSION = 3  # erhöhen, wenn sich Prompt oder Schema ändern: alte Urteile gelten dann nicht mehr
+KINDS = ("trip", "flight", "train", "local", "online", "none")
 _lock = threading.Lock()
 
 
@@ -57,10 +57,10 @@ Rules:
   customer visits, plant tours, workshops, trade fairs, business trips, supplier meetings in another town or country.
 - needs_car is false for video calls, meetings in the office or elsewhere in {home}, focus time, lunch, private items, events without any place,
   and for travel events themselves (a flight or a train ride is not a car booking; the car belongs to the meeting at the destination).
-- kind: "trip" (needs a car), "flight" (the event is a flight), "local" (in {home}), "online" (video call), "none" (anything else).
+- kind: "trip" (needs a car), "flight" (the event is a flight), "train" (the event is a train ride, e.g. ICE, IC, RE, Bahn), "local" (in {home}), "online" (video call), "none" (anything else).
 - destination: the city and country where she has to be, from the location field, the title or the description. Any city in any country.
   Write the city as it is named in German (München, Köln, Wien, Mailand, Paris, Wolfsburg) and the country in English. null if there is no place.
-- flight: only for kind "flight": {{"from": departure city, "to": arrival city}} (German names as above), and destination is the arrival city. null otherwise.
+- flight: only for kind "flight" or "train": {{"from": departure city, "to": arrival city}} (German names as above), and destination is the arrival city. null otherwise.
 - reason: at most six English words for the traveller, e.g. "Customer visit in Wolfsburg", "Video call", "At the office in {home}".
 
 Events:
@@ -68,7 +68,8 @@ Events:
 
 Answer only with JSON, one entry per event, for example:
 {{"events": [{{"id": "a", "needs_car": true, "kind": "trip", "destination": {{"city": "Wolfsburg", "country": "Germany"}}, "flight": null, "reason": "Customer visit in Wolfsburg"}},
- {{"id": "b", "needs_car": false, "kind": "flight", "destination": {{"city": "Lissabon", "country": "Portugal"}}, "flight": {{"from": "München", "to": "Lissabon"}}, "reason": "Flight to Lisbon"}}]}}"""
+ {{"id": "b", "needs_car": false, "kind": "flight", "destination": {{"city": "Lissabon", "country": "Portugal"}}, "flight": {{"from": "München", "to": "Lissabon"}}, "reason": "Flight to Lisbon"}},
+ {{"id": "c", "needs_car": false, "kind": "train", "destination": {{"city": "Nürnberg", "country": "Germany"}}, "flight": {{"from": "München", "to": "Nürnberg"}}, "reason": "Train to Nuremberg"}}]}}"""
 
 
 def _ask(batch: list[dict]) -> dict:
@@ -100,7 +101,7 @@ def _ask(batch: list[dict]) -> dict:
         dest = x.get("destination") if isinstance(x.get("destination"), dict) and x["destination"].get("city") else None
         f = x.get("flight") if isinstance(x.get("flight"), dict) else {}
         f = {"from": f.get("from") or f.get("departure"), "to": f.get("to") or f.get("arrival")}
-        fl = f if kind == "flight" and f["to"] else None
+        fl = f if kind in ("flight", "train") and f["to"] else None
         out[str(x.get("id"))] = {"needs_car": bool(x.get("needs_car")) and kind == "trip", "kind": kind,
                                  "destination": dest, "flight": fl, "reason": str(x.get("reason") or "")[:60]}
     return out
