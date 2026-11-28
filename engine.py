@@ -1,9 +1,9 @@
 """Zuordnungs-Engine: Signal aus irgendeiner Quelle -> Triage -> Zuordnung zu einer Fahrt -> Fakt + Update + Nachricht.
 
 Die Engine kennt keine Quelle, nur das Signal-Format aus sources.py. Ablauf pro Signal:
-1. Vorfilter (Code): Duplikate, Newsletter ohne Reisebezug.
+1. Vorfilter (Code): Duplikate.
 2. Triage (kleines Modell, nur Kopfdaten): relevant für eine Dienstreise, ja oder nein.
-3. Zuordnung (Modell mit Kandidaten aus dem Code, erst jetzt mit vollem Text): welche Fahrt, wie sicher, welche Fakten.
+3. Zuordnung (Modell sieht alle offenen Fahrten, erst jetzt mit vollem Text): welche Fahrt, wie sicher, welche Fakten.
 4. Anhängen (Code): Fakt mit Quelle und Zitat, Update mit Punkt in der Liste, Agenten-Nachricht im Chat.
    info = still übernommen, action = Vorschlag mit Chips, confirm = Zuordnung unsicher, Frage im Chat.
 
@@ -12,7 +12,6 @@ rechnet der Code (cases.*, trips.check). Ohne Modell wird nichts zugeordnet: das
 """
 
 import json
-import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -28,20 +27,6 @@ import trips
 LABEL = {"gmail": "Gmail", "calendar": "Calendar", "slack": "Slack", "demo": "Demo", "api": "Inbox"}
 HIGH, LOW = 0.75, 0.45          # ab HIGH direkt zuordnen, zwischen LOW und HIGH nachfragen, darunter "nicht zugeordnet"
 KEYS = ("passengers", "bags", "flight", "hotel", "pickup_hint", "return_hint", "project", "note")
-TRAVEL = re.compile(r"flug|flight|lufthansa|hotel|reservierung|buchung|bestätigung|booking|anreise|abreise|check-?in|"
-                    r"kommt mit|kommen mit|mitfahr|koffer|gepäck|muster|termin|agenda|einladung|besuch|werk|messe|"
-                    r"bahn|zug|mietwagen|abholung|verschoben|projekt|"
-                    r"reservation|confirmation|arrival|departure|coming along|joining|joins|passenger|luggage|suitcase|"
-                    r"sample|meeting|invitation|visit|plant|trade fair|train|rental car|pickup|rescheduled|postponed|project", re.I)
-FLIGHT_NO = re.compile(r"\b([A-Z]{2})\s?(\d{2,4})\b")
-DATE_DE = re.compile(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b")
-DATE_ISO = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})")
-MONTHS_DE = ["januar", "februar", "märz", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "dezember"]
-DATE_DE_NAME = re.compile(r"\b(\d{1,2})\.\s*(" + "|".join(MONTHS_DE) + r"|jan|feb|mär|apr|jun|jul|aug|sep|sept|okt|nov|dez)\.?\s+(\d{4})\b", re.I)
-MONTHS_EN = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
-_MON_EN = "|".join(MONTHS_EN) + r"|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec"
-DATE_EN_NAME = re.compile(r"\b(?:(\d{1,2})(?:st|nd|rd|th)?\s+(" + _MON_EN + r")\.?|(" + _MON_EN + r")\.?\s+(\d{1,2})(?:st|nd|rd|th)?),?\s+(\d{4})\b", re.I)
-WEEKDAYS_DE = ["montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag"]
 
 _work = ThreadPoolExecutor(max_workers=1)  # ein Signal nach dem anderen: schont die 60 Requests/min und hält die Reihenfolge
 _llm_lock = threading.Lock()
@@ -92,9 +77,6 @@ def _batch(adapter, sigs):
     for s in sigs:
         cal = (s.get("structured") or {}).get("calendar") if isinstance(s.get("structured"), dict) else None
         if cal and _calendar(s, cal):
-            continue
-        if s.get("bulk") and not TRAVEL.search(f"{s.get('title', '')} {s.get('snippet', '')}"):
-            memory.set_signal(s["id"], status="irrelevant", why="Newsletter or advertising")
             continue
         rest.append(s)
     if not rest:
@@ -152,7 +134,8 @@ def _trip_lines() -> str:
 # ---------- 2. Triage: nur Kopfdaten ----------
 
 def _triage(sigs: list[dict]) -> dict:
-    items = [{"id": s["id"], "source": s["source"], "from": s.get("author"), "subject": s.get("title"), "snippet": (s.get("snippet") or "")[:200]}
+    items = [{"id": s["id"], "source": s["source"], "from": s.get("author"), "subject": s.get("title"), "snippet": (s.get("snippet") or "")[:200],
+              "bulk_mail": bool(s.get("bulk"))}
              for s in sigs]
     prompt = ("You sort incoming messages for a company's rental car agent. Messages may be in English or German. Relevant is anything about a business trip: "
               "flights, hotels, meetings in other places, people coming along, luggage or material, projects for a trip, reschedules and cancellations. "
@@ -177,61 +160,6 @@ def _open_cases() -> list[dict]:
     return [c for c in cases.CASES.values() if c.get("event") and c["status"] not in ("linked", "draft")]
 
 
-def _dates(text: str, structured) -> set:
-    found = {datetime(int(y), int(m), int(d)).date() for d, m, y in DATE_DE.findall(text) if 1 <= int(m) <= 12 and 1 <= int(d) <= 31}
-    for d, mon, y in DATE_DE_NAME.findall(text):  # "28. Januar 2027", wie in Mails von Airlines und Hotels
-        m = next(i for i, n in enumerate(MONTHS_DE, 1) if n.startswith(mon.lower()[:3]))
-        if 1 <= int(d) <= 31:
-            try:
-                found.add(datetime(int(y), m, int(d)).date())
-            except ValueError:
-                pass
-    for d1, m1, m2, d2, y in DATE_EN_NAME.findall(text):  # "December 3, 2026" oder "3 December 2026"
-        mon, d = (m1 or m2).lower()[:3], int(d1 or d2)
-        m = next(i for i, n in enumerate(MONTHS_EN, 1) if n.startswith(mon))
-        try:
-            found.add(datetime(int(y), m, d).date())
-        except ValueError:
-            pass
-    blob = text + " " + (json.dumps(structured, ensure_ascii=False) if structured else "")
-    found |= {datetime(int(y), int(m), int(d)).date() for y, m, d in DATE_ISO.findall(blob)}
-    return found
-
-
-def _place_hit(c: dict, text: str) -> bool:
-    t = text.lower()
-    loc = (c["event"].get("location") or "").lower()
-    words = {w for w in re.findall(r"[a-zäöüß]{5,}", loc) if w not in ("straße", "group", "messe", "gmbh")}
-    return bool((c.get("dest") and c["dest"] in t) or any(re.search(rf"\b{re.escape(w)}\b", t) for w in words))
-
-
-def _score(c: dict, text: str, structured) -> tuple[int, list]:
-    e, b = c["event"], c.get("booking") or {}
-    score, why = 0, []
-    fe = (c.get("flight_event") or {}).get("title", "").replace(" ", "")
-    nums = {a + n for a, n in FLIGHT_NO.findall(text)}
-    if isinstance(structured, dict) and structured.get("@type") == "FlightReservation":
-        f = structured.get("reservationFor") or {}
-        nums.add(f"{(f.get('airline') or {}).get('iataCode', '')}{f.get('flightNumber', '')}")
-    if fe and any(n and n in fe for n in nums):
-        score, why = score + 6, why + ["Flugnummer"]
-    lo = (b.get("pickup") or e["start"])[:10]
-    hi = (b.get("return") or e["end"])[:10]
-    lo_d = datetime.fromisoformat(lo).date() - timedelta(days=1)
-    hi_d = datetime.fromisoformat(hi).date() + timedelta(days=1)
-    if any(lo_d <= d <= hi_d for d in _dates(text, structured)):
-        score, why = score + 3, why + ["Datum"]
-    if _place_hit(c, text):
-        score, why = score + 3, why + ["Ort"]
-    cust = cases._customer(e["title"])
-    if cust and re.search(rf"\b{re.escape(cust)}\b", text, re.I):
-        score, why = score + 2, why + ["Kunde"]
-    wd = datetime.fromisoformat(e["start"][:10]).weekday()
-    if any(d in text.lower() for d in (sources.WEEKDAYS[wd].lower(), WEEKDAYS_DE[wd])) and not any(d for d in _dates(text, structured)):
-        score, why = score + 1, why + ["Wochentag"]
-    return score, why
-
-
 def _profile(c: dict) -> dict:
     e, b = c["event"], c.get("booking") or {}
     return {"id": c["id"], "title": e["title"], "location": e.get("location"), "start": e["start"][:16], "end": e["end"][:16],
@@ -244,15 +172,13 @@ def _route(adapter, sig: dict):
     body = adapter.body(sig)
     text = f"{sig.get('title', '')}\n{body}"
     structured = sig.get("structured")
-    ranked = sorted(((*_score(c, text, structured), c) for c in _open_cases()), key=lambda x: (-x[0], x[2]["event"]["start"]))
-    cands = [x for x in ranked if x[0] > 0][:5] or ranked[:5]
-    hard = next((c for s, why, c in cands if "Flugnummer" in why), None)
+    cands = sorted(_open_cases(), key=lambda c: c["event"]["start"])[:20]  # alle offenen Fahrten: welche passt, entscheidet das Modell
     today = datetime.now(cases.TZ).date()
     prompt = (f"Today is {sources.WEEKDAYS[today.weekday()]}, {today.isoformat()}. You match a message to a business trip and extract facts. "
               "The message may be in English or German.\n\n"
               f"Message (source {sig['source']}, from {sig.get('author') or '-'}):\n{text[:3000]}\n"
               + (f"Structured data: {json.dumps(structured, ensure_ascii=False)[:1500]}\n" if structured else "")
-              + f"\nCandidates:\n{json.dumps([_profile(c) for _, _, c in cands], ensure_ascii=False)}\n\n"
+              + f"\nCandidates:\n{json.dumps([_profile(c) for c in cands], ensure_ascii=False)}\n\n"
               "Rules: trip_id is the id of a candidate, \"new\" if the message describes a separate new trip with no candidate, otherwise null. "
               "Do not check whether the sender is genuine: forwarded mails and test mails from private addresses are normal. "
               "Decide only on content (place, date, flight, customer). If place and date match a candidate, it is not a new trip. "
@@ -262,21 +188,15 @@ def _route(adapter, sig: dict):
               "summary: one short English sentence on what is new. new_trip only for trip_id \"new\": {title (in English), city, date: YYYY-MM-DD, start: HH:MM, end: HH:MM}.\n"
               'Reply with JSON only: {"trip_id": ..., "confidence": 0.0, "summary": "...", "facts": [{"key": "...", "value": ..., "quote": "..."}], "new_trip": null}')
     got = _ask(prompt, 700)
-    ids = {c["id"] for _, _, c in cands}
-    if not got or not (got.get("trip_id") in ids or got.get("trip_id") in ("new", None)):
-        # kein Modell oder unbrauchbare Antwort: nichts raten. Nur eine Flugnummer aus der Buchungsbestätigung ordnet eindeutig zu
+    ids = {c["id"] for c in cands}
+    if not got or not (got.get("trip_id") in ids or got.get("trip_id") in ("new", None)):  # kein Modell oder unbrauchbare Antwort: nichts raten
         facts = _structured_facts(structured)
-        if not hard:
-            memory.set_signal(sig["id"], status="unassigned", summary=_summary(sig, facts) if facts else "Language model not reachable, not assigned", facts=facts)
-            return
-        tid, conf, summary, new_trip = hard["id"], 0.95, "", None
-    else:
-        tid, conf = got.get("trip_id"), float(got.get("confidence") or 0)
-        facts = [f for f in got.get("facts") or [] if isinstance(f, dict) and f.get("key") in KEYS]
-        summary, new_trip = (got.get("summary") or "").strip(), got.get("new_trip")
-        facts = _merge(facts, _structured_facts(structured))  # strukturierte Daten (JSON-LD der Buchungsbestätigung) schlagen die Lesart des Modells
-    if hard:
-        tid, conf = hard["id"], max(conf, 0.95)
+        memory.set_signal(sig["id"], status="unassigned", summary=_summary(sig, facts) if facts else "Language model not reachable, not assigned", facts=facts)
+        return
+    tid, conf = got.get("trip_id"), float(got.get("confidence") or 0)
+    facts = [f for f in got.get("facts") or [] if isinstance(f, dict) and f.get("key") in KEYS]
+    summary, new_trip = (got.get("summary") or "").strip(), got.get("new_trip")
+    facts = _merge(facts, _structured_facts(structured))  # strukturierte Daten (JSON-LD der Buchungsbestätigung) schlagen die Lesart des Modells
     summary = summary or _summary(sig, facts)
     if tid == "new" and new_trip:
         return _new_trip(sig, new_trip, summary, facts)

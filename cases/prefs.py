@@ -1,6 +1,5 @@
 """Wie immer: Gewohnheiten der Reisenden merken, anwenden, vergessen."""
 
-import re
 import time
 import uuid
 import httpx
@@ -133,7 +132,7 @@ def tool_remember(c: dict, text: str, kind: str = "note", value=None, why: str =
             val = 3 if kind == "min_bags" else 5
     PREFS[:] = [x for x in PREFS if not ((x["kind"] == kind and kind != "note") or x["text"].lower() == text.lower())]  # eine Vorliebe je Art, die neue ersetzt die alte
     why = " ".join(str(why or "").split()).strip(" .")[:80]
-    p = {"id": uuid.uuid4().hex[:8], "text": text, "kind": kind, "value": val, "why": "" if any(w in text.lower() for w in re.findall(r"\w{5,}", why.lower())) else why,  # ein Grund, der nur die Vorliebe wiederholt, sagt nichts
+    p = {"id": uuid.uuid4().hex[:8], "text": text, "kind": kind, "value": val, "why": why,
          "from": c["event"]["title"], "case": c["id"], "at": time.time()}
     PREFS.append(p)
     _step(f"Remembered for all trips: {text}")

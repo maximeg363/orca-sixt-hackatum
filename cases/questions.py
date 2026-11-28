@@ -1,6 +1,5 @@
 """Fragen pro Fahrt: Mitfahrer und Gepäck, Projekt, Begründung. Antworten per Chip, Freitext liest das Modell (trip_details, answer_question)."""
 
-import re
 from zoneinfo import ZoneInfo
 
 from .config import EMP
@@ -8,13 +7,7 @@ from .config import EMP
 
 TZ = ZoneInfo("Europe/Berlin")
 TRIP_KEYS = ("passengers", "project", "reason")
-CUSTOMERS = re.compile(r"\b(audi|bmw|bosch|siemens(?: healthineers)?|zf|mercedes|daimler|porsche|vw|volkswagen|sap|allianz|continental|infineon|airbus|man|knorr-bremse)\b", re.I)
 _NUM = {"einem": 1, "einer": 1, "zwei": 2, "drei": 3, "vier": 4, "one": 1, "two": 2, "three": 3, "four": 4, "1": 1, "2": 2, "3": 3, "4": 4}
-
-
-def _customer(title: str) -> str | None:
-    m = CUSTOMERS.search(title or "")
-    return m.group(1).upper() if m and len(m.group(1)) <= 3 else m.group(1).title() if m else None
 
 
 def _pax_question(text: str = "Are you travelling alone?") -> dict:

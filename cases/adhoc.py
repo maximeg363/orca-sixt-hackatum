@@ -55,7 +55,8 @@ FIELDS_TEXT = (
     "depart (true if the time she gives is when she wants the car or leaves, e.g. 'car from 12' or 'Munich to Berlin from 12', and there is no meeting at the destination: "
     "then start is that pickup time), back (HH:MM, only if she says when she'll be back with the car, e.g. 'back around 4pm'), "
     "passengers (people in the car, counting her), bags (true for lots of luggage or equipment), purpose (short English title, only if she names an occasion, "
-    "e.g. 'Client meeting at Bosch'; a car wish is not an occasion), car_wish (brand, model or type she wants, e.g. 'Porsche' or 'estate'), "
+    "e.g. 'Client meeting at Bosch'; a car wish is not an occasion), car_wish (the car she wants in her words, e.g. 'a Porsche' or 'an estate'), "
+    "car_query (only brand and/or model of that wish, e.g. 'Porsche' or 'VW Golf', null for a pure type), car_group (type of that wish: one of " + ", ".join(trips.GROUPS) + " or null), "
     "electric (true: she wants to drive electric, false: explicitly not)")
 
 
@@ -88,10 +89,12 @@ def _clean(data: dict, now: datetime) -> dict:
     for k, lo, hi in (("days", 1, 14), ("passengers", 1, 9)):
         if isinstance(data.get(k), int) and lo <= data[k] <= hi:
             out[k] = data[k]
-    for k, n in (("dest", 40), ("pickup", 60), ("purpose", 60), ("car_wish", 40)):
+    for k, n in (("dest", 40), ("pickup", 60), ("purpose", 60), ("car_wish", 40), ("car_query", 40)):
         v = " ".join(str(data.get(k) or "").split())[:n]
         if v:
             out[k] = v.lower() if k == "dest" else v
+    if data.get("car_group") in trips.GROUPS:
+        out["car_group"] = data["car_group"]
     for k in ("bags", "depart"):
         if data.get(k) is True:
             out[k] = True
@@ -178,10 +181,11 @@ def adhoc_chat(c: dict, text: str) -> dict:
         if d.get("passengers") or d.get("bags"):
             n = int(d.get("passengers") or 2)
             c["trip_info"] = {"passengers": n, "bags": bool(d.get("bags")) or n >= 4}
-        if d.get("car_wish") or isinstance(d.get("electric"), bool):  # der Wunsch geht in den Vorschlag: _build löst ihn mit echten Angeboten ein (_apply_wish)
-            c["wish"] = {"car": d.get("car_wish") or "", "electric": d.get("electric")}
-        # Alles steht: eine Rückfrage des Modells passt jetzt nicht mehr, seine Sätze davor bleiben
-        mine = " ".join(s for s in re.split(r"(?<=[.!?])\s+", reply) if s and not s.endswith("?"))
+        if d.get("car_wish") or d.get("car_query") or d.get("car_group") or isinstance(d.get("electric"), bool):  # der Wunsch geht in den Vorschlag: _build löst ihn mit echten Angeboten ein (_apply_wish)
+            c["wish"] = {"car": d.get("car_wish") or d.get("car_query") or "", "query": d.get("car_query") or "", "group": d.get("car_group") or "",
+                         "electric": d.get("electric")}
+        # Alles steht: das Modell bestätigt mit complete=true ohne Rückfrage (so steht es im Prompt)
+        mine = reply
         c["messages"].append(_msg("agent", mine or f"All right: {got}. I'm building your suggestion now: finding a station, getting offers, checking the company rules."))
         if mine:
             c["messages"][-1]["by"] = "model"
@@ -199,9 +203,9 @@ def adhoc_chat(c: dict, text: str) -> dict:
 ADHOC_LIMIT = 12.0  # Sekunden für einen Gesprächszug, danach übernimmt der Gateway oder Orca meldet den Ausfall
 _NULL_STR, _NULL_INT, _NULL_BOOL = {"type": ["string", "null"]}, {"type": ["integer", "null"]}, {"type": ["boolean", "null"]}
 ADHOC_SCHEMA = {"type": "object", "additionalProperties": False,
-                "required": ["date", "start", "end", "days", "dest", "pickup", "depart", "back", "passengers", "bags", "purpose", "car_wish", "electric", "complete", "reply"],
+                "required": ["date", "start", "end", "days", "dest", "pickup", "depart", "back", "passengers", "bags", "purpose", "car_wish", "car_query", "car_group", "electric", "complete", "reply"],
                 "properties": {"date": _NULL_STR, "start": _NULL_STR, "end": _NULL_STR, "days": _NULL_INT, "dest": _NULL_STR, "pickup": _NULL_STR,
-                               "depart": _NULL_BOOL, "back": _NULL_STR,
+                               "depart": _NULL_BOOL, "back": _NULL_STR, "car_query": _NULL_STR, "car_group": _NULL_STR,
                                "passengers": _NULL_INT, "bags": _NULL_BOOL, "purpose": _NULL_STR, "car_wish": _NULL_STR, "electric": _NULL_BOOL,
                                "complete": {"type": "boolean"}, "reply": {"type": "string"}}}
 
@@ -310,12 +314,11 @@ def _adhoc_found(c: dict, text: str) -> tuple[dict | None, str]:
 
 
 def _apply_wish(c: dict):
-    """Löst den ausdrücklichen Autowunsch aus dem Gespräch mit echten Angeboten der Station ein (c['wish'] = {car, electric}): unter den passenden
-    zuerst eines innerhalb der Firmenregeln, sonst das günstigste. Ob es zu den Regeln passt, sagt danach trips.check über _finish."""
+    """Löst den ausdrücklichen Autowunsch aus dem Gespräch mit echten Angeboten der Station ein (c['wish'] = {car, query, group, electric},
+    query und group hat das Modell schon getrennt): unter den passenden zuerst eines innerhalb der Firmenregeln, sonst das günstigste.
+    Ob es zu den Regeln passt, sagt danach trips.check über _finish."""
     w, b = c["wish"], c["booking"]
-    car = (w.get("car") or "").lower()
-    group = next((g for k, g in CAR_KINDS if k in car), "")
-    words = " ".join(x for x in re.findall(r"[a-zäöüß0-9\-]+", car) if x not in CAR_FILLER and not any(k in x for k, _ in CAR_KINDS))
+    words, group = w.get("query") or "", w.get("group") or ""
     w["done"] = False
     if not (words or group or isinstance(w.get("electric"), bool)):
         return
@@ -340,5 +343,4 @@ from .finish import _finish  # noqa: E402
 from .tools import _search  # noqa: E402
 from .questions import TZ, _who  # noqa: E402
 from .prefs import _prefs_line  # noqa: E402
-from .counter_check import CAR_FILLER, CAR_KINDS  # noqa: E402
 from .llm import STATS, _grounded, _mind_failed, _mind_on, _mind_trouble, _tidy  # noqa: E402

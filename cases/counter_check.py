@@ -1,6 +1,5 @@
 """Schalter-Check: am Schalter angebotenes Auto oder Aufpreis prüfen."""
 
-import re
 import time
 import trips
 
@@ -14,51 +13,32 @@ from .tool_schema import TOOLS
 # trips.check, Antrieb, Spielraum nach der Freigabe), nie das Modell. Das angebotene Auto kommt aus den echten Angeboten der Station.
 
 
-CAR_KINDS = (("suv", "SUV"), ("kombi", "STATION_WAGON"), ("estate", "STATION_WAGON"), ("cabrio", "CONVERTIBLE"), ("convertible", "CONVERTIBLE"),
-             ("coup", "COUPE"), ("van", "VAN"), ("bus", "VAN"), ("limousine", "SEDAN"), ("sedan", "SEDAN"))
-CAR_FILLER = {"den", "dem", "der", "die", "das", "ein", "eine", "einen", "einem", "statt", "auto", "wagen", "und", "oder", "mit", "für", "fuer", "euro", "eur",
-              "aufpreis", "pro", "tag", "am", "schalter", "mir", "geben", "gibt", "bieten", "bietet", "darf", "ich", "es", "ist", "nicht", "da", "an", "upgrade",
-              "diesel", "benziner", "benzin", "verbrenner", "automatik", "elektro", "elektrisch", "suv", "kombi", "van", "bus", "cabrio", "limousine", "neuen", "anderen",
-              # englisch
-              "the", "a", "an", "instead", "of", "car", "and", "or", "with", "for", "per", "day", "at", "counter", "desk", "me", "they", "they're", "re",
-              "give", "giving", "offer", "offering", "offered", "can", "may", "it", "is", "not", "surcharge", "extra", "petrol", "gasoline", "automatic",
-              "electric", "estate", "convertible", "sedan", "new", "other", "getting", "are", "my", "booked", "i'm", "am", "should", "take", "this", "that"}
 _lowfirst = lambda s: s[:1].lower() + s[1:] if s[1:2].islower() else s  # noqa: E731  ("Über dem Budget" ja, "SUVs sind" nein)
 
 
-def _counter_find(c: dict, car: str) -> tuple[dict | None, bool, bool]:
-    """Das am Schalter genannte Auto in den echten Angeboten von SIXT: (Angebot, geraten, im Zeitraum der Buchung).
-    Erst nach dem Namen: im Zeitraum der Buchung, dann in den Angeboten derselben Station für andere Tage, dann an anderen Stationen
-    (Sitze, Koffer, Antrieb und Getriebe gelten unabhängig vom Tag). Sonst nach der Art (SUV, Kombi, elektrisch): das günstigste dieser Art, als Beispiel gekennzeichnet."""
+def _words(s: str) -> list[str]:
+    return [w.strip(".,;:!?()\"'") for w in (s or "").lower().replace("volkswagen", "vw").split() if w.strip(".,;:!?()\"'")]
+
+
+def _counter_find(c: dict, model: str, group: str = "", electric: bool | None = None) -> tuple[dict | None, bool, bool]:
+    """Das am Schalter angebotene Auto in den echten Angeboten von SIXT: (Angebot, geraten, im Zeitraum der Buchung).
+    Das Modell liefert Marke und Modell (model) und/oder die Art (group, electric). Erst nach dem Namen: im Zeitraum der Buchung, dann in
+    den Angeboten anderer Abfragen (Sitze, Koffer, Antrieb und Getriebe gelten unabhängig vom Tag). Sonst das günstigste dieser Art, als Beispiel."""
     b = c["booking"]
     cur = b["offer"]
-    # Was nach "statt" steht, ist das gebuchte Auto ("einen Kona statt dem Octavia"): es zählt nicht als Name des angebotenen
-    # englisch genauso: "a Kona instead of the Octavia"
-    raw = re.sub(r"(?i:\b(?:statt|instead of)\s+(?:(?:dem|den|der|des|einem|einen|meinem|meinen|the|my|a|an)\s+)?(?:gebuchten\s+|booked\s+)?)(?:[A-ZÄÖÜ0-9][\wäöüß\-]*\s*){1,3}", " ", car or "")
-    t = raw.lower().replace("volkswagen", "vw")
-    # klein geschrieben: der Teil vor "statt", und steht "statt" vorn, fällt das Wort danach weg
-    t = (re.split(r"\b(?:statt|instead of)\b", t, maxsplit=1)[0].strip()
-         or re.sub(r"\b(?:statt|instead of)\s+(?:(?:dem|den|der|des|einem|einen|meinem|meinen|the|my|a|an)\s+)?(?:gebuchten\s+|booked\s+)?[a-zäöüß0-9\-]+", " ", t))
     other = lambda o: o["title"] != cur["title"]  # noqa: E731
     here = [o for o in (_safe(lambda: offers_for(b, full=True)) or offers_for(b)) if other(o)]
     cached = sorted(_offers.items(), key=lambda kv: not kv[0].startswith(b["station"]["id"] + "|"))  # dieselbe Station zuerst
     elsewhere = [o for _, (_, lst) in cached for o in lst if other(o)]
-    own = set(re.findall(r"[a-zäöüß0-9]+", cur["title"].lower()))
-    words = [w for w in re.findall(r"[a-zäöüß0-9]+", t) if len(w) >= 2 and w not in CAR_FILLER and w not in own]
-
-    def score(o: dict) -> int:
-        title = o["title"].lower()
-        return sum(1 for w in words if re.search(rf"\b{re.escape(w)}\b", title))
-
-    for pool, slot in ((here, True), (elsewhere, False)):
-        best = max((score(o) for o in pool), default=0)
-        if best:
-            hits = [o for o in pool if score(o) == best]
-            named = [o for o in hits if all(w in words for w in re.findall(r"[a-zäöüß0-9]+", o["title"].lower()))]  # ganz genannt: "BMW 520", nicht "BMW 520 Touring"
-            hits = named or hits
-            return hits[0], len({o["title"] for o in hits}) > 1, slot
-    group = next((g for k, g in CAR_KINDS if k in t), "")
-    electric = True if re.search(r"elektr|e-?auto|stromer|electric|\bev\b", t) else False if re.search(r"diesel|benzin|verbrenner|petrol|gasoline|combustion", t) else None
+    words = _words(model)
+    if words:
+        for pool, slot in ((here, True), (elsewhere, False)):
+            score = {id(o): sum(1 for w in words if w in _words(o["title"])) for o in pool}
+            best = max(score.values(), default=0)
+            if best:
+                hits = [o for o in pool if score[id(o)] == best]
+                hits = [o for o in hits if set(_words(o["title"])) <= set(words)] or hits  # ganz genannt: "BMW 520", nicht "BMW 520 Touring"
+                return hits[0], len({o["title"] for o in hits}) > 1, slot
     if group or electric is not None:
         for pool, slot in ((here, True), (elsewhere, False)):
             hits = [o for o in pool if (not group or group in o["group"]) and (electric is None or o["electric"] == electric)]
@@ -67,7 +47,7 @@ def _counter_find(c: dict, car: str) -> tuple[dict | None, bool, bool]:
     return None, False, True
 
 
-def tool_counter(c: dict, car: str, per_day=None, total=None, reason: str = "") -> tuple[str, list]:
+def tool_counter(c: dict, car: str, per_day=None, total=None, reason: str = "", group: str = "", electric: bool | None = None) -> tuple[str, list]:
     """Schalter-Check: vergleicht das gebuchte Auto mit dem am Schalter angebotenen und fällt das Urteil aus Code-Regeln. Ändert nichts an der Buchung."""
     b = c["booking"]
     cur = b.get("offer")
@@ -82,7 +62,7 @@ def tool_counter(c: dict, car: str, per_day=None, total=None, reason: str = "") 
     need_seats, need_bags = max(want["seats"], 1), want["bags"]
     booked = c["status"] in ("pending", "approved")
     nr = (c.get("approval") or {}).get("reservation") if booked else None
-    off, guess, slot = _counter_find(c, car)
+    off, guess, slot = _counter_find(c, car, group, electric)
     if not off:
         chk = trips.check({**cur, "price_day": new_day}, G)
         money = "" if not up_day else (f" With a {eur(up_day)} surcharge the daily price would be {eur(new_day)}: "
@@ -234,21 +214,16 @@ TOOLS.append(
      "take the verdict from the result in one short sentence. Changes nothing in the booking, she decides afterwards with the buttons under the comparison. "
      "Don't pick another car yourself afterwards.",
      "parameters": {"type": "object", "properties": {
-         "car": {"type": "string", "description": "The offered car as she calls it: model ('Hyundai Kona') or type ('diesel SUV', 'estate', 'electric car')"},
+         "car": {"type": "string", "description": "Brand and model of the OFFERED car only, e.g. 'Hyundai Kona' (never the booked one). Empty if she only names a type"},
+         "group": {"type": "string", "enum": list(trips.GROUPS), "description": "Vehicle type of the offered car, if she names one (diesel SUV = SUV, estate = STATION_WAGON)"},
+         "electric": {"type": "boolean", "description": "true if the offered car is electric, false if she says diesel or petrol, leave out if unknown"},
          "surcharge_per_day": {"type": "number", "description": "Surcharge per day in euros, if mentioned"},
          "surcharge_total": {"type": "number", "description": "Surcharge for the whole rental in euros, if she puts it that way"},
-         "reason": {"type": "string", "description": "Only if she herself says why the car should be swapped: her words, add nothing. Otherwise leave out."}},
-         "required": ["car"]}})
+         "reason": {"type": "string", "description": "Only if she herself says why the car should be swapped: her words, add nothing. Otherwise leave out."}}}})
 
 
-def _own_words(c: dict, reason: str) -> str:
-    """Der Grund für den Chef zählt nur, wenn er aus ihrer letzten Nachricht stammt: ein vom Modell ergänzter Grund fällt weg."""
-    said = next((m["text"].lower() for m in reversed(c["messages"]) if m["role"] == "user"), "")
-    words = re.findall(r"[a-zäöüß]{5,}", reason.lower())
-    return reason if words and any(w in said for w in words) else ""
-
-
-MORE_TOOLS["counter_check"] = lambda c, a: tool_counter(c, str(a.get("car") or ""), a.get("surcharge_per_day"), a.get("surcharge_total"), _own_words(c, str(a.get("reason") or "")))
+MORE_TOOLS["counter_check"] = lambda c, a: tool_counter(c, str(a.get("car") or ""), a.get("surcharge_per_day"), a.get("surcharge_total"), str(a.get("reason") or ""),
+                                                       a.get("group") if a.get("group") in trips.GROUPS else "", a.get("electric") if isinstance(a.get("electric"), bool) else None)
 MORE_ACTS["counter_keep"] = _act_counter_keep
 MORE_ACTS["counter_take"] = _act_counter_take
 STEP_LABELS["counter_check"] = "Checking the counter offer against your booking"
