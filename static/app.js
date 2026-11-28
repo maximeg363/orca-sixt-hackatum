@@ -2185,7 +2185,7 @@ function mandateHtml(m) {
       </div>
       <p class="mandate-note" id="mandate-note" role="status"></p>
     </div>
-    <p class="w-note">Der Pegel startet bei null: Orca kennt noch keine Buchungshistorie eurer Firma und zählt, was es seit dem Start selbst gebucht hat. Die Beträge der anstehenden Fahrten sind echte Preise vom SIXT-Testserver.</p>
+    <p class="w-note"><span>Die Beträge der anstehenden Fahrten sind echte Preise vom SIXT-Testserver, keine Marktpreise.</span></p>
   </section>`;
 }
 
@@ -2205,9 +2205,9 @@ function paintMandate() {
   meter.setAttribute('aria-valuenow', m.used);
   meter.setAttribute('aria-valuetext', `${money(m.used)} von ${money(m.per_month)}`);
   meter.style.setProperty('--fill', m.per_month > 0 ? Math.min(1, m.used / m.per_month).toFixed(4) : 0);
-  $('mandate-sub').textContent = m.booked_by_orca
+  $('mandate-sub').textContent = `${m.booked_by_orca
     ? `${plural(m.booked_by_orca, 'Fahrt', 'Fahrten')} hat Orca im Rahmen der Vollmacht gebucht.`
-    : 'Noch keine Fahrt über die Vollmacht gebucht.';
+    : 'Noch keine Fahrt über die Vollmacht gebucht.'} Der Pegel startet bei null, weil Orca noch keine Buchungshistorie eurer Firma kennt.`;
   $('mandate-note').textContent = mandate.note;
   document.querySelectorAll('#mandate [data-cap]').forEach((n) => {
     if (n !== document.activeElement) n.value = m[n.dataset.cap];

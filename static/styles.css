@@ -1146,7 +1146,7 @@ button { font: inherit; color: inherit; }
 .limit-mirror b { color: var(--ink); }
 .limit-then { display: block; }
 .limit-mirror.is-loading { opacity: .5; }
-.limit-foot { flex: 1 1 100%; margin-top: -4px; color: var(--ink-3); font-size: 13px; line-height: 1.45; }
+.limit-foot { flex: 1 1 100%; max-width: 78ch; margin-top: -4px; color: var(--ink-3); font-size: 13px; line-height: 1.45; }
 .limit-mirror:empty, .limit-foot:empty { display: none; }
 
 /* ---------- Vollmacht mit Deckel (Einstellungen, bei den Firmenregeln der ganzen Firma) ---------- */
@@ -1178,7 +1178,8 @@ button { font: inherit; color: inherit; }
 .mandate-level-num b { margin-right: 3px; color: var(--ink); font-family: var(--display); font-weight: 900; font-stretch: condensed; font-size: 24px; line-height: 1; letter-spacing: .012em; }
 .meter { position: relative; height: 8px; overflow: hidden; border-radius: var(--pill); background: var(--line); }
 .meter i { position: absolute; inset: 0; border-radius: var(--pill); background: var(--ink); transform: translateX(calc((var(--fill, 0) - 1) * 100%)); transition: transform .6s var(--out); }
-.mandate-level-sub { color: var(--ink-3); font-size: 13px; line-height: 1.45; }
+.mandate-level-sub { max-width: 78ch; color: var(--ink-3); font-size: 13px; line-height: 1.45; text-wrap: pretty; }
+.mandate .w-note span { display: block; max-width: 78ch; }
 .mandate-note { margin-top: 8px; font-size: 15px; font-weight: 700; line-height: 1.4; }
 .mandate-note:empty { display: none; }
 /* Stand der Vollmacht im Kopf der Chef-Ansicht: führt zu den Firmenregeln */
