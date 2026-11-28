@@ -54,6 +54,10 @@ Strikte Trennung in drei Schichten. Die UI kann komplett neu gestaltet werden (z
   - `POST /api/cases/{id}/messages`: `{ text }` (Chat) oder `{ action: {type, ...}, label }` (Chip/Widget, z. B. `select_offer`, `checkout`). Antwort: aktualisierter Case.
   - `POST /api/cases/{id}/retry`, `GET /api/approvals`, `POST /api/approvals/{id}` mit `{ decision: approve|decline, comment }`, `POST /api/demo/reset`.
   - Rolle per URL: `?role=markus` (Freigeber), sonst Lena.
+- **Firmenregeln (Chef, `rules.py`):** Regeln gelten für `company` oder eine Person aus `demo/company.json` (`team`), persönliche Regeln gehen vor. Arten: `max_price_per_day` (Zahl), `electric` (`allow|forbid|only`), `exclude_group` (`SUV|CONVERTIBLE|COUPE|VAN|STATION_WAGON|SEDAN`), `note` (Hinweis, nicht automatisch geprüft). Geprüft wird nur im Code (`trips.check`), `cases.G` ist ein lebendes Dict und wird bei Änderungen in place aktualisiert. Danach prüft `cases.recheck` offene Fahrten neu und schreibt bei geändertem Status eine Agenten-Nachricht in den Chat.
+  - `GET /api/rules`, `POST /api/rules` mit `{scope, kind, value}` oder `{scope, text}` (Satz in eigenen Worten), `POST /api/rules/pdf?scope=..&name=..` (PDF als Rohdaten, `pypdf`), `DELETE /api/rules/{id}`.
+  - Text und PDF: mit `LLM_GW_API_KEY` über den SIXT-Gateway, sonst Regel-Parser (Budget, E-Auto, Fahrzeuggruppen, Rest als Hinweis). Demo-PDF: `demo/reiserichtlinie.pdf`.
+  - UI: Chef-Ansicht, Reiter „Firmenregeln“ (`?role=markus&view=rules`), links Firma und Team, rechts Regeln der Person, „Das gilt insgesamt“, Hinzufügen per Budget, Chips, Satz oder PDF.
 - **Abholort-Logik:** Flug am selben Tag vor dem Termin: Flughafen-Station am Zielort. Sonst Station am Firmenstandort (`home_branch_query`). Der MCP findet Stationen nur über Stadtnamen, nicht über Adressen.
 - **Demo-Modus:** `MOCK_CALENDAR=1` in `.env` liefert `demo/calendar.json` (Termine relativ zu heute, mit echten Adressen) über denselben Vertrag. So können Inbox und Autovorschlag gebaut werden, bevor der Google-Sync steht.
 - `GET /auth/google`: startet den Google-Login, kommt auf `/` zurück, bei Fehler `/?error=<code>` (`setup` = Credentials fehlen)

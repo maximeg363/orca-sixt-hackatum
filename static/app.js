@@ -1,6 +1,7 @@
 // UI-Schicht: Fahrten (links), Buchungs-Chat (Mitte), Buchung (rechts) und die Freigaben für den Chef.
 // Daten kommen aus api.js, Aussehen aus styles.css. Keine fetch-Aufrufe hier.
-import { loadCases, loadCase, sendMessage, sendAction, checkout, retryCase, loadApprovals, decide, authError, initialRole } from './api.js';
+import { loadCases, loadCase, sendMessage, sendAction, checkout, retryCase, loadApprovals, decide, authError, initialRole,
+  loadRules, addRule, addRuleText, deleteRule, uploadRulesPdf } from './api.js';
 
 const $ = (id) => document.getElementById(id);
 const fmtDay = new Intl.DateTimeFormat('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -41,6 +42,7 @@ const errorText = {
 const state = {
   role: initialRole(), cases: [], employee: null, selected: null, detail: null, busy: false,
   seen: new Set(), shown: null, approvalsKey: '',
+  bossView: new URLSearchParams(location.search).get('view') === 'rules' ? 'rules' : 'approvals', rules: null, person: 'company', fresh: new Set(), ruleNote: '',
 };
 
 // ---------- Schiene: Fahrten ----------
@@ -360,7 +362,8 @@ function renderApprovals(data) {
   state.approvalsKey = key;
   const open = data.approvals.filter((d) => d.status === 'pending');
   const done = data.approvals.filter((d) => d.status !== 'pending');
-  $('approvals-lede').textContent = open.length ? `${open.length === 1 ? 'Eine Buchung wartet' : `${open.length} Buchungen warten`} auf dich. Limit laut Firmenregel: ${data.guidelines.max_price_per_day} € pro Tag.` : 'Gerade wartet nichts auf dich.';
+  const limit = data.guidelines.max_price_per_day ? ` Limit laut Firmenregel: ${data.guidelines.max_price_per_day} € pro Tag.` : '';
+  if (state.bossView === 'approvals') $('approvals-lede').textContent = open.length ? `${open.length === 1 ? 'Eine Buchung wartet' : `${open.length} Buchungen warten`} auf dich.${limit}` : 'Gerade wartet nichts auf dich.';
   $('approval-list').innerHTML = (open.length || done.length)
     ? [...open, ...done].map(approvalCard).join('')
     : '<div class="empty">Sobald jemand aus deinem Team bucht, erscheint die Anfrage hier.</div>';
@@ -377,6 +380,164 @@ $('approval-list').addEventListener('click', async (ev) => {
   renderApprovals(await loadApprovals());
 });
 
+// ---------- Firmenregeln (Chef) ----------
+
+const KIND_ICON = { max_price_per_day: () => I.tag(16), electric: () => I.bolt(16), exclude_group: () => I.car(16), note: () => I.alert(16) };
+const SOURCE = { pdf: 'Aus PDF', text: 'Aus Satz', manual: 'Einzeln', start: 'Standard' };
+const QUICK = [
+  ['electric', 'forbid', 'Keine E-Autos'], ['electric', 'only', 'Nur E-Autos'], ['electric', 'allow', 'E-Autos erlaubt'],
+  ['exclude_group', 'SUV', 'Keine SUVs'], ['exclude_group', 'CONVERTIBLE', 'Keine Cabrios'], ['exclude_group', 'COUPE', 'Keine Coupés'], ['exclude_group', 'VAN', 'Keine Transporter'],
+];
+
+function renderPeople() {
+  const d = state.rules;
+  $('people').innerHTML = d.people.map((p) => `<button type="button" class="person" data-person="${esc(p.id)}" aria-current="${p.id === state.person}">
+      <span class="person-ico">${p.id === 'company' ? I.tag(16) : esc(p.name.split(' ').map((w) => w[0]).join(''))}</span>
+      <span><span class="row-title">${esc(p.name)}</span><br><span class="row-sub">${esc(p.role)}</span></span>
+      <span class="person-count num">${p.count || ''}</span>
+    </button>`).join('');
+}
+
+function renderRulesMain() {
+  const d = state.rules;
+  const p = d.people.find((x) => x.id === state.person);
+  const own = d.rules.filter((r) => r.scope === state.person);
+  const isCompany = state.person === 'company';
+  const budget = own.find((r) => r.kind === 'max_price_per_day');
+  const list = own.length
+    ? `<ul class="rule-rows">${own.map((r) => `<li class="rule-row${state.fresh.has(r.id) ? ' is-changed' : ''}"><span class="row-ico">${KIND_ICON[r.kind]()}</span><span><span class="rule-text">${esc(r.text)}</span>${r.kind === 'note' ? '<br><span class="row-sub">Hinweis für Orca, wird nicht automatisch geprüft</span>' : ''}</span><span class="rule-source">${esc(SOURCE[r.source] || '')}</span><button type="button" class="rule-del" data-del="${esc(r.id)}" aria-label="Regel entfernen: ${esc(r.text)}">${I.x(14)}</button></li>`).join('')}</ul>`
+    : `<p class="rules-empty">${isCompany ? 'Noch keine Firmenregeln. Lade eure Reiserichtlinie hoch oder lege die erste Regel an.' : `Für ${esc(p.name.split(' ')[0])} gelten nur die Firmenregeln. Lege hier fest, was nur für ${esc(p.name.split(' ')[0])} anders ist.`}</p>`;
+  const eff = isCompany ? '' : `<div class="widget rules-card"><div class="w-head"><span class="w-title">Das gilt für ${esc(p.name.split(' ')[0])} insgesamt</span></div><ul class="rule-list">${d.effective[state.person].map((l) => `<li>${I.check(16)}<span>${esc(l)}</span></li>`).join('')}</ul><p class="w-note">Firmenregeln plus persönliche Regeln. Persönliche Regeln gehen vor.</p></div>`;
+  $('rules-main').innerHTML = `
+    <header class="rules-head"><h2>${esc(p.name)}</h2><p class="row-sub">${isCompany ? `Gilt für alle bei ${esc(d.company)}` : `${esc(p.role)} · persönliche Regeln`}</p></header>
+    <div class="widget rules-card"><div class="w-head"><span class="w-title">${isCompany ? 'Firmenregeln' : 'Persönliche Regeln'}</span><span class="row-sub num">${own.length}</span></div>${list}</div>
+    ${eff}
+    <div class="widget rules-card">
+      <div class="w-head"><span class="w-title">Regel hinzufügen</span></div>
+      <div class="w-body add-rule">
+        <form class="budget-form" id="budget-form">
+          <label for="budget">Budget pro Tag</label>
+          <span class="budget-input"><input id="budget" type="number" min="10" max="2000" step="5" inputmode="numeric" placeholder="90" value="${budget ? esc(budget.value) : ''}"><span>€</span></span>
+          <button type="submit" class="btn btn-line">${budget ? 'Ändern' : 'Setzen'}</button>
+        </form>
+        <div class="chips">${QUICK.map(([k, v, label]) => `<button type="button" class="chip" data-quick="${k}|${v}">${label}</button>`).join('')}</div>
+        <form class="rule-text-form" id="rule-text-form">
+          <label for="rule-text">In eigenen Worten</label>
+          <textarea id="rule-text" rows="2" placeholder="Zum Beispiel: Höchstens 70 € pro Tag, keine SUVs, Kombis nur bei Messen"></textarea>
+          <button type="submit" class="btn btn-line">Übernehmen</button>
+        </form>
+        <label class="drop" id="drop" for="pdf">
+          ${I.cal(20)}
+          <span><b>Reiserichtlinie als PDF hochladen</b><br><span class="row-sub">Orca liest die Mietwagen-Regeln heraus und übernimmt sie ${isCompany ? 'für die ganze Firma' : `für ${esc(p.name.split(' ')[0])}`}. Datei hierher ziehen oder klicken.</span></span>
+          <input id="pdf" type="file" accept="application/pdf,.pdf" class="sr-only">
+        </label>
+        <p class="rule-feedback" id="rule-feedback" role="status">${esc(state.ruleNote)}</p>
+      </div>
+    </div>`;
+}
+
+function renderRules() {
+  if (!state.rules) return;
+  const n = state.rules.rules.length;
+  $('approvals-lede').textContent = `${n === 1 ? 'Eine Regel' : `${n} Regeln`} aktiv. Orca prüft jede Buchung dagegen, Abweichungen landen bei dir zur Freigabe.`;
+  renderPeople();
+  renderRulesMain();
+}
+
+async function ruleAction(call, describe) {
+  const fb = $('rule-feedback');
+  if (fb) fb.textContent = 'Wird übernommen …';
+  try {
+    const before = new Set(state.rules.rules.map((r) => r.id));
+    const res = await call();
+    state.rules = res;
+    state.fresh = new Set(res.rules.filter((r) => !before.has(r.id)).map((r) => r.id));
+    state.ruleNote = describe(res);
+  } catch (err) {
+    state.ruleNote = err.message;
+  }
+  renderRules();
+}
+
+const addedText = (res, from) => {
+  const n = res.added?.length || 0;
+  if (!n) return `In ${from} habe ich keine neue Mietwagen-Regel gefunden.`;
+  return `${n === 1 ? 'Eine Regel' : `${n} Regeln`} aus ${from} übernommen${res.how === 'llm' ? ', erkannt von Orca' : ''}. Offene Fahrten werden sofort neu geprüft.`;
+};
+
+$('people').addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-person]');
+  if (!b) return;
+  state.person = b.dataset.person;
+  state.fresh = new Set();
+  state.ruleNote = '';
+  renderRules();
+});
+
+$('rules-main').addEventListener('click', (ev) => {
+  const del = ev.target.closest('[data-del]');
+  if (del) return ruleAction(() => deleteRule(del.dataset.del), () => 'Regel entfernt.');
+  const q = ev.target.closest('[data-quick]');
+  if (q) {
+    const [kind, value] = q.dataset.quick.split('|');
+    ruleAction(() => addRule(state.person, kind, value), () => `${q.textContent} gilt jetzt.`);
+  }
+});
+
+$('rules-main').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  if (ev.target.id === 'budget-form') {
+    const v = $('budget').value;
+    if (v) ruleAction(() => addRule(state.person, 'max_price_per_day', Number(v)), () => `Budget auf ${v} € pro Tag gesetzt.`);
+  }
+  if (ev.target.id === 'rule-text-form') {
+    const t = $('rule-text').value.trim();
+    if (t) ruleAction(() => addRuleText(state.person, t), (res) => addedText(res, 'deinem Satz'));
+  }
+});
+
+function uploadPdf(file) {
+  if (!file) return;
+  ruleAction(() => uploadRulesPdf(state.person, file), (res) => addedText(res, file.name));
+}
+$('rules-main').addEventListener('change', (ev) => {
+  if (ev.target.id === 'pdf') uploadPdf(ev.target.files[0]);
+});
+$('rules-main').addEventListener('dragover', (ev) => {
+  if (!ev.target.closest('#drop')) return;
+  ev.preventDefault();
+  $('drop').classList.add('is-over');
+});
+$('rules-main').addEventListener('dragleave', (ev) => {
+  if (ev.target.closest('#drop')) $('drop').classList.remove('is-over');
+});
+$('rules-main').addEventListener('drop', (ev) => {
+  if (!ev.target.closest('#drop')) return;
+  ev.preventDefault();
+  uploadPdf(ev.dataTransfer.files[0]);
+});
+
+async function setBossView(view) {
+  state.bossView = view;
+  document.querySelectorAll('#boss-nav button').forEach((b) => b.setAttribute('aria-selected', b.dataset.view === view));
+  $('boss-title').textContent = view === 'rules' ? 'Firmenregeln' : 'Freigaben';
+  $('approval-list').hidden = view !== 'approvals';
+  $('rules-view').hidden = view !== 'rules';
+  const q = view === 'rules' ? '?role=markus&view=rules' : '?role=markus';
+  history.replaceState(null, '', `${location.pathname}${q}${location.hash}`);
+  if (view === 'rules') {
+    state.rules = await loadRules();
+    renderRules();
+  } else {
+    state.approvalsKey = '';
+    tick();
+  }
+}
+$('boss-nav').addEventListener('click', (ev) => {
+  const b = ev.target.closest('button');
+  if (b) setBossView(b.dataset.view);
+});
+
 // ---------- Rollen und Start ----------
 
 function setRole(role) {
@@ -386,7 +547,8 @@ function setRole(role) {
   $('approvals').hidden = role !== 'markus';
   const q = role === 'markus' ? '?role=markus' : '';
   history.replaceState(null, '', `${location.pathname}${q}${location.hash}`);
-  tick();
+  if (role === 'markus') setBossView(state.bossView);
+  else tick();
 }
 $('roles').addEventListener('click', (ev) => {
   const b = ev.target.closest('button');
@@ -396,8 +558,7 @@ $('roles').addEventListener('click', (ev) => {
 async function tick() {
   try {
     if (state.role === 'markus') {
-      state.approvalsKey = state.approvalsKey || '';
-      renderApprovals(await loadApprovals());
+      if (state.bossView === 'approvals') renderApprovals(await loadApprovals());
       return;
     }
     const data = await loadCases();

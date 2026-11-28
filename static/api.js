@@ -65,6 +65,16 @@ export const decide = (id, decision, comment) => post(`/api/approvals/${encodeUR
 
 export const resetDemo = () => post('/api/demo/reset');
 
+// ---------- Firmenregeln (Chef) ----------
+// Antwort jeweils: { company, approver, people: [{id, name, role, count}], rules: [{id, scope, kind, value, text, source}],
+//   effective: {personId: [Zeile]}, groups, parser: 'llm' | 'regeln' }, nach dem Hinzufügen zusätzlich added und how.
+export const loadRules = () => json('/api/rules');
+export const addRule = (scope, kind, value) => post('/api/rules', { scope, kind, value });
+export const addRuleText = (scope, text) => post('/api/rules', { scope, text });
+export const deleteRule = (id) => json(`/api/rules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export const uploadRulesPdf = (scope, file) => json(`/api/rules/pdf?scope=${encodeURIComponent(scope)}&name=${encodeURIComponent(file.name)}`,
+  { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: file });
+
 // Welche Status brauchen noch etwas von der Reisenden?
 export const isActive = (c) => c.status === 'open' || c.status === 'declined';
 

@@ -79,10 +79,18 @@
 
 <main class="approvals" id="approvals" hidden>
   <div class="approvals-head">
-    <h1>Freigaben</h1>
+    <div class="subnav" id="boss-nav" role="tablist" aria-label="Bereich wählen">
+      <button type="button" role="tab" data-view="approvals" aria-selected="true">Freigaben</button>
+      <button type="button" role="tab" data-view="rules" aria-selected="false">Firmenregeln</button>
+    </div>
+    <h1 id="boss-title">Freigaben</h1>
     <p class="lede" id="approvals-lede"></p>
   </div>
   <div id="approval-list"></div>
+  <section class="rules-view" id="rules-view" aria-label="Firmenregeln" hidden>
+    <nav class="people" id="people" aria-label="Für wen gilt die Regel"></nav>
+    <div class="rules-main" id="rules-main"></div>
+  </section>
 </main>
 
 <script type="module" src="/static/app.js"></script>
