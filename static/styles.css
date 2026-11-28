@@ -1849,13 +1849,14 @@ button { font: inherit; color: inherit; }
 }
 
 /* Stand je Fahrt (caseState): vier Zustände, alle Kacheln auf demselben dunklen Grund. Die Farbe sitzt im Status-Etikett und in einer feinen Kante
-   (die Kante trägt den Stand auch in der eingeklappten Schiene). todo: du bist dran (Orange, die eine Aktionsfarbe), waiting: Freigabe läuft (grau),
+   (die Kante trägt den Stand auch in der eingeklappten Schiene). todo: du bist dran (blasses Orange, bewusst leiser als Rot und Grün), waiting: Freigabe läuft (grau),
    booked: Auto sicher (grün), declined: abgelehnt (rot). Die gewählte Fahrt bleibt weiß, mit Rand in der Zustandsfarbe. */
 .case[data-state] { box-shadow: inset 0 0 0 1.5px var(--state-line); }
-.case[data-state="todo"] { --state-line: rgb(255 95 0 / .55); --tag-bg: var(--orange); --tag-ink: var(--black); --state-strong: var(--orange); }
+.case[data-state="todo"] { --state-line: rgb(255 154 87 / .28); --tag-bg: rgb(255 154 87 / .14); --tag-ink: var(--orange-on-black); --state-strong: rgb(255 95 0 / .55); }
+.case[data-state="todo"][aria-current="true"] { --tag-bg: var(--orange-soft); --tag-ink: var(--orange-ink); }
 .case[data-state="waiting"] { --state-line: rgb(255 255 255 / .1); --tag-bg: rgb(255 255 255 / .1); --tag-ink: var(--on-black); --state-strong: var(--ink-3); }
-.case[data-state="booked"] { --state-line: rgb(127 224 180 / .32); --tag-bg: rgb(127 224 180 / .15); --tag-ink: var(--ok-on-black); --state-strong: var(--ok); }
-.case[data-state="declined"] { --state-line: rgb(244 72 104 / .6); --tag-bg: rgb(255 180 171 / .15); --tag-ink: var(--danger-on-black); --state-strong: var(--danger); }
+.case[data-state="booked"] { --state-line: rgb(127 224 180 / .45); --tag-bg: rgb(127 224 180 / .15); --tag-ink: var(--ok-on-black); --state-strong: var(--ok); }
+.case[data-state="declined"] { --state-line: rgb(255 80 80 / .55); --tag-bg: rgb(255 180 171 / .15); --tag-ink: var(--danger-on-black); --state-strong: var(--danger); }
 .case[data-state] .case-line > .tag { padding: 3px 9px 3px 8px; border-radius: var(--pill); background: var(--tag-bg); color: var(--tag-ink); }
 .case[data-state] .case-line > .tag i, .case[data-state] .case-line > .tag-alert i::after { background: currentColor; }
 .case[data-state][aria-current="true"] { box-shadow: inset 0 0 0 3px var(--state-strong), 0 10px 28px rgb(0 0 0 / .4); }
