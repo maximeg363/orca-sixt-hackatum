@@ -1,0 +1,11 @@
+.env
+__pycache__/
+.venv/
+.DS_Store
+.playwright-mcp/
+.claude/settings.local.json
+.impeccable/hook.cache.json
+.impeccable/questions/
+SIXT Challenge - B2B-Analyse Mietwagen-1.pdf
+.impeccable/review/
+.impeccable/mocks/
