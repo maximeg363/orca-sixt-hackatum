@@ -1016,9 +1016,9 @@ def _offers_widget(c: dict, offers: list[dict], title: str) -> dict:
             "offers": [{**o, "delta": round(o["price_total"] - base, 2)} for o in offers[:6]]}
 
 
-def _search(c: dict, query: str = "", electric: bool | None = None, min_seats: int = 0, group: str = "", sort: str = "price") -> list[dict]:
+def _search(c: dict, query: str = "", electric: bool | None = None, min_seats: int = 0, group: str = "", sort: str = "price", full: bool = False) -> list[dict]:
     b = c["booking"]
-    need_full = bool(query or group or min_seats > 5 or sort == "premium")
+    need_full = bool(full or query or group or min_seats > 5 or sort == "premium")
     pool = (_safe(lambda: offers_for(b, full=True)) if need_full else None) or offers_for(b)
     words = [w for w in re.findall(r"[a-zäöüß0-9.\-]+", query.lower()) if len(w) >= 2]
     out = []
@@ -1036,6 +1036,67 @@ def _search(c: dict, query: str = "", electric: bool | None = None, min_seats: i
     if sort == "premium":
         out.sort(key=lambda o: -o["price_total"])
     return out
+
+
+NEED_LIMIT = float(os.environ.get("ORCA_NEED_LIMIT", "8"))  # Sekunden für den internen Abgleich "welches Auto passt zum Wunsch"
+
+
+def _car_line(o: dict) -> str:
+    return (f"{o['id']} | {o['title']} | ACRISS {o.get('acriss', '')} | Gruppe {o.get('group') or '-'} | {o.get('passengers') or '?'} Sitze | "
+            f"{o.get('bags') or '?'} Koffer | {o.get('transmission') or '-'} | {'elektrisch' if o.get('electric') else 'Verbrenner'} | "
+            f"{o['price_day']} €/Tag | {'im Budget' if o.get('compliant') else 'über den Regeln'}")
+
+
+def _rank_by_need(c: dict, found: list[dict], need: str) -> list[dict] | None:
+    """Interner Modellaufruf: welche der echten Angebote erfüllen einen relativen Wunsch ("größer", "mehr Platz", "sportlicher")
+    gemessen am Auto, das gerade in der Buchung ist? Liefert nur passende Autos, das beste zuerst. None ohne Modell oder bei Fehler
+    (dann gilt die Regel-Variante). Das Modell wählt nur aus der Liste, über die Firmenregeln entscheidet weiter trips.check."""
+    if MOCK_LLM or not need or not found:
+        return None
+    use_claude = bool(_claude) and time.time() > _pause["claude_until"]
+    if not use_claude and not LLM_KEY:
+        return None
+    cur = c["booking"].get("offer") or {}
+    pool = sorted(found, key=lambda o: (not o.get("compliant"), o["price_total"]))[:60]
+    prompt = ("Du hilfst bei der Auswahl eines Mietwagens. Wunsch der Reisenden: " + need + "\n"
+              "Auto, das gerade in der Buchung ist: " + (_car_line(cur) if cur else "(keins)") + "\n\n"
+              "Verfügbare Angebote (offer_id | Modell | ACRISS | Gruppe | Sitze | Koffer | Getriebe | Antrieb | Preis | Regeln):\n"
+              + "\n".join(_car_line(o) for o in pool) + "\n\n"
+              "Wähle nur Autos, die den Wunsch im Vergleich zum Auto in der Buchung wirklich erfüllen. Bei 'größer' oder 'mehr Platz' heißt das: "
+              "spürbar mehr Innenraum oder Kofferraum (höhere Fahrzeugklasse laut ACRISS, Kombi, SUV oder Van, mehr Sitze oder Koffer), nie ein Kleinwagen "
+              "und nie weniger Sitze oder Koffer als jetzt. Nutze dein Wissen über die Modelle, nicht nur die Zahlen. "
+              "Sortiere: beste Erfüllung des Wunsches zuerst, bei ähnlicher Größe Autos im Budget und günstigere zuerst. Höchstens 6.\n"
+              'Antworte nur mit JSON: {"ids": ["offer_id", ...], "why": "ein kurzer Satz, warum das erste am besten passt"}')
+    try:
+        if use_claude:
+            r = _claude.with_options(timeout=NEED_LIMIT, max_retries=0).messages.create(
+                model=CLAUDE_MODEL, max_tokens=400, messages=[{"role": "user", "content": prompt}], thinking={"type": "disabled"})
+            raw = "".join(getattr(x, "text", "") for x in r.content)
+        else:
+            r = httpx.post(f"{LLM_BASE}/chat/completions", timeout=NEED_LIMIT, headers={"Authorization": f"Bearer {LLM_KEY}"},
+                           json={"model": LLM_MODEL, "messages": [{"role": "user", "content": prompt}], "max_tokens": 400, "temperature": 0})
+            r.raise_for_status()
+            raw = r.json()["choices"][0]["message"]["content"]
+        data = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
+    except Exception as err:
+        print(f"[cases] Wunsch-Abgleich: {type(err).__name__}: {str(err)[:160]}")
+        return None
+    by_id = {o["id"]: o for o in pool}
+    out = [by_id[i] for i in dict.fromkeys(str(x) for x in data.get("ids") or []) if i in by_id]
+    if out:
+        c["_need_why"] = str(data.get("why") or "")[:200]
+    return out
+
+
+def _bigger_rule(c: dict, found: list[dict]) -> list[dict]:
+    """Plan B ohne Modell: mehr Platz als das Auto in der Buchung, gemessen an Koffern, Sitzen und ACRISS-Klasse."""
+    cur = c["booking"].get("offer") or {}
+    order = "MNEHCDIJSRFGPULWXO"  # ACRISS-Größenklassen, klein nach groß
+    size = lambda o: order.find((o.get("acriss") or "?")[:1])
+    seats0, bags0, cls0 = cur.get("passengers") or 0, cur.get("bags") or 0, size(cur) if cur else -1
+    out = [o for o in found if (o.get("passengers") or 0) >= seats0 and (o.get("bags") or 0) >= bags0
+           and ((o.get("bags") or 0) > bags0 or size(o) > cls0 or any(g in (o.get("group") or "") for g in ("STATION_WAGON", "SUV", "VAN")))]
+    return sorted(out, key=lambda o: (not o.get("compliant"), -(o.get("bags") or 0) - size(o), o["price_total"]))
 
 
 def tool_select(c: dict, offer_id: str) -> tuple[str, list]:
@@ -2221,7 +2282,9 @@ def _agent_rules(c: dict, text: str) -> tuple:
             else:  # "geht das günstiger?": Sparhebel zeigen
                 add(tool_savings(c))
         elif re.search(r"zu klein|größer|grösser|mehr platz|gepäck|material|koffer|kombi|geräumig", t):
-            roomy = [o for o in _search(c) if o["compliant"] and (o["bags"] or 0) >= 4 and (o["passengers"] or 0) >= max(seats, 5)]
+            pool = (_safe(lambda: offers_for(b, full=True)) or _search(c))
+            roomy = _rank_by_need(c, pool, t) or _bigger_rule(c, [o for o in pool if o["compliant"]])
+            roomy = [o for o in roomy if (o["passengers"] or 0) >= seats]
             if roomy:
                 parts.append("Diese Autos haben deutlich mehr Platz und liegen im Budget. Tipp eins an, dann stelle ich die Buchung um.")
                 widgets.append(_offers_widget(c, roomy, "Mehr Platz, im Budget"))
@@ -2281,6 +2344,8 @@ TOOLS = [
          "electric": {"type": "boolean"}, "min_seats": {"type": "integer"}, "min_bags": {"type": "integer", "description": "Für viel Gepäck oder Material: 4 oder mehr"},
          "budget_only": {"type": "boolean", "description": "Nur Autos im Firmenbudget"},
          "group": {"type": "string", "enum": ["SUV", "STATION_WAGON", "CONVERTIBLE", "COUPE", "VAN", "SEDAN"]},
+         "need": {"type": "string", "description": "Relativer oder weicher Wunsch in ihren Worten, gemessen am Auto in der Buchung, z. B. 'größer als der Peugeot E-208, mehr Platz', "
+                  "'sportlicher', 'bequemer für lange Strecken'. Ein interner Abgleich prüft dann jedes Angebot und liefert nur passende, das beste zuerst."},
          "sort": {"type": "string", "enum": ["price", "premium"]}, "select": {"type": "boolean"}}}},
     {"name": "set_protection", "description": "Schutzpaket wählen. id aus der Liste 'Schutzpakete' im Stand.", "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
     {"name": "set_mileage", "description": "Kilometerpaket wählen. plan aus der Liste 'Kilometerpakete' im Stand.", "parameters": {"type": "object", "properties": {"plan": {"type": "string"}}, "required": ["plan"]}},
@@ -2354,7 +2419,8 @@ def _system(c: dict) -> str:
         "Wiederhole nicht, was ein Widget schon zeigt, sondern sag in einem Satz, was daraus folgt. "
         "Schreib erst, wenn deine Tool-Aufrufe durch sind: davor kein Text, danach immer selbst ein abschließender Satz. "
         "Nur quick_replies und ask_open_question rufst du im selben Zug wie deinen Text auf. Sprich nie von Widgets, Tools oder Systemen, sag einfach 'hier' oder 'unten'. "
-        "Wenn du Autos zeigst, empfiehl genau eins davon mit Grund, statt nur aufzuzählen. "
+        "Wenn du Autos zeigst, empfiehl genau eins davon mit Grund, statt nur aufzuzählen, und zwar das erste aus dem Ergebnis. "
+        "Bei relativen Wünschen ('größer', 'mehr Platz', 'sportlicher', 'bequemer') rufst du find_cars immer mit need auf, statt selbst über Sitze oder Klassen zu raten. "
         "Nenne nur Autos und Preise, die wörtlich im Ergebnis von find_cars aus diesem Zug stehen, nie welche aus dem Gedächtnis oder aus früheren Zügen. "
         "Korrigiere oder entschuldige dich nicht für frühere Antworten, sag einfach, was jetzt gilt. "
         "Sag nie, was du nicht getan hast ('ich habe noch nichts geändert'). Bei einem eindeutigen Wunsch ('nimm den Tesla', 'mit Kindersitz', 'den günstigsten') "
@@ -2546,18 +2612,30 @@ def _run_tool(c: dict, name: str, a: dict) -> tuple[str, list]:
             ws = r[1]
         return " ".join(out) or "Nichts geändert.", ws
     if name == "find_cars":
-        found = _search(c, a.get("query", ""), a.get("electric"), a.get("min_seats") or 0, a.get("group", ""), a.get("sort", "price"))
+        found = _search(c, a.get("query", ""), a.get("electric"), a.get("min_seats") or 0, a.get("group", ""), a.get("sort", "price"), full=bool(a.get("need")))
         if a.get("min_bags"):
             found = [o for o in found if (o["bags"] or 0) >= a["min_bags"]] or found
         if a.get("budget_only"):
             found = [o for o in found if o["compliant"]] or found
+        need = str(a.get("need") or "").strip()
+        if need and found:
+            _step("Angebote mit dem Wunsch abgleichen")
+            ranked = _rank_by_need(c, found, need)
+            if ranked is None and re.search(r"größer|grösser|platz|geräumig|kofferraum|bigger|larger|more space", need.lower()):
+                ranked = _bigger_rule(c, found)
+            if ranked is not None:
+                found = ranked
+            if not found:
+                return f"Kein Auto an dieser Station passt zu '{need}'. Das jetzige bleibt drin.", []
         if not found:
             return "Kein passendes Auto an dieser Station.", []
         if a.get("select"):
             return tool_select(c, found[0]["id"])
         brief = "; ".join(f"{o['title']} (offer_id {o['id']}, {o['price_day']} €/Tag, {o['passengers']} Sitze, {o['bags']} Koffer, {o['transmission']}, {'elektrisch, ' if o['electric'] else ''}"
                           f"{'im Budget' if o['compliant'] else 'nicht konform: ' + o['reason']})" for o in found[:6])
-        return "Widget mit Auswahl wird angezeigt: " + brief, [_offers_widget(c, found, "Treffer an dieser Station")]
+        why = c.pop("_need_why", "") if need else ""
+        head = ("Widget mit Auswahl wird angezeigt, sortiert nach dem Wunsch, das erste passt am besten" + (f" ({why})" if why else "") + ": ") if need else "Widget mit Auswahl wird angezeigt: "
+        return head + brief, [_offers_widget(c, found, "Passt zu deinem Wunsch" if need else "Treffer an dieser Station")]
     if name == "quick_replies":
         c["_chips"] = [{"label": str(o)[:48], "action": {"type": "say", "text": str(o)[:200]}} for o in (a.get("options") or [])[:3]]
         return "Antwortvorschläge gesetzt.", []
