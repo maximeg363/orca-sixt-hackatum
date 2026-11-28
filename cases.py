@@ -36,13 +36,13 @@ CHAT = json.loads((DEMO / "chat.json").read_text())
 G = rules.guidelines(COMPANY["employee"]["id"])  # lebendes Dict: Regeländerungen des Chefs wirken sofort
 EMP = COMPANY["employee"]
 PLACES = CHAT["places"]
-DAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
-MONTHS = ["Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sep.", "Okt.", "Nov.", "Dez."]
-MONTH_NAMES = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
+DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 # Für "Extras zum Termin" (Regeln als Plan B): Ziele im Ausland und Ziele, an denen im Winter Schnee liegen kann
-ABROAD = {"salzburg": "Österreich", "wien": "Österreich", "zürich": "der Schweiz"}
-SNOW = {"friedrichshafen": "am Bodensee", "salzburg": "am Alpenrand", "zürich": "am Alpenrand", "freiburg": "am Schwarzwald",
-        "hof": "am Fichtelgebirge", "bayreuth": "am Fichtelgebirge"}
+ABROAD = {"salzburg": "Austria", "wien": "Austria", "zürich": "Switzerland"}
+SNOW = {"friedrichshafen": "on Lake Constance", "salzburg": "at the edge of the Alps", "zürich": "at the edge of the Alps", "freiburg": "by the Black Forest",
+        "hof": "by the Fichtel Mountains", "bayreuth": "by the Fichtel Mountains"}
 
 LLM_KEY = os.environ.get("LLM_GW_API_KEY", "")
 LLM_BASE = os.environ.get("LLM_GW_BASE_URL", "https://llm.orange.sixt.com/v1")
@@ -72,13 +72,13 @@ _vars = ThreadPoolExecutor(max_workers=5)  # Sparhebel: Varianten parallel rechn
 BAD_STATION = re.compile(r"truck|lkw|aafes|military|barracks|\bpatch\b|\btest\b|\bgat\b|privatflughafen", re.I)
 _cur = threading.local()  # Case, an dem dieser Request gerade arbeitet (für das Live-Protokoll)
 STEP_LABELS = {
-    "change_trip": "Station und Zeiten umstellen", "find_cars": "Autos an der Station suchen", "select_car": "Auto in die Buchung übernehmen",
-    "set_protection": "Schutzpaket umstellen", "set_mileage": "Kilometerpaket umstellen", "set_extra": "Extra ändern",
-    "ev_route": "Strecke und Ladestopps berechnen", "show": "Daten zusammenstellen", "answer_question": "Deine Antwort übernehmen",
-    "note_for_approver": "Begründung für den Chef notieren",
-    "suggest_extras": "Extras passend zum Termin auswählen", "add_stop": "Strecke mit dem weiteren Ziel neu rechnen",
-    "find_savings": "Günstigere Varianten bei SIXT durchrechnen", "approval_brief": "Anfrage an den Chef vorbereiten",
-    "return_options": "Auswege für die Rückgabe bei SIXT durchrechnen",
+    "change_trip": "Changing station and times", "find_cars": "Searching cars at the station", "select_car": "Putting the car into the booking",
+    "set_protection": "Changing the protection package", "set_mileage": "Changing the mileage package", "set_extra": "Changing an extra",
+    "ev_route": "Calculating route and charging stops", "show": "Gathering the details", "answer_question": "Taking your answer",
+    "note_for_approver": "Writing down the reason for your manager",
+    "suggest_extras": "Picking extras for this trip", "add_stop": "Recalculating the route with the extra stop",
+    "find_savings": "Checking cheaper options at SIXT", "approval_brief": "Preparing the request for your manager",
+    "return_options": "Checking return options at SIXT",
 }
 
 
@@ -121,7 +121,7 @@ _pause = {"claude_until": 0.0}
 # ---------- kleine Helfer ----------
 
 def eur(x: float) -> str:
-    return f"{x:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".") + " €"
+    return ("-" if x < 0 else "") + f"€{abs(x):,.2f}"
 
 
 def _dt(s: str) -> datetime:
@@ -133,7 +133,7 @@ def _iso(d: datetime) -> str:
 
 
 def _day(d: datetime) -> str:
-    return f"{DAYS[d.weekday()]}, {d.day}. {MONTHS[d.month - 1]}"
+    return f"{DAYS[d.weekday()]}, {d.day} {MONTHS[d.month - 1]}"
 
 
 def _when(s: str) -> str:
@@ -218,7 +218,7 @@ def _map_places(lines: list, marks: list) -> list[dict]:
 
 def _city(text: str, skip: str = "") -> str | None:
     """Erster bekannter Ort im Text (Schlüssel aus demo/chat.json)."""
-    t = (text or "").lower()
+    t = _en_places((text or "").lower())
     # ganze Wörter: "Hauptbahnhof" ist nicht die Stadt Hof
     hits = [(m[-1].start(), k) for k in PLACES if k != skip and k in t and (m := list(re.finditer(rf"\b{re.escape(k)}\b", t)))]
     return max(hits)[1] if hits else None
@@ -243,9 +243,9 @@ def _hours(loc: dict) -> list[dict]:
 
 def _hours_text(hours: list[dict]) -> str:
     if not hours:
-        return "Öffnungszeiten unbekannt"
+        return "Opening hours unknown"
     return ", ".join(
-        f"{DAYS[h['from']] if h['from'] == h['to'] else DAYS[h['from']] + ' bis ' + DAYS[h['to']]} {h['open']} bis {h['close']}" for h in hours)
+        f"{DAYS[h['from']] if h['from'] == h['to'] else DAYS[h['from']] + '-' + DAYS[h['to']]} {h['open']}-{h['close']}" for h in hours)
 
 
 def _window(st: dict, d: datetime) -> tuple[str, str] | None:
@@ -327,7 +327,7 @@ def find_station(query: str) -> dict | None:
     if not locs:
         return None
     q = query.lower()
-    want = "airport" if "flughafen" in q else "train_station" if ("bahnhof" in q or "hbf" in q) else ""
+    want = "airport" if ("flughafen" in q or "airport" in q) else "train_station" if ("bahnhof" in q or "hbf" in q or "station" in q) else ""
     return _station(next((l for l in locs if l.get("type") == want), locs[0]))
 
 
@@ -415,7 +415,7 @@ def offers_for(b: dict, full: bool = False) -> list[dict]:
                 seen.add(o["offer_id"])
                 out.append(_offer(o))
     out.sort(key=lambda o: o["price_total"])
-    _step(f"{len(out)} Angebote von SIXT an der Station {b['station']['title']} geladen")
+    _step(f"Loaded {len(out)} SIXT offers at {b['station']['title']}")
     _offers[key + ("|full" if full else "|quick")] = (time.time(), out)
     return out
 
@@ -448,7 +448,7 @@ def _winter(when: str | None) -> bool:
 def _stop_out(s: dict) -> dict:
     """Ladestopp für Karte und Zeitleiste: Name der Säule, Leistung, Akkustand vorher und nachher, Ladezeit."""
     near = min(PLACES, key=lambda k: _km((s["lat"], s["lon"]), PLACES[k]))
-    name = s["name"] if not s["estimate"] else f"Schnelllader bei {near.title()}"
+    name = s["name"] if not s["estimate"] else f"Fast charger near {near.title()}"
     return {**s, "label": name, "near": name, "near_km": round(_km((s["lat"], s["lon"]), PLACES[near]) / 1.25)}
 
 
@@ -462,9 +462,9 @@ def ev_plan(title: str, a, b, from_label: str, to_label: str, when: str | None =
     drive = r["min"] if r else dist / 105 * 60
     charge = sum(s["minutes"] for s in stops)
     if n == 0:
-        verdict = f"Ja. Die rund {round(dist / 10) * 10} km schafft der Wagen ohne Laden, Ankunft mit rund {p['arrive_pct']} Prozent."
+        verdict = f"Yes. The car covers the roughly {round(dist / 10) * 10} km without charging and arrives with about {p['arrive_pct']} percent."
     else:
-        verdict = f"Ja, mit {n} Ladestopp{'s' if n > 1 else ''} an Schnellladern auf der Strecke, zusammen etwa {charge} Minuten."
+        verdict = f"Yes, with {n} charging stop{'s' if n > 1 else ''} at fast chargers on the way, about {charge} minutes in total."
     return {"type": "ev", "from": from_label, "to": to_label, "car": title, "distance_km": round(dist / 10) * 10, "range_km": p["range_km"],
             "stops": stops, "drive_min": round(drive + charge), "verdict": verdict, "arrive_pct": p["arrive_pct"], "source": p["source"],
             "map": {"line": line, "real": bool(r), "km": round(dist), "minutes": round(drive + charge), "stops": stops, "oneway": True,
@@ -501,7 +501,7 @@ def ensure(events: list[dict]):
             old = CASES.get(e["id"])
             if old and old["event"]["start"] == e["start"]:
                 continue
-            flight = None if e.get("all_day") else next((f for f in events if f["title"].lower().startswith("flug") and not f.get("all_day")
+            flight = None if e.get("all_day") else next((f for f in events if f["title"].lower().startswith(("flug", "flight")) and not f.get("all_day")
                                                          and f["start"][:10] == e["start"][:10] and f["end"] <= e["start"]), None)
             c = CASES[e["id"]] = {"id": e["id"], "event": e, "status": "preparing", "plan": trips.plan(e, events, COMPANY), "flight_event": flight,
                                   "booking": None, "messages": [], "merge": None, "linked_to": None, "error": None,
@@ -539,11 +539,11 @@ def _build(c: dict):
     _cur.case, c["activity"] = c, []  # Live-Protokoll auch beim Bauen: die UI zeigt die Schritte, solange die Fahrt "preparing" ist
     try:
         p = c["plan"]
-        _step(f"SIXT-Station suchen: {p['pickup_query']}")
+        _step(f"Looking for a SIXT station: {p['pickup_query']}")
         st = find_station(p["pickup_query"])
         if not st:
-            raise RuntimeError(f"Keine SIXT-Station gefunden für {p['pickup_query']}")
-        _step(f"Station {st['title']} gefunden, Öffnungszeiten geprüft")
+            raise RuntimeError(f"No SIXT station found for {p['pickup_query']}")
+        _step(f"Found {st['title']}, checked opening hours")
         # Abholung/Rückgabe in die Öffnungszeiten schieben, sonst lehnt SIXT ab (ERROR_BRANCH_CLOSED_AT_PICKUP_TIME).
         # _fit kennt die Zeiten je Wochentag und weicht bei Ruhetag auf den nächsten offenen Tag aus.
         b = {"station": st, "pickup": _fit(st, p["pickup"], "pickup"), "return": _fit(st, p["return"], "return"),
@@ -552,9 +552,9 @@ def _build(c: dict):
         dest = _city(c["event"].get("location") or "")
         c["dest"] = dest
         if dest and st.get("lat"):
-            _step(f"Strecke nach {dest.title()} berechnen")
+            _step(f"Calculating the route to {dest.title()}")
             _measure(c, st)
-        _step("Angebote bei SIXT holen")
+        _step("Getting offers from SIXT")
         offers = offers_for(b)
         b["offer"] = _choose(offers, c)
         if _mind_on() or c.get("wish"):
@@ -653,10 +653,10 @@ def _questions(c: dict) -> list[dict]:
     acks = c.setdefault("acks", {})
     m = c.get("merge")
     if m and m["state"] == "open" and b["return"] < m["return"]:
-        qs.append({"key": "merge", "label": "Zweiten Termin klären",
-                   "text": f"Um {_dt(m['start']):%H:%M} folgt noch **{m['title']}**. Auto gleich behalten?",
-                   "chips": [{"label": f"Ja, bis {_dt(_fit(st, m['return'], 'return')):%H:%M} behalten", "action": {"type": "answer", "key": "merge", "value": "yes"}},
-                             {"label": "Nein, getrennt buchen", "action": {"type": "answer", "key": "merge", "value": "no"}}]})
+        qs.append({"key": "merge", "label": "Sort out the second meeting",
+                   "text": f"At {_dt(m['start']):%H:%M} you also have **{m['title']}**. Keep the car for that?",
+                   "chips": [{"label": f"Yes, keep it until {_dt(_fit(st, m['return'], 'return')):%H:%M}", "action": {"type": "answer", "key": "merge", "value": "yes"}},
+                             {"label": "No, book separately", "action": {"type": "answer", "key": "merge", "value": "no"}}]})
     chain = m if m and m["state"] == "yes" and m.get("chain") else None  # durchgemietet: die Rückgabe richtet sich nach dem zweiten Termin
     if e.get("all_day") and not chain:
         return qs
@@ -668,20 +668,20 @@ def _questions(c: dict) -> list[dict]:
     arrive = pick + timedelta(minutes=drive)
     if not e.get("all_day") and arrive > start + timedelta(minutes=5) and not acks.get("pickup_late"):
         w = _window(st, pick)
-        opens = " Früher öffnet die Station nicht." if w and pick.strftime("%H:%M") <= w[0] else ""
+        opens = " The station doesn't open earlier." if w and pick.strftime("%H:%M") <= w[0] else ""
         chips = []
         prev = _open_day(st, pick, -1) if st["hours"] else (pick - timedelta(days=1), ("08:00", "18:00"))
         if prev and not _need(c)["no_eve"]:  # gemerkte Vorliebe "keine Abholung am Vorabend": der Vorschlag entfällt
             t = _before(prev[1][1])
-            label = "Am Vorabend" if (pick.date() - prev[0].date()).days == 1 and t >= "15:00" else _day(prev[0])
-            chips.append({"label": f"{label} um {t} abholen", "action": {"type": "set_times", "pickup": f"{prev[0]:%Y-%m-%d}T{t}"}})
+            label = "the evening before" if (pick.date() - prev[0].date()).days == 1 and t >= "15:00" else _day(prev[0])
+            chips.append({"label": f"Pick up {label} at {t}", "action": {"type": "set_times", "pickup": f"{prev[0]:%Y-%m-%d}T{t}"}})
         if not chips:  # statt des Vorabends: eine Station, die früher öffnet
-            chips.append({"label": "Andere Station zeigen", "action": {"type": "show", "what": "stations", "city": COMPANY["home_city"] if not c.get("flight") else ""}})
-        chips.append({"label": "Passt, ich komme später", "action": {"type": "answer", "key": "pickup_late", "value": "ok"}})
-        qs.append({"key": "pickup_late", "label": "Abholzeit klären",
+            chips.append({"label": "Show another station", "action": {"type": "show", "what": "stations", "city": COMPANY["home_city"] if not c.get("flight") else ""}})
+        chips.append({"label": "Fine, I'll arrive later", "action": {"type": "answer", "key": "pickup_late", "value": "ok"}})
+        qs.append({"key": "pickup_late", "label": "Sort out pickup time",
                    # Fahrzeit wie auf der Karte (reine Fahrzeit, gleiches Format), die Ankunft rechnet mit dem Puffer fürs Parken
-                   "text": (f"Mit Abholung um {pick:%H:%M} und rund {_dur(c.get('drive_min') or drive)} Fahrt wärst du erst gegen {arrive:%H:%M} da, "
-                            f"dein Termin beginnt um {start:%H:%M}.{opens} Was passt dir besser?"),
+                   "text": (f"With pickup at {pick:%H:%M} and about {_dur(c.get('drive_min') or drive)} of driving, you'd only get there around {arrive:%H:%M}, "
+                            f"but your meeting starts at {start:%H:%M}.{opens} What works better for you?"),
                    "chips": chips})
     rst = _rst(b)  # Einweg: Öffnungszeiten und Rückweg zählen für die Rückgabestation
     if chain:  # der Rückweg startet am zweiten Termin, mit dessen Fahrzeit
@@ -689,16 +689,16 @@ def _questions(c: dict) -> list[dict]:
     back = end + timedelta(minutes=c["return_drive"] if b.get("return_station") and c.get("return_drive") is not None and not chain else drive)
     if ret < back - timedelta(minutes=5) and not acks.get("return_early"):
         w = _window(rst, ret)
-        closes = ", dann schließt die Station" if w and ret.strftime("%H:%M") >= _hm(w[1]) else ""
+        closes = ", when the station closes" if w and ret.strftime("%H:%M") >= _hm(w[1]) else ""
         chips = []
         nxt = _open_day(rst, ret, 1) if rst["hours"] else (ret + timedelta(days=1), ("08:00", "18:00"))
         if nxt:
-            chips.append({"label": f"{_day(nxt[0])} um {nxt[1][0]} zurückgeben", "action": {"type": "set_times", "return": f"{nxt[0]:%Y-%m-%d}T{nxt[1][0]}"}})
-        chips.append({"label": "Auswege mit Preis zeigen", "action": {"type": "show", "what": "returns"}})  # Rückgabe-Retter: echte Varianten statt Hotline
-        chips.append({"label": "Passt so", "action": {"type": "answer", "key": "return_early", "value": "ok"}})
-        qs.append({"key": "return_early", "label": "Rückgabezeit klären",
-                   "text": (f"{chain['title'] + ' geht' if chain else 'Dein Termin geht'} bis {end:%H:%M}, mit Rückfahrt wärst du gegen {back:%H:%M} wieder an der Station. "
-                            f"Die Rückgabe steht aber auf {ret:%H:%M}{closes}. Was passt dir besser?"),
+            chips.append({"label": f"Return {_day(nxt[0])} at {nxt[1][0]}", "action": {"type": "set_times", "return": f"{nxt[0]:%Y-%m-%d}T{nxt[1][0]}"}})
+        chips.append({"label": "Show options with prices", "action": {"type": "show", "what": "returns"}})  # Rückgabe-Retter: echte Varianten statt Hotline
+        chips.append({"label": "That's fine", "action": {"type": "answer", "key": "return_early", "value": "ok"}})
+        qs.append({"key": "return_early", "label": "Sort out return time",
+                   "text": (f"{chain['title'] + ' runs' if chain else 'Your meeting runs'} until {end:%H:%M}, so with the drive back you'd be at the station around {back:%H:%M}. "
+                            f"But the return is set for {ret:%H:%M}{closes}. What works better for you?"),
                    "chips": chips})
     return qs
 
@@ -755,7 +755,7 @@ def _options(c: dict) -> dict | None:
     if c.get("options_key") == key:
         return c.get("options")
     dr = sixt.call("CreateBooking", {"offer_matrix_id": o["matrix"], "offer_id": o["id"]})
-    _step("Kilometer, Schutz und Extras bei SIXT abgefragt")
+    _step("Checked mileage, protection and extras at SIXT")
     mileage = []
     for m in dr.get("mileage_plans") or []:
         km = re.match(r"\s*(\d+)\s*km", m.get("title", ""))
@@ -767,10 +767,10 @@ def _options(c: dict) -> dict | None:
     # Schutzbausteine gehören zu den Schutzpaketen, Kündigungsoptionen zu Langzeitmieten: beides sind hier keine Extras
     covered = {f.lower() for p in protection for f in p["features"]}
     extras = [{"id": a["charge_code"], "title": a.get("name", ""), "price": _num(a.get("price_label")),
-               "per_day": "Tag" in (a.get("price_label") or ""), "label": (a.get("price_label") or "").replace("EUR", "€").replace(".", ",")}
+               "per_day": bool(re.search(r"tag|day", a.get("price_label") or "", re.I)), "label": (a.get("price_label") or "").replace("EUR", "€").replace("Tag", "day")}
               for a in dr.get("addons") or []
               if not a.get("is_protection") and a.get("name", "").lower() not in covered
-              and not re.search(r"selbstbeteiligung|kündigungsoption", a.get("name", "").lower())]
+              and not re.search(r"selbstbeteiligung|kündigungsoption|excess|deductible|cancellation", a.get("name", "").lower())]
     c["options"], c["options_key"], c["draft_id"] = {"mileage": mileage, "protection": protection, "extras": extras}, key, dr.get("booking_id")
     return c["options"]
 
@@ -778,7 +778,7 @@ def _options(c: dict) -> dict | None:
 def _level(title: str) -> str | None:
     """Schutzstufe eines SIXT-Pakets: none, basic, smart, all."""
     t = (title or "").lower()
-    return "all" if "inclus" in t else "smart" if "smart" in t else "basic" if "basic" in t else "none" if "kein" in t else None
+    return "all" if "inclus" in t else "smart" if "smart" in t else "basic" if "basic" in t else "none" if ("kein" in t or t.startswith("no ")) else None
 
 
 def _finish(c: dict):
@@ -817,20 +817,20 @@ def _finish(c: dict):
                              + sum(x["price"] * (days if x["per_day"] else 1) for x in extras), 2)
     b["cost_center"] = EMP["cost_center"]
     b["approver"] = EMP["approver"]
-    check = trips.check(o, G) if o else {"compliant": False, "reason": "Kein Angebot gefunden"}
+    check = trips.check(o, G) if o else {"compliant": False, "reason": "No offer found"}
     notes = []
     if o and not check["compliant"]:
         notes.append(check["reason"])
     limit = G.get("max_price_per_day")
     if o and not notes and limit and b["price_total"] / days > limit + 0.005:
-        notes.append(f"Mit Schutz und Extras über dem Budget von {limit} € pro Tag")
+        notes.append(f"With protection and extras over the budget of €{limit} per day")
     b["check"] = {"compliant": not notes, "reason": check["reason"] if not notes else notes[0], "notes": notes}
-    _step("Firmenregeln geprüft: passt" if not notes else f"Firmenregeln geprüft: {notes[0]}")
+    _step("Checked company rules: fits" if not notes else f"Checked company rules: {notes[0]}")
     qs = sorted(_questions(c) + _trip_questions(c), key=lambda q: bool(q.get("soft")))  # erst, was den Knopf sperrt, dann die Annahmen: Chat und Buchung fragen dasselbe
     c["questions"] = qs
     hard = [q for q in qs if not q.get("soft")]  # nur echte Entscheidungen sperren den Knopf, Kontextfragen sind Annahmen
     b["missing"] = [{"key": q["key"], "label": q["label"]} for q in hard]
-    b["assumed"] = [{"key": q["key"], "label": {"passengers": "Annahme: allein, normales Gepäck", "project": f"Läuft über {EMP['cost_center']}"}.get(q["key"], q["label"])}
+    b["assumed"] = [{"key": q["key"], "label": {"passengers": "Assumed: travelling alone, normal luggage", "project": f"Billed to {EMP['cost_center']}"}.get(q["key"], q["label"])}
                     for q in qs if q.get("soft")]
     b["can_checkout"] = bool(o) and not hard
 
@@ -866,24 +866,24 @@ def _intro(c: dict, said: dict | None = None) -> dict:
     b, e = c["booking"], c["event"]
     o = b["offer"]
     if not o:
-        return _msg("agent", f"Für **{e['title']}** habe ich an der Station {b['station']['title']} gerade kein Angebot gefunden. Sag mir, ab wo oder wann du fahren willst.")
+        return _msg("agent", f"For **{e['title']}** I couldn't find an offer at {b['station']['title']} right now. Tell me where or when you'd like to start.")
     # Kurz halten: Auto, Preis und Zeiten stehen rechts in der Buchung, hier nur das Warum und was auffällt
-    why = "Elektrisch und im Budget." if o["electric"] else "Das günstigste passende Auto im Budget."
+    why = "Electric and within budget." if o["electric"] else "The cheapest suitable car within budget."
     if c.get("oneway_km") and o["electric"]:
         ch = ((_trip_widget(c).get("map") or {}).get("charge")) or {}
         if ch.get("stops"):
             n = ch["stops"]
-            why += f" Unterwegs {'ein Ladestopp' if n == 1 else f'{n} Ladestopps'}, zusammen etwa {ch['minutes']} Minuten."
+            why += f" {'One charging stop' if n == 1 else f'{n} charging stops'} on the way, about {ch['minutes']} minutes in total."
     wish = c.get("wish") or {}
     if wish.get("done"):  # ausdrücklich gewünscht (Ad-hoc-Gespräch): das Urteil über die Firmenregeln kommt aus trips.check
-        why = "Wie gewünscht, und im Budget." if b["check"]["compliant"] else f"Wie gewünscht. {b['check']['reason']}, deshalb entscheidet {EMP['approver']}."
+        why = "As requested, and within budget." if b["check"]["compliant"] else f"As requested. {b['check']['reason']}, so {EMP['approver']} decides."
     elif wish.get("done") is False and _wish_text(c):
-        why = f"Zu deinem Wunsch ({_wish_text(c)}) gibt es an dieser Station gerade kein Angebot. {why}"
-    text = f"**{o['title']}** für {eur(b['price_total'])}. {why}"
+        why = f"There's no offer for your request ({_wish_text(c)}) at this station right now. {why}"
+    text = f"**{o['title']}** for {eur(b['price_total'])}. {why}"
     fit, inc = c.get("km_fit"), (b.get("mileage_info") or {}).get("included_km")
     if fit and b.get("mileage_info") and inc == fit["to"] and b.get("trip_km"):  # _fit_mileage hat das Kilometerpaket schon passend gewählt: ein Halbsatz statt einer Nachzahlung
-        text = (f"**{o['title']}** für {eur(b['price_total'])}, {'unbegrenzte Kilometer' if inc is None else f'{inc} km'} schon eingerechnet, "
-                f"weil die {'Strecke hin und zurück' if b.get('trip_round') else 'ganze Fahrt'} rund {b['trip_km']} km hat. {why}")
+        text = (f"**{o['title']}** for {eur(b['price_total'])}, {'unlimited mileage' if inc is None else f'{inc} km'} already included, "
+                f"because the {'round trip' if b.get('trip_round') else 'whole trip'} is about {b['trip_km']} km. {why}")
     if c.get("flight"):
         text += f" {c['plan']['note']}"
     qs = c.get("questions") or []
@@ -894,13 +894,13 @@ def _intro(c: dict, said: dict | None = None) -> dict:
     km_chip = None
     if plan and km and plan.get("included_km") and km > plan["included_km"] and more:
         fee = round((km - plan["included_km"]) * (plan.get("extra_km") or 0), 2)
-        text += (f" Deine Strecke hat rund {km} km, im Preis sind {plan['included_km']} km"
-                 + (f" (rund {eur(fee)} Nachzahlung)." if fee else "."))
-        km_chip = {"label": f"Unbegrenzte Kilometer für {eur(more['price_total'])}", "action": {"type": "set_mileage", "id": more["id"]}}
-    chips = ([km_chip] if km_chip else []) + [{"label": "Andere Autos zeigen", "action": {"type": "show", "what": "offers"}},
-             {"label": "Geht das elektrisch?" if not o["electric"] else "Lieber ein Verbrenner", "action": {"type": "show", "what": "ev" if not o["electric"] else "plain"}},
-             {"label": "Geht das günstiger?", "action": {"type": "show", "what": "savings"}},
-             {"label": "Station wechseln", "action": {"type": "show", "what": "stations"}}]
+        text += (f" Your trip is about {km} km, the price includes {plan['included_km']} km"
+                 + (f" (about {eur(fee)} extra to pay)." if fee else "."))
+        km_chip = {"label": f"Unlimited mileage for {eur(more['price_total'])}", "action": {"type": "set_mileage", "id": more["id"]}}
+    chips = ([km_chip] if km_chip else []) + [{"label": "Show other cars", "action": {"type": "show", "what": "offers"}},
+             {"label": "Can I go electric?" if not o["electric"] else "Rather a combustion car", "action": {"type": "show", "what": "ev" if not o["electric"] else "plain"}},
+             {"label": "Can it be cheaper?", "action": {"type": "show", "what": "savings"}},
+             {"label": "Change station", "action": {"type": "show", "what": "stations"}}]
     widgets = [_trip_widget(c)] + ([_mileage_widget(c)] if km_chip else [])  # Kilometer-Check von selbst, wenn die Strecke nicht reicht
     if said:  # vom Modell geschrieben: der Text und die eine Frage kommen von dort, Widgets und Aktionen bleiben Code
         m = _msg("agent", said["text"], widgets, (said["chips"] + ([km_chip] if km_chip else [])) if said.get("chips") else chips)
@@ -914,15 +914,15 @@ def _intro(c: dict, said: dict | None = None) -> dict:
 
 def _trip_widget(c: dict) -> dict:
     b, e = c["booking"], c["event"]
-    stops = [{"kind": "pickup", "time": _when(b["pickup"]), "label": "Abholung", "sub": b["station"]["title"]}]
+    stops = [{"kind": "pickup", "time": _when(b["pickup"]), "label": "Pickup", "sub": b["station"]["title"]}]
     if e.get("all_day"):
-        stops.append({"kind": "meeting", "time": "Ganztägig", "label": e["title"], "sub": e.get("location") or ""})
+        stops.append({"kind": "meeting", "time": "All day", "label": e["title"], "sub": e.get("location") or ""})
     else:
         stops.append({"kind": "meeting", "time": _when(e["start"]), "label": e["title"], "sub": e.get("location") or ""})
     m = c.get("merge")
     if m and m["state"] == "yes":
         stops.append({"kind": "meeting", "time": _when(m["start"]), "label": m["title"], "sub": ""})
-    stops.append({"kind": "return", "time": _when(b["return"]), "label": "Rückgabe", "sub": b["station"]["title"]})
+    stops.append({"kind": "return", "time": _when(b["return"]), "label": "Return", "sub": b["station"]["title"]})
     km = c.get("oneway_km")
     out = {"type": "trip", "stops": stops, "distance_km": round(km / 5) * 5 if km else None}
     rt = c.get("route")
@@ -958,12 +958,12 @@ def _add_charging(c: dict, out: dict, rt: dict, legs: list, points: list):
     full = rt["line"] + ([p for g in legs for p in g["line"]] if legs else rt["line"][::-1])
     total = km + sum(g["km"] for g in legs) if legs else km * 2
     # Abschnitte der Fahrt: Hinweg bis zum ersten Termin, dann je ein Abschnitt pro weiterem Ziel, am Ende der Rückweg
-    marks, at = [(0, "Hinweg")], km
+    marks, at = [(0, "Outbound")], km
     for i, g in enumerate(legs):
-        marks.append((at, "Rückweg" if i == len(legs) - 1 else f"Weiter nach {points[i + 2]['label']}"))
+        marks.append((at, "Return trip" if i == len(legs) - 1 else f"On to {points[i + 2]['label']}"))
         at += g["km"]
     if not legs:
-        marks.append((km, "Rückweg"))
+        marks.append((km, "Return trip"))
     p = _trip_charge(c, full, total, marks)
     if not p:
         return
@@ -991,7 +991,7 @@ def _add_charging(c: dict, out: dict, rt: dict, legs: list, points: list):
     before = [s for s in stops if s["km"] < km]
 
     def item(s, t):
-        sub = f"{s['minutes']} min, {s['arrive_pct']} auf {s['leave_pct']} %" + (" (geschätzt)" if s.get("estimate") else "")
+        sub = f"{s['minutes']} min, {s['arrive_pct']} to {s['leave_pct']} %" + (" (estimated)" if s.get("estimate") else "")
         return {"kind": "charge", "time": t, "label": s["label"], "sub": sub}
     t0, waited = _dt(b["pickup"]), 0
     for i, s in enumerate(before):
@@ -999,7 +999,7 @@ def _add_charging(c: dict, out: dict, rt: dict, legs: list, points: list):
         waited += s["minutes"]
     t1, waited = (_dt(e["end"]) if e.get("end") and not e.get("all_day") and not legs else None), 0
     for s in after:
-        when = _when(_iso(t1 + timedelta(minutes=(s["km"] - km) * per_km + waited))) if t1 else "Unterwegs"
+        when = _when(_iso(t1 + timedelta(minutes=(s["km"] - km) * per_km + waited))) if t1 else "On the way"
         line.append(item(s, when))
         waited += s["minutes"]
     line.append(ret)
@@ -1042,9 +1042,9 @@ NEED_LIMIT = float(os.environ.get("ORCA_NEED_LIMIT", "8"))  # Sekunden für den 
 
 
 def _car_line(o: dict) -> str:
-    return (f"{o['id']} | {o['title']} | ACRISS {o.get('acriss', '')} | Gruppe {o.get('group') or '-'} | {o.get('passengers') or '?'} Sitze | "
-            f"{o.get('bags') or '?'} Koffer | {o.get('transmission') or '-'} | {'elektrisch' if o.get('electric') else 'Verbrenner'} | "
-            f"{o['price_day']} €/Tag | {'im Budget' if o.get('compliant') else 'über den Regeln'}")
+    return (f"{o['id']} | {o['title']} | ACRISS {o.get('acriss', '')} | group {o.get('group') or '-'} | {o.get('passengers') or '?'} seats | "
+            f"{o.get('bags') or '?'} bags | {o.get('transmission') or '-'} | {'electric' if o.get('electric') else 'combustion'} | "
+            f"€{o['price_day']}/day | {'within budget' if o.get('compliant') else 'over the rules'}")
 
 
 def _rank_by_need(c: dict, found: list[dict], need: str) -> list[dict] | None:
@@ -1058,15 +1058,15 @@ def _rank_by_need(c: dict, found: list[dict], need: str) -> list[dict] | None:
         return None
     cur = c["booking"].get("offer") or {}
     pool = sorted(found, key=lambda o: (not o.get("compliant"), o["price_total"]))[:60]
-    prompt = ("Du hilfst bei der Auswahl eines Mietwagens. Wunsch der Reisenden: " + need + "\n"
-              "Auto, das gerade in der Buchung ist: " + (_car_line(cur) if cur else "(keins)") + "\n\n"
-              "Verfügbare Angebote (offer_id | Modell | ACRISS | Gruppe | Sitze | Koffer | Getriebe | Antrieb | Preis | Regeln):\n"
+    prompt = ("You help choose a rental car. The traveller's wish (may be German or English): " + need + "\n"
+              "Car currently in the booking: " + (_car_line(cur) if cur else "(none)") + "\n\n"
+              "Available offers (offer_id | model | ACRISS | group | seats | bags | transmission | drive | price | rules):\n"
               + "\n".join(_car_line(o) for o in pool) + "\n\n"
-              "Wähle nur Autos, die den Wunsch im Vergleich zum Auto in der Buchung wirklich erfüllen. Bei 'größer' oder 'mehr Platz' heißt das: "
-              "spürbar mehr Innenraum oder Kofferraum (höhere Fahrzeugklasse laut ACRISS, Kombi, SUV oder Van, mehr Sitze oder Koffer), nie ein Kleinwagen "
-              "und nie weniger Sitze oder Koffer als jetzt. Nutze dein Wissen über die Modelle, nicht nur die Zahlen. "
-              "Sortiere: beste Erfüllung des Wunsches zuerst, bei ähnlicher Größe Autos im Budget und günstigere zuerst. Höchstens 6.\n"
-              'Antworte nur mit JSON: {"ids": ["offer_id", ...], "why": "ein kurzer Satz, warum das erste am besten passt"}')
+              "Only choose cars that really fulfil the wish compared with the car in the booking. For 'bigger' or 'more space' that means: "
+              "noticeably more interior or boot space (higher vehicle class by ACRISS, estate, SUV or van, more seats or bags), never a small car "
+              "and never fewer seats or bags than now. Use your knowledge of the models, not just the numbers. "
+              "Sort: best fulfilment of the wish first, for similar size cars within budget and cheaper ones first. At most 6.\n"
+              'Answer only with JSON: {"ids": ["offer_id", ...], "why": "one short sentence in English on why the first fits best"}')
     try:
         if use_claude:
             r = _claude.with_options(timeout=NEED_LIMIT, max_retries=0).messages.create(
@@ -1104,17 +1104,17 @@ def tool_select(c: dict, offer_id: str) -> tuple[str, list]:
     pool = (_safe(lambda: offers_for(b, full=True)) or []) + offers_for(b)
     o = next((x for x in pool if x["id"] == offer_id), None)
     if not o:
-        return "Dieses Angebot ist nicht mehr verfügbar. Ich zeige dir die aktuellen.", [_offers_widget(c, offers_for(b), "Aktuelle Angebote")]
+        return "This offer is no longer available. Here are the current ones.", [_offers_widget(c, offers_for(b), "Current offers")]
     b["offer"] = o
     _finish(c)
     ev_text, ev_w = _ev_switch(c)
     if o["compliant"]:
-        return f"**{o['title']}** ist drin, {eur(b['price_total'])} gesamt. Liegt im Firmenbudget.{ev_text}", ev_w
+        return f"**{o['title']}** is in, {eur(b['price_total'])} in total. Within the company budget.{ev_text}", ev_w
     alt = _safe(lambda: _alt_in_budget(c))
     w = {"type": "policy", "offer": o, "reason": o["reason"], "rule": G["text"], "alternative": alt,
          "saving": round(o["price_total"] - alt["price_total"], 2) if alt else None, "approver": EMP["approver"]}
-    return (f"**{o['title']}** ist drin, aber {o['reason'][:1].lower() + o['reason'][1:]}.{ev_text} Du kannst trotzdem buchen, "
-            f"dann entscheidet {EMP['approver']}. Tipp unten eine Begründung an oder schreib mir deine eigene."), ev_w + [w, _brief_widget(c)]
+    return (f"**{o['title']}** is in, but {o['reason'][:1].lower() + o['reason'][1:]}.{ev_text} You can still book it, "
+            f"then {EMP['approver']} decides. Tap a reason below or write me your own."), ev_w + [w, _brief_widget(c)]
 
 
 def _ev_switch(c: dict) -> tuple[str, list]:
@@ -1126,11 +1126,11 @@ def _ev_switch(c: dict) -> tuple[str, list]:
     if not ch:
         return "", []
     if not ch["stops"]:
-        return " Der Akku reicht ohne Laden.", []
+        return " The battery lasts without charging.", []
     n = ch["stops"]
-    text = f" Unterwegs {'ein Ladestopp' if n == 1 else f'{n} Ladestopps'}, zusammen etwa {ch['minutes']} Minuten."
+    text = f" {'One charging stop' if n == 1 else f'{n} charging stops'} on the way, about {ch['minutes']} minutes in total."
     if ch["outbound_min"]:
-        text += f" {ch['outbound_min']} Minuten davon auf dem Hinweg, also etwas früher los."
+        text += f" {ch['outbound_min']} minutes of that on the way there, so leave a bit earlier."
     return text, [w]
 
 
@@ -1150,11 +1150,11 @@ def _brief_reasons(c: dict) -> list[str]:
     o = b["offer"] or {}
     title = e["title"].split(":")[0].strip()
     n = e.get("attendees") or 0
-    out = [f"{title} mit {n} Teilnehmenden, da zählt der Auftritt" if n >= 2 else f"Wichtiger Termin: {title}"]
+    out = [f"{title} with {n} attendees, first impressions count" if n >= 2 else f"Important meeting: {title}"]
     if (o.get("passengers") or 0) >= 5 and (o.get("bags") or 0) >= 4:
-        out.append(f"Ich brauche den Platz: {o['passengers']} Sitze und {o['bags']} Koffer für Material und Mitfahrende")
+        out.append(f"I need the space: {o['passengers']} seats and {o['bags']} bags for equipment and passengers")
     if (b.get("trip_km") or 0) >= 300:
-        out.append(f"Lange Strecke, rund {b['trip_km']} km auf dieser Fahrt")
+        out.append(f"Long drive, about {b['trip_km']} km on this trip")
     return out[:3]
 
 
@@ -1174,31 +1174,31 @@ def _brief_widget(c: dict, reasons: list | None = None) -> dict:
 def tool_brief(c: dict, reasons: list | None = None) -> tuple[str, list]:
     b = c["booking"]
     if not b["offer"] or b["check"]["compliant"]:
-        return f"Die Buchung passt zu den Firmenregeln. {EMP['approver']} braucht dafür keine Begründung.", []
+        return f"The booking fits the company rules. {EMP['approver']} doesn't need a reason for it.", []
     if c.get("note"):
-        return f"So geht die Anfrage an {EMP['approver']}, deine Begründung steht schon drin.", [_brief_widget(c, reasons)]
-    return f"So geht die Anfrage an {EMP['approver']}. Tipp eine Begründung an oder schreib mir deine eigene.", [_brief_widget(c, reasons)]
+        return f"This is how the request goes to {EMP['approver']}, your reason is already in it.", [_brief_widget(c, reasons)]
+    return f"This is how the request goes to {EMP['approver']}. Tap a reason or write me your own.", [_brief_widget(c, reasons)]
 
 
 def tool_note(c: dict, text: str) -> tuple[str, list]:
     text = " ".join((text or "").split())[:400]
     if not text:
-        return "Schreib mir die Begründung bitte in einem Satz.", []
+        return "Please write me the reason in one sentence.", []
     c["note"] = c["booking"]["note"] = text
-    return f"Die Begründung steht in der Anfrage an {EMP['approver']}: „{text}“.", []
+    return f"The reason is in the request to {EMP['approver']}: \"{text}\".", []
 
 
 def tool_times(c: dict, pickup: str | None = None, ret: str | None = None) -> tuple[str, list]:
     b = c["booking"]
     np, nr = pickup or b["pickup"], ret or b["return"]
     fp, fr = _fit(b["station"], np, "pickup"), _fit(_rst(b), nr, "return")
-    moved = " Zu deiner Wunschzeit hat die Station zu, ich habe die nächste offene Zeit genommen." if (fp, fr) != (np, nr) else ""
+    moved = " The station is closed at the time you wanted, so I took the next open time." if (fp, fr) != (np, nr) else ""
     if _dt(fr) <= _dt(fp):
-        return "Die Rückgabe muss nach der Abholung liegen. Nenn mir bitte beide Zeiten.", []
+        return "The return has to be after the pickup. Please give me both times.", []
     b["pickup"], b["return"] = fp, fr
     _refresh(c)
     _finish(c)
-    return f"Geändert: Abholung {_when(b['pickup'])}, Rückgabe {_when(b['return'])}.{moved} Neuer Preis {eur(b['price_total'])}.", [_trip_view(c)]
+    return f"Changed: pickup {_when(b['pickup'])}, return {_when(b['return'])}.{moved} New price {eur(b['price_total'])}.", [_trip_view(c)]
 
 
 def tool_station(c: dict, query: str = "", station_id: str = "") -> tuple[str, list]:
@@ -1210,16 +1210,16 @@ def tool_station(c: dict, query: str = "", station_id: str = "") -> tuple[str, l
     elif query:
         st = find_station(query)
     if not st:
-        return f"Zu „{query}“ finde ich keine SIXT-Station. Versuch es mit einer Stadt, einem Flughafen oder einem Bahnhof.", []
+        return f"I can't find a SIXT station for \"{query}\". Try a city, an airport or a train station.", []
     b["station"] = st
     b["return_station"] = None  # neue Abholstation: die Rückgabe läuft wieder dort, eine Einweg-Rückgabe wird neu gewählt
     b["pickup"], b["return"] = _fit(st, b["pickup"], "pickup"), _fit(st, b["return"], "return")
     _refresh(c)
     _finish(c)
     if not b["offer"]:
-        return f"An der Station {st['title']} gibt es für den Zeitraum kein Angebot.", []
-    return (f"Abholung und Rückgabe jetzt an der Station **{st['title']}** ({st['hours_text']}). "
-            f"{b['offer']['title']} kostet dort {eur(b['price_total'])}."), []
+        return f"There's no offer at {st['title']} for these dates.", []
+    return (f"Pickup and return are now at **{st['title']}** ({st['hours_text']}). "
+            f"The {b['offer']['title']} costs {eur(b['price_total'])} there."), []
 
 
 # ---------- Rückgabe-Retter: echte Auswege, wenn die Rückgabe nicht zu den Öffnungszeiten passt ----------
@@ -1232,7 +1232,7 @@ def _trip_view(c: dict) -> dict:
     w = _trip_widget(c)
     rs = c["booking"].get("return_station")
     if rs:
-        w["stops"][-1]["sub"] = f"{rs['title']} (Einweg)"
+        w["stops"][-1]["sub"] = f"{rs['title']} (one-way)"
     return w
 
 
@@ -1283,7 +1283,7 @@ def tool_returns(c: dict, back: str = "") -> tuple[str, list]:
     b = c["booking"]
     cur, st, rst = b["offer"], b["station"], _rst(b)
     if not cur:
-        return "Dafür brauche ich erst ein Auto in der Buchung.", []
+        return "For that I need a car in the booking first.", []
     want, assumed = _back_time(c, back)
     dest = c.get("dest")
     home = (st["lat"], st["lon"]) if st.get("lat") else None
@@ -1316,7 +1316,7 @@ def tool_returns(c: dict, back: str = "") -> tuple[str, list]:
                 locs.append(l)
         sts = [s for s in _vars.map(lambda l: _safe(lambda: _station(l)), locs[:10]) if s and s.get("lat")]
         sts.sort(key=lambda s: _km(home, (s["lat"], s["lon"])))
-        _step(f"Öffnungszeiten von {len(seen)} Stationen in der Nähe geprüft, {len(sts)} haben um {want:%H:%M} noch offen")
+        _step(f"Checked opening hours of {len(seen)} stations nearby, {len(sts)} are still open at {want:%H:%M}")
         for s in sts[:3]:
             t = _up15(leave + timedelta(minutes=_leg(origin, (s["lat"], s["lon"]))[1] + 10))
             if _is_open(s, _iso(t)):
@@ -1333,7 +1333,7 @@ def tool_returns(c: dict, back: str = "") -> tuple[str, list]:
             jobs.append(("dest", s, _iso(t)))
 
     got = list(_vars.map(lambda j: _safe(lambda: _return_variant(c, j[1], j[2])), jobs))
-    _step(f"Echte Preise für {len(jobs)} Rückgaben bei SIXT abgefragt")
+    _step(f"Got real SIXT prices for {len(jobs)} returns")
     base = cur["price_total"]
     picked: dict[str, tuple] = {}
     for (kind, s, iso), v in zip(jobs, got):
@@ -1346,49 +1346,49 @@ def tool_returns(c: dict, back: str = "") -> tuple[str, list]:
     for kind, s, iso, v in (picked[k] for k in ("home", "late", "dest") if k in picked):
         o, t = v["offer"], _dt(iso)
         delta = round(o["price_total"] - base, 2)
-        pay = (f"{cur['title']} gibt es dafür nicht, mit {o['title']} {eur(o['price_total'])} statt {eur(base)}." if not v["same"]
-               else f"{o['title']} bleibt bei {eur(base)}." if abs(delta) < 0.01 else f"{o['title']} {eur(o['price_total'])} statt {eur(base)}.")
+        pay = (f"The {cur['title']} isn't available for that, with the {o['title']} {eur(o['price_total'])} instead of {eur(base)}." if not v["same"]
+               else f"The {o['title']} stays at {eur(base)}." if abs(delta) < 0.01 else f"The {o['title']} for {eur(o['price_total'])} instead of {eur(base)}.")
         close = (_window(s, t) or ("", ""))[1]
         # why: die Konsequenz in einem Halbsatz, sub: Zeit, Station und der echte Preis
         if kind == "same":
-            title = f"Um {t:%H:%M} an derselben Station zurückgeben"
-            why = f"Die Station hat dann noch offen{' (bis ' + close + ')' if close else ''}, du gibst wie geplant ab."
+            title = f"Return at {t:%H:%M} at the same station"
+            why = f"The station is still open then{' (until ' + close + ')' if close else ''}, you return as planned."
             sub = f"{_day(t)}, {st['title']}. {pay}"
         elif kind == "morning":
-            title = f"{'Am nächsten Morgen' if (t.date() - want.date()).days == 1 else _day(t)} um {t:%H:%M} an derselben Station"
-            why = "Das Auto steht über Nacht bei dir."
+            title = f"{'Next morning' if (t.date() - want.date()).days == 1 else _day(t)} at {t:%H:%M} at the same station"
+            why = "You keep the car overnight."
             sub = f"{_day(t)}, {st['title']}. {pay}"
         elif kind == "late":
             km, _mins, real = _leg(home, (s["lat"], s["lon"]))
             guess = guess or not real
-            onward = "dann ohne Auto weiter" if c.get("flight") else "dann mit der Bahn heim" if s["type"] in ("airport", "train_station") else "dann ohne Auto heim"
-            title = f"{'Am selben Abend' if t.hour >= 17 else 'Am selben Tag'} an der Station {s['title']}"
-            why = f"{max(1, round(km))} km von {st['title']}{'' if real else ' (Schätzung)'}, {onward}."
-            sub = f"Rückgabe {t:%H:%M}, offen bis {close}. Einweg: {pay}"
+            onward = "then carry on without a car" if c.get("flight") else "then home by train" if s["type"] in ("airport", "train_station") else "then home without a car"
+            title = f"{'Same evening' if t.hour >= 17 else 'Same day'} at {s['title']}"
+            why = f"{max(1, round(km))} km from {st['title']}{'' if real else ' (estimate)'}, {onward}."
+            sub = f"Return {t:%H:%M}, open until {close}. One-way: {pay}"
         else:
-            title = f"Gleich in {dest.title()} abgeben"
-            why = "Die Rückfahrt mit dem Auto entfällt, heim geht es ohne Auto."
-            sub = f"Rückgabe {t:%H:%M} an der Station {s['title']}. Einweg: {pay}"
+            title = f"Drop it off in {dest.title()}"
+            why = "No drive back, you go home without the car."
+            sub = f"Return {t:%H:%M} at {s['title']}. One-way: {pay}"
         opts.append({"kind": kind, "icon": s["type"], "title": title, "why": why, "sub": sub, "price": o["price_total"], "delta": delta, "key": f"{s['id']}|{iso}",
-                     "action": {"type": "set_return", "station_id": s["id"], "time": iso}, "label": f"Rückgabe {_when(iso)}, {s['title']}"})
+                     "action": {"type": "set_return", "station_id": s["id"], "time": iso}, "label": f"Return {_when(iso)}, {s['title']}"})
 
     w = _window(rst, want)
-    shut = f"schließt um {w[1]}" if w and want.strftime("%H:%M") > _hm(w[1]) else "hat dann zu"
-    lead = (f"Du wärst gegen {want:%H:%M} zurück" + (", damit rechne ich, solange du mir keine Uhrzeit nennst" if assumed else "")
-            + (f". Die Station {rst['title']} {shut}." if not open_then else "."))
+    shut = f"closes at {w[1]}" if w and want.strftime("%H:%M") > _hm(w[1]) else "is closed then"
+    lead = (f"You'd be back around {want:%H:%M}" + (", I'm assuming that until you tell me a time" if assumed else "")
+            + (f". The station {rst['title']} {shut}." if not open_then else "."))
     if not opts:
-        return (f"{lead} Dafür finde ich bei SIXT gerade keine Rückgabe mit Preis, die Buchung bleibt bei {_when(b['return'])}. "
-                "Nenn mir eine andere Uhrzeit oder eine Station, dann rechne ich neu."), []
+        return (f"{lead} I can't find a priced return at SIXT for that right now, so the booking stays at {_when(b['return'])}. "
+                "Give me another time or a station and I'll recalculate."), []
     if (c.get("questions") or [{}])[0].get("key") == "return_early":
         c["asked"] = "return_early"  # die Auswege beantworten die offene Frage: ihr Text wird nicht noch einmal angehängt
-    ways = {1: "einen Weg", 2: "zwei Wege", 3: "drei Wege"}[len(opts)]
+    ways = {1: "one option", 2: "two options", 3: "three options"}[len(opts)]
     best = min(opts, key=lambda x: x["delta"])
-    cost = "ohne Aufpreis" if best["delta"] < 0.01 else f"für {eur(best['delta'])} mehr"
-    widget = {"type": "returns", "verdict": f"Zurück gegen {want:%H:%M}, die Station {shut}" if not open_then else f"Rückgabe um {want:%H:%M} geht",
+    cost = "at no extra cost" if best["delta"] < 0.01 else f"for {eur(best['delta'])} more"
+    widget = {"type": "returns", "verdict": f"Back around {want:%H:%M}, the station {shut}" if not open_then else f"Return at {want:%H:%M} works",
               "car": cur["title"], "base": base, "back": _iso(want), "assumed": assumed, "station": st["title"], "options": opts,
               "selected": f"{rst['id']}|{b['return']}", "estimate": guess}
-    return (f"{lead} Es gibt {ways}, jeder mit echtem Preis von SIXT. Am günstigsten {cost}: {best['title'][:1].lower() + best['title'][1:]}. "
-            "Tipp einen an, dann stelle ich die Rückgabe um."), [widget]
+    return (f"{lead} There are {ways}, each with a real SIXT price. Cheapest, {cost}: {best['title'][:1].lower() + best['title'][1:]}. "
+            "Tap one and I'll change the return."), [widget]
 
 
 def tool_return(c: dict, station_id: str = "", when: str = "", query: str = "") -> tuple[str, list]:
@@ -1398,24 +1398,24 @@ def tool_return(c: dict, station_id: str = "", when: str = "", query: str = "") 
     if station_id or query:
         target = _station_by_id(station_id) if station_id else find_station(query)
         if not target:
-            return "Diese Station finde ich bei SIXT nicht. Nenn mir eine Stadt, einen Flughafen oder einen Bahnhof.", []
+            return "I can't find that station at SIXT. Give me a city, an airport or a train station.", []
     want = when or b["return"]
     fr = _fit(target, want, "return")
     if _dt(fr) <= _dt(b["pickup"]):
-        return "Die Rückgabe muss nach der Abholung liegen. Nenn mir bitte eine spätere Zeit.", []
+        return "The return has to be after the pickup. Please give me a later time.", []
     one_way = target["id"] != st["id"]
     b["return_station"], b["return"] = (target if one_way else None), fr
     _refresh(c)  # holt die Angebote mit der Rückgabestation: bei Einweg steckt der Einwegpreis im Angebot
     if not b["offer"]:
-        raise RuntimeError(f"kein Angebot für die Rückgabe an der Station {target['title']}")
+        raise RuntimeError(f"no offer for a return at {target['title']}")
     c["return_drive"] = _leg(tuple(PLACES[c["dest"]]), (target["lat"], target["lon"]))[1] + 10 if one_way and c.get("dest") and target.get("lat") else None
     c.setdefault("acks", {})["return_early"] = True  # die Rückgabe ist jetzt bewusst gewählt
     _finish(c)
-    moved = " Zur Wunschzeit hat die Station zu, ich habe die nächste offene Zeit genommen." if fr != want else ""
-    where = f"an der Station **{target['title']}** (Einweg, {target['hours_text']})" if one_way else f"an der Station {st['title']}"
+    moved = " The station is closed at the time you wanted, so I took the next open time." if fr != want else ""
+    where = f"at **{target['title']}** (one-way, {target['hours_text']})" if one_way else f"at {st['title']}"
     why = b["check"]["reason"]
-    over = "" if b["check"]["compliant"] else f" Damit gilt: {why[:1].lower() + why[1:]}. {EMP['approver']} entscheidet bei der Freigabe."
-    return (f"Rückgabe jetzt {_when(b['return'])} {where}.{moved} **{b['offer']['title']}** kostet damit {eur(b['price_total'])} gesamt.{over}"), [_trip_view(c)]
+    over = "" if b["check"]["compliant"] else f" That means: {why[:1].lower() + why[1:]}. {EMP['approver']} decides at approval."
+    return (f"Return is now {_when(b['return'])} {where}.{moved} The **{b['offer']['title']}** now costs {eur(b['price_total'])} in total.{over}"), [_trip_view(c)]
 
 
 # ---------- Durchmieten statt Doppelmiete ----------
@@ -1427,8 +1427,8 @@ CHAIN_GAP_H = 18
 
 
 def _chain_chips() -> list[dict]:
-    return [{"label": "Durchmieten", "action": {"type": "answer", "key": "chain", "value": "yes"}},
-            {"label": "Getrennt lassen", "action": {"type": "answer", "key": "chain", "value": "no"}}]
+    return [{"label": "Keep the car through", "action": {"type": "answer", "key": "chain", "value": "yes"}},
+            {"label": "Keep them separate", "action": {"type": "answer", "key": "chain", "value": "no"}}]
 
 
 def _chain_pairs() -> list[tuple[dict, dict]]:
@@ -1479,14 +1479,14 @@ def _chain_widget(a: dict, z: dict, one: dict) -> dict:
     saving = round(two - one["price_total"], 2)
     gap = (_dt(bz["pickup"]) - _dt(ba["return"])).total_seconds() / 3600
     late = _chain_late(z)
-    points = [f"Eine Übergabe weniger: die Rückgabe {_when(ba['return'])} und die Abholung {_when(bz['pickup'])} entfallen."]
+    points = [f"One handover less: the return on {_when(ba['return'])} and the pickup on {_when(bz['pickup'])} are no longer needed."]
     if late:
-        points.append(f"Du bist pünktlich: getrennt gebucht wärst du erst gegen {late[0]:%H:%M} bei {z['event']['title']}, "
-                      f"{'die Station öffnet erst um ' + late[1] if late[1] else 'die Station hat so früh zu'}. So steht das Auto schon bei dir.")
+        points.append(f"You're on time: booked separately you'd only reach {z['event']['title']} around {late[0]:%H:%M}, "
+                      f"{'the station only opens at ' + late[1] if late[1] else 'the station is closed that early'}. This way the car is already with you.")
     else:
-        points.append(f"Das Auto steht {'morgens ' if _dt(bz['pickup']).hour < 11 else ''}schon bei dir, du fährst zu {z['event']['title']} los, wann du willst.")
-    verdict = (f"Eine Miete statt zwei: {eur(saving)} günstiger" if saving >= 0.5 else
-               f"Eine Miete statt zwei: {eur(-saving)} mehr, dafür eine Übergabe weniger" if saving <= -0.5 else "Eine Miete statt zwei, zum gleichen Preis")
+        points.append(f"The car is already with you{' in the morning' if _dt(bz['pickup']).hour < 11 else ''}, you leave for {z['event']['title']} whenever you like.")
+    verdict = (f"One rental instead of two: {eur(saving)} cheaper" if saving >= 0.5 else
+               f"One rental instead of two: {eur(-saving)} more, but one handover less" if saving <= -0.5 else "One rental instead of two, same price")
     return {"type": "chain", "verdict": verdict, "station": ba["station"]["title"], "first": lane(a, ba), "second": lane(z, bz),
             "one": {"pickup": ba["pickup"], "return": bz["return"], "car": one["title"], "price": one["price_total"], "days": _days(ba["pickup"], bz["return"])},
             "two": two, "saving": saving, "gap_hours": round(gap, 1), "points": points, "late": bool(late)}
@@ -1519,11 +1519,11 @@ def _chain_offer(a: dict, z: dict):
                 w = _chain_widget(a, z, one)
                 a["chain"] = {"with": z["id"], "title": z["event"]["title"], "state": "open", "one": one["price_total"], "two": w["two"]}
                 late = _chain_late(z)
-                text = (f"Am {_when(bz['pickup'])[:-6]} brauchst du für **{z['event']['title']}** wieder ein Auto. "
-                        f"Durchmieten kostet {eur(one['price_total'])} statt {eur(w['two'])}"
-                        + (f" und du bist pünktlich." if late else ".") + " Soll ich?")
+                text = (f"On {_when(bz['pickup'])[:-6]} you need a car again for **{z['event']['title']}**. "
+                        f"Keeping this one through costs {eur(one['price_total'])} instead of {eur(w['two'])}"
+                        + (" and you're on time." if late else ".") + " Shall I?")
                 a["messages"].append(_msg("agent", text, [w], _chain_chips()))
-                _voice(a, a["messages"][-1], "zwei Fahrten hintereinander ab derselben Station lassen sich als eine Miete durchmieten")  # das Modell formuliert, die Zahlen bleiben die des Codes
+                _voice(a, a["messages"][-1], "two back-to-back trips from the same station can be one continuous rental")  # das Modell formuliert, die Zahlen bleiben die des Codes
                 a["alert"] = True
                 a["seq"] += 1
                 return
@@ -1539,16 +1539,16 @@ def _chain_apply(c: dict, yes: bool) -> tuple[str, list]:
     z = CASES.get(ch["with"])
     if not yes:
         ch["state"] = "no"
-        return f"In Ordnung, **{ch['title']}** bleibt eine eigene Fahrt mit eigener Buchung.", []
+        return f"Okay, **{ch['title']}** stays a separate trip with its own booking.", []
     bz = (z or {}).get("booking")
     if not bz or z["status"] not in ("open", "declined") or z["linked_to"] or bz["station"]["id"] != b["station"]["id"] or _dt(bz["return"]) <= _dt(b["pickup"]):
         ch["state"] = "no"
-        return f"**{ch['title']}** hat sich inzwischen geändert, deshalb bleibt es bei zwei getrennten Buchungen.", []
+        return f"**{ch['title']}** has changed in the meantime, so it stays two separate bookings.", []
     old_ret, old_pick = b["return"], bz["pickup"]
     b["return_station"], b["return"] = None, _fit(b["station"], bz["return"], "return")
     _refresh(c)  # echtes Angebot für den durchgehenden Zeitraum. Lehnt SIXT ab, stellt act die Buchung zurück und der Vorschlag bleibt offen.
     if not b["offer"]:
-        raise RuntimeError("kein Angebot für den durchgehenden Zeitraum")
+        raise RuntimeError("no offer for the continuous period")
     ez, dz = z["event"], _drive(z)
     start, end = ((_iso(_dt(bz["pickup"]) + timedelta(minutes=dz)), _iso(_dt(bz["return"]) - timedelta(minutes=dz))) if ez.get("all_day")
                   else (ez["start"], ez["end"]))
@@ -1560,8 +1560,8 @@ def _chain_apply(c: dict, yes: bool) -> tuple[str, list]:
     z["seq"] += 1
     (c.get("acks") or {}).pop("return_early", None)  # die Rückgabe ist neu: gegen den zweiten Termin frisch prüfen
     _finish(c)
-    return (f"Durchgemietet: eine Miete von {_when(b['pickup'])} bis {_when(b['return'])}, **{b['offer']['title']}** für {eur(b['price_total'])} gesamt. "
-            f"**{ez['title']}** läuft jetzt über diese Fahrt. Die Rückgabe {_when(old_ret)} und die Abholung {_when(old_pick)} entfallen."), [_trip_view(c)]
+    return (f"Done: one rental from {_when(b['pickup'])} to {_when(b['return'])}, **{b['offer']['title']}** for {eur(b['price_total'])} in total. "
+            f"**{ez['title']}** now runs on this trip. The return on {_when(old_ret)} and the pickup on {_when(old_pick)} are no longer needed."), [_trip_view(c)]
 
 
 def tool_protection(c: dict, pid: str) -> tuple[str, list]:
@@ -1569,39 +1569,39 @@ def tool_protection(c: dict, pid: str) -> tuple[str, list]:
     opts = b["options"]["protection"]
     hit = next((p for p in opts if p["id"] == str(pid) or (pid and pid.lower() in p["title"].lower())), None)
     if not hit:
-        return "Dieses Schutzpaket gibt es für das Auto nicht.", [_protection_widget(c)]
+        return "That protection package isn't available for this car.", [_protection_widget(c)]
     b["protection"] = hit["id"]
     _finish(c)
     p = b["protection_info"]
-    extra = f" Das sind {eur(p['per_day'])} pro Tag." if p["per_day"] else ""
-    return f"**{p['title']}** ist gewählt ({p['text']}).{extra} Gesamt {eur(b['price_total'])}.", []
+    extra = f" That's {eur(p['per_day'])} per day." if p["per_day"] else ""
+    return f"**{p['title']}** is selected ({p['text']}).{extra} Total {eur(b['price_total'])}.", []
 
 
 def tool_mileage(c: dict, mid: str) -> tuple[str, list]:
     b = c["booking"]
     plans = b["options"]["mileage"]
-    hit = next((m for m in plans if m["id"] == str(mid)), None) or (next((m for m in plans if m["included_km"] is None), None) if "unbe" in str(mid).lower() else None)
+    hit = next((m for m in plans if m["id"] == str(mid)), None) or (next((m for m in plans if m["included_km"] is None), None) if re.search(r"unbe|unlim", str(mid).lower()) else None)
     if not hit:
-        return "Dieses Kilometerpaket gibt es für das Auto nicht.", [_mileage_widget(c)]
+        return "That mileage package isn't available for this car.", [_mileage_widget(c)]
     before = (_km_check(c)["current"] or {}).get("surcharge") or 0
     b["mileage"] = hit["id"]
     _finish(c)
     after = (_km_check(c)["current"] or {}).get("surcharge") or 0
-    note = (f" Das erspart dir rund {eur(before)} Nachzahlung für die Strecke." if before and not after
-            else f" Für deine Strecke kämen rund {eur(after)} Nachzahlung dazu." if after else "")
-    return f"Kilometerpaket **{hit['title']}** ist gewählt.{note} Gesamt {eur(b['price_total'])}.", []
+    note = (f" That saves you about {eur(before)} in extra mileage charges for the trip." if before and not after
+            else f" For your trip that adds about {eur(after)} in extra mileage charges." if after else "")
+    return f"Mileage package **{hit['title']}** is selected.{note} Total {eur(b['price_total'])}.", []
 
 
 def tool_extra(c: dict, xid: str, on: bool = True) -> tuple[str, list]:
     b = c["booking"]
     hit = next((x for x in b["options"]["extras"] if x["id"] == xid or (xid and xid.lower() in x["title"].lower())), None)
     if not hit:
-        return "Dieses Extra gibt es für das Auto nicht.", [_extras_widget(c)]
+        return "That extra isn't available for this car.", [_extras_widget(c)]
     cur = set(b.get("extras") or [])
     cur.add(hit["id"]) if on else cur.discard(hit["id"])
     b["extras"] = sorted(cur)
     _finish(c)
-    return f"**{hit['title']}** ist {'dabei' if on else 'wieder raus'} ({hit['label']}). Gesamt {eur(b['price_total'])}.", []
+    return f"**{hit['title']}** is {'added' if on else 'removed'} ({hit['label']}). Total {eur(b['price_total'])}.", []
 
 
 def _protection_widget(c: dict) -> dict:
@@ -1633,11 +1633,11 @@ def _mileage_widget(c: dict) -> dict:
     verdict = ""
     if k["trip_km"] and base:
         if not base["over_km"]:
-            verdict = f"Passt: rund {k['trip_km']} von {base['included_km']} km"
+            verdict = f"Fits: about {k['trip_km']} of {base['included_km']} km"
         elif best and best["id"] != base["id"]:
-            verdict = f"Rund {eur(base['surcharge'])} Nachzahlung oder {eur(best['price_total'])} für unbegrenzt"
+            verdict = f"About {eur(base['surcharge'])} extra to pay or {eur(best['price_total'])} for unlimited"
         else:
-            verdict = f"Rund {base['over_km']} km mehr als inklusive"
+            verdict = f"About {base['over_km']} km more than included"
     return {"type": "mileage", "options": k["options"], "selected": b.get("mileage"), "trip_km": k["trip_km"], "verdict": verdict,
             "best": best["id"] if best else None, "saving": k["saving"], "estimate": bool(k["trip_km"])}
 
@@ -1659,24 +1659,24 @@ def _featured_extras(c: dict) -> list[dict]:
 
     far = next((p for p in places if p in ABROAD), None)
     if far:
-        add(_extra(c, "auslandsfahrt"), f"Du fährst nach {far.title()}, das liegt in {ABROAD[far]}.")
+        add(_extra(c, "auslandsfahrt", "cross-border", "cross border", "foreign"), f"You're driving to {far.title()}, which is in {ABROAD[far]}.")
     month = _dt(b["pickup"]).month
     snow = next((p for p in places if p in SNOW), None)
     if snow and month in (11, 12, 1, 2, 3):
-        add(_extra(c, "schneeketten"), f"{snow.title()} liegt {SNOW[snow]}, im {MONTH_NAMES[month - 1]} kann dort Schnee liegen.")
+        add(_extra(c, "schneeketten", "snow chain"), f"{snow.title()} is {SNOW[snow]}, there can be snow there in {MONTH_NAMES[month - 1]}.")
     riders, drive = c.get("riders") or 0, _drive(c)
-    hours = f"{round(drive / 30) / 2:g}".replace(".", ",")
+    hours = f"{round(drive / 30) / 2:g}"
     if riders >= 2:
-        group = {2: "zu zweit", 3: "zu dritt", 4: "zu viert", 5: "zu fünft"}.get(riders, f"mit {riders} Personen")
-        add(_extra(c, "zusatzfahrer"), f"Ihr fahrt {group}: mit Zusatzfahrer darf noch jemand ans Steuer.")
+        group = {2: "two", 3: "three", 4: "four", 5: "five"}.get(riders, str(riders))
+        add(_extra(c, "zusatzfahrer", "additional driver"), f"There are {group} of you: with an additional driver someone else may drive too.")
     elif (e.get("attendees") or 0) >= 2 and c.get("oneway_km") and drive >= 120:
-        add(_extra(c, "zusatzfahrer"), f"Rund {hours} Stunden Fahrt je Strecke: falls jemand mitfährt, könnt ihr euch abwechseln.")
+        add(_extra(c, "zusatzfahrer", "additional driver"), f"About {hours} hours of driving each way: if someone comes along, you can take turns.")
     if c.get("flight") and not e.get("all_day"):
         slack = (_dt(e["start"]) - _dt(b["pickup"])).total_seconds() / 60 - drive
         if slack <= 45:
-            add(_extra(c, "priority"), "Zwischen Landung und Termin ist wenig Luft: am Priority-Schalter gibt es den Schlüssel ohne Warteschlange.")
+            add(_extra(c, "priority"), "There's little time between landing and the meeting: at the priority counter you get the key without queueing.")
         if not (b["offer"] or {}).get("electric"):
-            add(_extra(c, "tankservice"), "Du gibst am Flughafen ab: mit dem Tankservice sparst du dir die Tankstelle davor.")
+            add(_extra(c, "tankservice", "refuel", "fuel service"), "You return at the airport: with the refuelling service you skip the petrol station before.")
     return out
 
 
@@ -1696,7 +1696,7 @@ def tool_extras(c: dict, items: list | None = None) -> tuple[str, list]:
     """Extras zum Termin: hebt passende Extras mit Grund hervor. items vom Modell ([{id, reason}]), sonst die Regeln."""
     opts = c["booking"]["options"]["extras"]
     if not opts:
-        return "Für dieses Auto bietet SIXT gerade keine Extras an.", []
+        return "SIXT doesn't offer any extras for this car right now.", []
     feat = None
     if items:
         feat = []
@@ -1709,10 +1709,10 @@ def tool_extras(c: dict, items: list | None = None) -> tuple[str, list]:
     w = _extras_widget(c, feat or None)
     names = [x["title"] for f in w["featured"] for x in w["options"] if x["id"] == f["id"]]
     if not names:
-        return "Für diesen Termin sehe ich kein Extra, das du brauchst. Darunter steht trotzdem alles, was SIXT für das Auto anbietet.", [w]
-    listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " und " + names[-1]
-    return (f"Zu diesem Termin {'passt' if len(names) == 1 else 'passen'} **{listed}**. Gebucht ist davon noch nichts, "
-            "ein Tipp auf den Schalter nimmt es dazu."), [w]
+        return "I don't see an extra you need for this trip. Below is everything SIXT offers for the car anyway.", [w]
+    listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    return (f"For this trip, **{listed}** {'fits' if len(names) == 1 else 'fit'}. Nothing is booked yet, "
+            "tap the switch to add it."), [w]
 
 
 def tool_stop(c: dict, city: str) -> tuple[str, list]:
@@ -1720,23 +1720,23 @@ def tool_stop(c: dict, city: str) -> tuple[str, list]:
     b = c["booking"]
     key = _city(city or "") or (city or "").lower().strip()
     if key not in PLACES or not c.get("dest"):
-        return f"Den Ort „{city}“ kann ich für die Strecke nicht einrechnen. Nenn mir bitte eine größere Stadt in der Nähe.", []
+        return f"I can't add \"{city}\" to the route. Please give me a bigger town nearby.", []
     stops = c.setdefault("stops", [])
     if key != c["dest"] and key not in stops:
         stops.append(key)
     _finish(c)
     k = _km_check(c)
     cur = k["current"] or {}
-    text = f"Mit dem Abstecher nach **{key.title()}** sind es rund {b['trip_km']} km (Schätzung)."
+    text = f"With the detour to **{key.title()}** it's about {b['trip_km']} km (estimate)."
     if cur.get("surcharge"):
-        text += f" Das sind {cur['over_km']} km mehr als im Paket, rund {eur(cur['surcharge'])} Nachzahlung."
+        text += f" That's {cur['over_km']} km more than the package, about {eur(cur['surcharge'])} extra to pay."
     widgets = [_mileage_widget(c)]
     feat = _featured_extras(c)
     if feat:
         w = _extras_widget(c, feat)
         names = [x["title"] for f in w["featured"] for x in w["options"] if x["id"] == f["id"]]
-        listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " und " + names[-1]
-        text += f" Dazu {'passt' if len(names) == 1 else 'passen'} {listed}."
+        listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+        text += f" {listed} {'fits' if len(names) == 1 else 'fit'} well with that."
         widgets.append(w)
     return text, widgets
 
@@ -1762,7 +1762,7 @@ def _station_fee(draft_id: str | None) -> float | None:
     s = sixt.call("GetBookingSummary", {"booking_id": draft_id})
     for grp in s.get("price_breakdown") or []:
         for ln in grp.get("lines") or []:
-            if "standortzuschlag" in (ln.get("description") or "").lower():
+            if re.search(r"standortzuschlag|location (fee|surcharge)", (ln.get("description") or "").lower()):
                 return round(ln.get("amount") or 0, 2) or None
     return None
 
@@ -1773,7 +1773,7 @@ def tool_savings(c: dict) -> tuple[str, list]:
     b = c["booking"]
     cur, st = b["offer"], b["station"]
     if not cur:
-        return "Dafür brauche ich erst ein Auto in der Buchung.", []
+        return "For that I need a car in the booking first.", []
     base = cur["price_total"]
     levers: list[dict] = []
     draft = c.get("draft_id")
@@ -1784,7 +1784,7 @@ def tool_savings(c: dict) -> tuple[str, list]:
     locs = [l for l in (_safe(lambda: find_stations(city)) or [])
             if l["location_id"] != st["id"] and not BAD_STATION.search(l.get("title", ""))][:4]
     hits = [h for h in _vars.map(lambda l: _safe(lambda: _station_variant(l, b, cur)), locs) if h]
-    _step(f"Preise an {len(locs) + 1} Stationen in {city} verglichen" if locs else f"In {city} gibt es nur diese Station")
+    _step(f"Compared prices at {len(locs) + 1} stations in {city}" if locs else f"{city} only has this station")
     by_station = []
     for other, same in hits:
         save = round(base - same["price_total"], 2)
@@ -1792,23 +1792,23 @@ def tool_savings(c: dict) -> tuple[str, list]:
             continue
         away = ""
         if st.get("lat") and other.get("lat"):
-            away = f" Rund {max(1, round(_km((st['lat'], st['lon']), (other['lat'], other['lon']))))} km von {st['title']} entfernt (Schätzung)."
-        by_station.append({"kind": "station", "icon": other["type"], "title": f"An der Station {other['title']} abholen",
-                           "sub": f"{same['title']} dort {eur(same['price_total'])} statt {eur(base)}.{away}",
+            away = f" About {max(1, round(_km((st['lat'], st['lon']), (other['lat'], other['lon']))))} km from {st['title']} (estimate)."
+        by_station.append({"kind": "station", "icon": other["type"], "title": f"Pick up at {other['title']}",
+                           "sub": f"The {same['title']} there for {eur(same['price_total'])} instead of {eur(base)}.{away}",
                            "saving": save, "action": {"type": "set_station", "station_id": other["id"]}, "label": f"Station {other['title']}"})
     levers += sorted(by_station, key=lambda x: -x["saving"])[:2]
 
     # 2. Günstigstes passendes Auto im Budget an der jetzigen Station
     pool = _safe(lambda: offers_for(b, full=True)) or offers_for(b)
     fits = [o for o in pool if o["compliant"] and (o["passengers"] or 0) >= 4 and (not o["electric"] or _ev_ok(o, c))]
-    _step(f"{len(fits)} Autos im Budget an der Station {st['title']} verglichen")
+    _step(f"Compared {len(fits)} cars within budget at {st['title']}")
     cheap = next((o for o in fits if o["id"] != cur["id"] and o["price_total"] <= base - 1), None)
     if cheap:
-        spec = ", ".join(str(x) for x in [cheap["passengers"] and f"{cheap['passengers']} Sitze", cheap["bags"] and f"{cheap['bags']} Koffer",
-                                           cheap["transmission"], cheap["electric"] and "elektrisch"] if x)
-        levers.append({"kind": "car", "icon": "car", "title": f"{cheap['title']} statt {cur['title']}",
-                       "sub": f"{spec}. {eur(cheap['price_total'])} statt {eur(base)}.", "saving": round(base - cheap["price_total"], 2),
-                       "action": {"type": "select_offer", "offer_id": cheap["id"]}, "label": f"{cheap['title']} nehmen"})
+        spec = ", ".join(str(x) for x in [cheap["passengers"] and f"{cheap['passengers']} seats", cheap["bags"] and f"{cheap['bags']} bags",
+                                           cheap["transmission"], cheap["electric"] and "electric"] if x)
+        levers.append({"kind": "car", "icon": "car", "title": f"{cheap['title']} instead of {cur['title']}",
+                       "sub": f"{spec}. {eur(cheap['price_total'])} instead of {eur(base)}.", "saving": round(base - cheap["price_total"], 2),
+                       "action": {"type": "select_offer", "offer_id": cheap["id"]}, "label": f"Take the {cheap['title']}"})
 
     # 3. Ein Miettag weniger: SIXT rechnet in 24-Stunden-Blöcken ab der Abholung
     e = c["event"]
@@ -1821,59 +1821,59 @@ def tool_savings(c: dict) -> tuple[str, list]:
         if _dt(ret) >= end + timedelta(minutes=_drive(c)) and _fit(st, ret, "return") == ret:
             snap = {"station": st, "return_station": b.get("return_station"), "pickup": b["pickup"], "return": ret}
             same = _same_car(_safe(lambda: offers_for(snap)) or [], cur) or _same_car(_safe(lambda: offers_for(snap, full=True)) or [], cur)
-            _step("Preis mit einem Miettag weniger geprüft")
+            _step("Checked the price with one rental day less")
             if same and same["price_total"] <= base - 1:
-                levers.append({"kind": "time", "icon": "clock", "title": f"Rückgabe schon {_when(ret)}",
-                               "sub": f"Ein Miettag weniger, SIXT rechnet in 24-Stunden-Blöcken ab der Abholung. {eur(same['price_total'])} statt {eur(base)}.",
-                               "saving": round(base - same["price_total"], 2), "action": {"type": "set_times", "return": ret}, "label": f"Rückgabe {_when(ret)}"})
+                levers.append({"kind": "time", "icon": "clock", "title": f"Return already on {_when(ret)}",
+                               "sub": f"One rental day less, SIXT bills in 24-hour blocks from pickup. {eur(same['price_total'])} instead of {eur(base)}.",
+                               "saving": round(base - same["price_total"], 2), "action": {"type": "set_times", "return": ret}, "label": f"Return {_when(ret)}"})
 
     levers = sorted(levers, key=lambda x: -x["saving"])[:3]
     fee = fee_job.result()
-    checked = (f"{len(locs) + 1} Stationen in {city}" if locs else f"die Station {st['title']}") + f" und {len(fits)} Autos im Budget verglichen"
+    checked = "compared " + (f"{len(locs) + 1} stations in {city}" if locs else f"the station {st['title']}") + f" and {len(fits)} cars within budget"
     if not levers:
-        return (f"Günstiger geht es für diesen Zeitraum nicht: ich habe {checked}. "
-                f"**{cur['title']}** für {eur(base)} ist schon der beste Preis."), []
-    w = {"type": "savings", "verdict": f"Bis zu {eur(levers[0]['saving'])} günstiger", "base": base, "car": cur["title"], "station": st["title"],
+        return (f"It doesn't get cheaper for these dates: I {checked}. "
+                f"The **{cur['title']}** for {eur(base)} is already the best price."), []
+    w = {"type": "savings", "verdict": f"Up to {eur(levers[0]['saving'])} cheaper", "base": base, "car": cur["title"], "station": st["title"],
          "levers": levers, "checked": checked[0].upper() + checked[1:], "fee": fee}
     top = levers[0]
-    return (f"Ich habe {checked}. Der größte Hebel: {top['title']}, das spart **{eur(top['saving'])}** beim Mietpreis."), [w]
+    return (f"I {checked}. The biggest lever: {top['title']}, which saves **{eur(top['saving'])}** on the rental price."), [w]
 
 
 def tool_show(c: dict, what: str, city: str = "") -> tuple[str, list]:
     b = c["booking"]
     if what in ("offers", "plain", "electric", "premium", "cheap"):
         if what == "electric":
-            found, title = _search(c, electric=True), "Elektrisch an dieser Station"
+            found, title = _search(c, electric=True), "Electric at this station"
         elif what == "plain":
-            found, title = [o for o in _search(c, electric=False) if o["compliant"]], "Verbrenner im Budget"
+            found, title = [o for o in _search(c, electric=False) if o["compliant"]], "Combustion cars within budget"
         elif what == "premium":
-            found, title = _search(c, sort="premium"), "Die größten Wagen an dieser Station"
+            found, title = _search(c, sort="premium"), "The biggest cars at this station"
         else:
-            found, title = [o for o in _search(c) if (o["passengers"] or 0) >= 4], "Passende Autos, günstigste zuerst"
+            found, title = [o for o in _search(c) if (o["passengers"] or 0) >= 4], "Suitable cars, cheapest first"
         if not found:
-            return "Dazu gibt es an dieser Station gerade nichts.", []
-        return "Tipp eins an, dann stelle ich die Buchung um.", [_offers_widget(c, found, title)]
+            return "There's nothing like that at this station right now.", []
+        return "Tap one and I'll update the booking.", [_offers_widget(c, found, title)]
     if what == "stations":
         q = city or c.get("dest") or COMPANY["home_city"]
         locs = _safe(lambda: find_stations(q)) or []
         if not locs:
             locs = find_stations(COMPANY["home_city"])
         sts = [{"id": l["location_id"], "title": l.get("title", ""), "type": l.get("type", ""), "hours_text": _hours_text(_hours(l))} for l in locs[:5]]
-        return "Diese Stationen kommen infrage.", [{"type": "stations", "stations": sts, "selected": b["station"]["id"]}]
+        return "These stations would work.", [{"type": "stations", "stations": sts, "selected": b["station"]["id"]}]
     if what == "protection":
-        return "Das sind die Schutzpakete von SIXT für dieses Auto.", [_protection_widget(c)]
+        return "These are the SIXT protection packages for this car.", [_protection_widget(c)]
     if what == "mileage":
         k = _km_check(c)
         cur, best = k["current"], k["best"]
         if not k["trip_km"] or not cur:
-            return "Das sind die Kilometerpakete für dieses Auto. Für die Strecke fehlt mir das Ziel.", [_mileage_widget(c)]
+            return "These are the mileage packages for this car. I don't know the destination to work out the distance.", [_mileage_widget(c)]
         if cur["surcharge"] and best and best["id"] != cur["id"]:
-            text = (f"Deine Strecke hat rund {k['trip_km']} km (Schätzung), im Paket sind {cur['included_km']} km. Das wären rund {eur(cur['surcharge'])} Nachzahlung "
-                    f"bei der Rückgabe. **{best['title']}** kostet {eur(best['price_total'])}.")
+            text = (f"Your trip is about {k['trip_km']} km (estimate), the package includes {cur['included_km']} km. That would be about {eur(cur['surcharge'])} extra to pay "
+                    f"at return. **{best['title']}** costs {eur(best['price_total'])}.")
         elif cur.get("included_km"):
-            text = f"Deine Strecke hat rund {k['trip_km']} km (Schätzung), im Paket sind {cur['included_km']} km. Das reicht."
+            text = f"Your trip is about {k['trip_km']} km (estimate), the package includes {cur['included_km']} km. That's enough."
         else:
-            text = f"Du fährst mit unbegrenzten Kilometern, die rund {k['trip_km']} km sind also abgedeckt."
+            text = f"You have unlimited mileage, so the roughly {k['trip_km']} km are covered."
         return text, [_mileage_widget(c)]
     if what == "extras":
         return tool_extras(c)
@@ -1885,9 +1885,9 @@ def tool_show(c: dict, what: str, city: str = "") -> tuple[str, list]:
         return tool_brief(c)
     if what == "rules":
         rules = [*G["lines"],
-                 f"Kostenstelle {EMP['cost_center']} steht auf jeder Buchung",
-                 f"Jede Buchung geht zur Freigabe an {EMP['approver']}"]
-        return "Das sind die Regeln deiner Firma für Mietwagen.", [{"type": "rules", "company": COMPANY["company"], "rules": rules}]
+                 f"Cost center {EMP['cost_center']} is on every booking",
+                 f"Every booking goes to {EMP['approver']} for approval"]
+        return "These are your company's rules for rental cars.", [{"type": "rules", "company": COMPANY["company"], "rules": rules}]
     if what == "ev":
         return tool_ev(c, city)
     return "", []
@@ -1900,18 +1900,18 @@ def tool_ev(c: dict, city: str = "") -> tuple[str, list]:
     dest = (city or "").lower() if (city or "").lower() in PLACES else c.get("dest")
     evs = _search(c, electric=True)
     if not G.get("allow_electric", True):
-        return "E-Autos sind in den Firmenregeln ausgeschlossen.", []
+        return "Electric cars are excluded by the company rules.", []
     if not evs:
-        return f"An der Station {st['title']} ist für den Zeitraum kein E-Auto frei.", []
+        return f"There's no electric car available at {st['title']} for these dates.", []
     car = b["offer"] if b["offer"] and b["offer"]["electric"] else next((o for o in evs if o["compliant"]), evs[0])
     widgets = []
     if dest and st.get("lat"):
         w = ev_plan(car["title"], (st["lat"], st["lon"]), PLACES[dest], st["title"], dest.title(), c["event"]["start"])
         widgets.append(w)
-        text = f"{w['verdict']} Gerechnet mit dem **{car['title']}** und rund {w['range_km']} km Reichweite."
+        text = f"{w['verdict']} Calculated with the **{car['title']}** and a range of about {w['range_km']} km."
     else:
-        text = "Für die Strecke fehlt mir das Ziel, aber diese E-Autos sind an der Station frei."
-    widgets.append(_offers_widget(c, evs, "Elektrisch an dieser Station"))
+        text = "I don't know the destination for the route, but these electric cars are available at the station."
+    widgets.append(_offers_widget(c, evs, "Electric at this station"))
     return text, widgets
 
 
@@ -1920,7 +1920,7 @@ def act(c: dict, action: dict, say: str | None = None) -> dict:
     say (Beschriftung des Chips): Der Chat will den Antworttext vom Modell. Die Aktion wirkt sofort und kommt sofort zurück,
     den Text schreibt das Modell danach (_voice). Ohne say, ohne Modell und für reine Anzeigen (show) bleibt die Vorlage."""
     t = action.get("type")
-    _begin(c, "Auswahl übernommen")
+    _begin(c, "Got your choice")
     try:
         with LOCK:
             c["alert"] = False
@@ -1937,7 +1937,7 @@ def act(c: dict, action: dict, say: str | None = None) -> dict:
             # behalten die Vorlage: dort gibt es nichts einzuordnen, und der Text steht ohne Wartezeit da.
             if say is not None and t in VOICED and not (t == "answer" and action.get("key") in ("pickup_late", "return_early", "project", "reason")):
                 was, now = before.get("price") or 0, c["booking"].get("price_total") or 0
-                _voice(c, m, "click", say, f"Gesamtpreis vorher {eur(was)}, jetzt {eur(now)}." if abs(was - now) > 0.005 else "Der Gesamtpreis ist gleich geblieben.")
+                _voice(c, m, "click", say, f"Total price before {eur(was)}, now {eur(now)}." if abs(was - now) > 0.005 else "The total price stayed the same.")
             return m
     finally:
         _end(c)
@@ -1951,7 +1951,7 @@ def _restore(c: dict, saved: dict, err: Exception) -> str:
     """SIXT hat eine Änderung abgelehnt: Buchung zurück auf den Stand davor."""
     c["booking"].update(saved)
     _finish(c)
-    return f"Das nimmt SIXT so nicht an ({str(err)[:120]}). Ich habe die Buchung gelassen, wie sie war."
+    return f"SIXT doesn't accept that ({str(err)[:120]}). I left the booking as it was."
 
 
 def _act(c: dict, t: str, action: dict) -> tuple[str, list]:
@@ -1975,15 +1975,15 @@ def _act(c: dict, t: str, action: dict) -> tuple[str, list]:
             if c["status"] in ("pending", "approved"):
                 if b["check"]["compliant"] and b["price_total"] <= (r.get("old_total") or 0) + 0.005:
                     c["_keep_approval"] = True  # im Budget und nicht teurer: die Freigabe bleibt gültig
-                    again = f" Die Buchung bleibt im Budget und wird nicht teurer, {EMP['approver']} wird nur informiert."
+                    again = f" The booking stays within budget and doesn't get more expensive, {EMP['approver']} just gets informed."
                 else:
                     c["status"], c["approval"] = "open", None
-                    again = f" Weil die Buchung teurer geworden ist, braucht sie eine neue Freigabe von {EMP['approver']}."
-            return (f"Umgeplant: Abholung {_when(b['pickup'])} an der Station **{b['station']['title']}**, "
-                    f"**{b['offer']['title']}** für {eur(b['price_total'])}.{again}"), [_trip_widget(c)]
+                    again = f" Because the booking got more expensive, it needs a new approval from {EMP['approver']}."
+            return (f"Replanned: pickup {_when(b['pickup'])} at **{b['station']['title']}**, "
+                    f"**{b['offer']['title']}** for {eur(b['price_total'])}.{again}"), [_trip_widget(c)]
         if t == "answer" and action.get("key") == "replan" and c.get("replan"):
             c["replan"]["state"] = "declined"
-            return "In Ordnung, die Buchung bleibt, wie sie war. Sag Bescheid, wenn ich doch umplanen soll.", []
+            return "Okay, the booking stays as it was. Let me know if you want me to replan after all.", []
         if t == "select_offer":
             text, widgets = tool_select(c, action.get("offer_id", ""))
         elif t == "set_times":
@@ -2005,7 +2005,7 @@ def _act(c: dict, t: str, action: dict) -> tuple[str, list]:
             text, widgets = tool_show(c, action.get("what", ""), action.get("city", ""))
         elif t == "ask":  # Annahme-Zeile rechts in der Buchung: die Frage steht mit ihren Antwortknöpfen im Chat
             q = next((x for x in c.get("questions") or [] if x["key"] == action.get("key")), None)
-            text, widgets = (q["text"] if q else "Das ist schon geklärt."), []
+            text, widgets = (q["text"] if q else "That's already sorted."), []
             if q:
                 c["_chips"], c["asked"] = q["chips"], q["key"]
         elif t == "answer" and action.get("key") == "chain" and (c.get("chain") or {}).get("state") == "open":
@@ -2013,23 +2013,23 @@ def _act(c: dict, t: str, action: dict) -> tuple[str, list]:
         elif t == "answer" and action.get("key") in ("pickup_late", "return_early"):
             c.setdefault("acks", {})[action["key"]] = True
             _finish(c)
-            text, widgets = "Alles klar, dann bleibt es dabei.", []
+            text, widgets = "All right, we'll leave it like that.", []
         elif t == "answer" and action.get("key") == "merge" and c.get("merge"):
             m = c["merge"]
             m["state"] = action.get("value", "no")
             if m["state"] == "yes":
                 text, widgets = tool_times(c, None, m["return"])
                 b = c["booking"]
-                text = f"Gut, der Wagen läuft bis nach **{m['title']}** weiter: Rückgabe {_when(b['return'])}, der Preis liegt bei {eur(b['price_total'])}."
+                text = f"Good, you keep the car until after **{m['title']}**: return {_when(b['return'])}, the price is {eur(b['price_total'])}."
             else:
                 other = CASES.get(m["event_id"])
                 if other and other["status"] == "linked":
                     other["linked_to"], other["status"] = None, "preparing"
                     _pool.submit(_build, other)
                 _finish(c)
-                text, widgets = f"In Ordnung, **{m['title']}** bekommt eine eigene Buchung in deiner Liste.", []
+                text, widgets = f"Okay, **{m['title']}** gets its own booking in your list.", []
         else:
-            text, widgets = "Das kann ich hier nicht ausführen.", []
+            text, widgets = "I can't do that here.", []
         return text, widgets
 
 
@@ -2058,11 +2058,11 @@ def _reply(c: dict, before: dict, text: str, widgets: list, chips: list | None =
         delta = round(b["price_total"] - (a.get("total") or b["price_total"]), 2)
         if c["status"] == "approved" and b["check"]["compliant"] and delta <= TOLERANCE:
             # Spielraum: kleine Änderung nach der Freigabe, der Chef wird nur informiert
-            what = {"return": f"Rückgabe {_when(b['return'])}", "pickup": f"Abholung {_when(b['pickup'])}", "offer": f"Auto {(b['offer'] or {}).get('title')}",
-                    "station": f"Station {b['station']['title']}", "return_station": f"Rückgabe an der Station {_rst(b)['title']}",
-                    "mileage": f"Kilometer {(b.get('mileage_info') or {}).get('title')}",
-                    "extras": "Extras geändert", "protection": f"Schutz {b['protection_info']['title']}"}
-            parts = [swap] if swap else [what[k] for k in real if k in what] or ["Buchung angepasst"]
+            what = {"return": f"Return {_when(b['return'])}", "pickup": f"Pickup {_when(b['pickup'])}", "offer": f"Car {(b['offer'] or {}).get('title')}",
+                    "station": f"Station {b['station']['title']}", "return_station": f"Return at {_rst(b)['title']}",
+                    "mileage": f"Mileage {(b.get('mileage_info') or {}).get('title')}",
+                    "extras": "Extras changed", "protection": f"Protection {b['protection_info']['title']}"}
+            parts = [swap] if swap else [what[k] for k in real if k in what] or ["Booking adjusted"]
             c.setdefault("adjustments", []).append({"at": time.time(), "text": ", ".join(parts), "delta": delta})
             old = a.get("reservation") if a.get("real") and not swap else None  # am Schalter tauscht SIXT das Auto selbst: die Reservierung bleibt, Orca bucht nicht neu
             a["total"] = b["price_total"]
@@ -2073,13 +2073,13 @@ def _reply(c: dict, before: dict, text: str, widgets: list, chips: list | None =
                     _cancel_real(old)
                 except Exception as err:
                     a["book_error"] = str(err)[:200]
-            amount = f"plus {eur(delta)}" if delta > 0.005 else f"minus {eur(-delta)}" if delta < -0.005 else "ohne Mehrkosten"
-            text = (text + " " if text else "") + f"Das liegt in deinem Spielraum von {TOLERANCE:.0f} € ({amount}), {EMP['approver']} ist informiert und muss nichts tun."
+            amount = f"plus {eur(delta)}" if delta > 0.005 else f"minus {eur(-delta)}" if delta < -0.005 else "no extra cost"
+            text = (text + " " if text else "") + f"That's within your leeway of €{TOLERANCE:.0f} ({amount}), {EMP['approver']} is informed and doesn't need to do anything."
         else:
             if a.get("real") and a.get("reservation"):
                 _cancel_real(a["reservation"])
             c["status"], c["approval"] = "open", None
-            text = (text + " " if text else "") + f"Weil sich die Buchung geändert hat, braucht sie eine neue Freigabe von {EMP['approver']}."
+            text = (text + " " if text else "") + f"Because the booking changed, it needs a new approval from {EMP['approver']}."
     c["seq"] += 1
     qs = (c.get("questions") or []) if c["status"] in ("open", "declined") else []  # gebucht oder reserviert: keine Grundfragen mehr unter den Antworten
     if qs and qs[0]["key"] == "reason" and any(w.get("type") == "brief" for w in widgets):
@@ -2095,7 +2095,7 @@ def _reply(c: dict, before: dict, text: str, widgets: list, chips: list | None =
         if not chips and qs and "?" not in (text or ""):  # keine eigene Frage des Modells: Antwortknöpfe zur offenen Grundfrage zeigen
             chips = qs[0]["chips"]
         elif not chips and b["changed"] and b["can_checkout"] and c["status"] == "open":
-            chips = [{"label": "Jetzt buchen", "action": {"type": "checkout"}}]
+            chips = [{"label": "Book now", "action": {"type": "checkout"}}]
     elif qs and not chips:
         asked = c.get("asked")
         if (asked != qs[0]["key"] or b["changed"]) and not (by_model and text):  # das Modell stellt die Rückfrage selbst
@@ -2103,7 +2103,7 @@ def _reply(c: dict, before: dict, text: str, widgets: list, chips: list | None =
         chips = qs[0]["chips"]
         c["asked"] = qs[0]["key"]
     elif not qs and b["changed"] and b["can_checkout"] and c["status"] == "open" and not chips:
-        chips = [{"label": "Jetzt buchen", "action": {"type": "checkout"}}]
+        chips = [{"label": "Book now", "action": {"type": "checkout"}}]
     if chips and qs and qs[0]["key"] == "return_early" and any(w.get("type") == "returns" for w in widgets):
         chips = [ch for ch in chips if ch["action"].get("type") == "answer"]  # die Auswege stehen im Widget darüber: nur "Passt so" bleibt als Chip
     if not chips and c["status"] in ("open", "declined") and (c.get("chain") or {}).get("state") == "open":
@@ -2117,7 +2117,7 @@ def _reply(c: dict, before: dict, text: str, widgets: list, chips: list | None =
 # ---------- Chat ----------
 
 def chat(c: dict, text: str) -> dict:
-    _begin(c, "Nachricht gelesen")
+    _begin(c, "Read your message")
     try:
         return _chat(c, text)
     finally:
@@ -2172,12 +2172,28 @@ def _chat(c: dict, text: str) -> dict:
 
 
 def _clock(m) -> str:
-    return f"{int(m.group(1)):02d}:{int(m.group(2) or 0):02d}"
+    h = int(m.group(1))
+    if re.search(r"p\.?m\b", m.group(0)) and h < 12:  # englisch: "9pm", "9:30 pm"
+        h += 12
+    return f"{h:02d}:{int(m.group(2) or 0):02d}"
+
+
+# Englische Ortsnamen auf die Schlüssel aus demo/chat.json abbilden ("Munich" ist "münchen")
+EN_PLACES = {"munich": "münchen", "nuremberg": "nürnberg", "cologne": "köln", "vienna": "wien", "zurich": "zürich",
+             "hanover": "hannover", "dusseldorf": "düsseldorf", "wurzburg": "würzburg"}
+
+
+_GROUP = {"zweit": 2, "dritt": 3, "viert": 4, "fünft": 5, "sechst": 6, "siebt": 7,
+          "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7}  # "zu dritt" und "three of us"
+
+
+def _en_places(t: str) -> str:
+    return re.sub(r"\b(" + "|".join(EN_PLACES) + r")\b", lambda m: EN_PLACES[m.group(1)], t)
 
 
 def _agent_rules(c: dict, text: str) -> tuple:
-    """Regelbasierter Agent: erkennt die häufigen Wünsche und nutzt dieselben Tools wie das Modell."""
-    t = text.lower()
+    """Regelbasierter Agent: erkennt die häufigen Wünsche (Deutsch und Englisch) und nutzt dieselben Tools wie das Modell."""
+    t = _en_places(text.lower())
     b = c["booking"]
     parts, widgets = [], []
 
@@ -2189,45 +2205,47 @@ def _agent_rules(c: dict, text: str) -> tuple:
     pre = _rules_pre(c, text)  # Gewohnheit merken, Auto ist zurück, Angebot am Schalter (weiter unten)
     if pre:
         return pre
-    if (c.get("chain") or {}).get("state") == "open" and re.search(r"durchmiet|eine miete|zusammenleg|getrennt|zwei mieten", t):
-        return _chain_apply(c, not re.search(r"getrennt|zwei mieten|\bnicht\b|\bnein\b", t))  # Antwort auf den Vorschlag zum Durchmieten
+    if (c.get("chain") or {}).get("state") == "open" and re.search(r"durchmiet|eine miete|zusammenleg|getrennt|zwei mieten|keep (?:the car|it) through|one rental|separate|two rentals", t):
+        return _chain_apply(c, not re.search(r"getrennt|zwei mieten|\bnicht\b|\bnein\b|separate|two rentals|\bnot\b|\bno\b|don't", t))  # Antwort auf den Vorschlag zum Durchmieten
 
     dest = None
-    m = re.search(r"\bnach\s+([a-zäöüß]+)", t)
+    m = re.search(r"\b(?:nach|to)\s+([a-zäöüß]+)", t)
     if m and m.group(1) in PLACES:
         dest = m.group(1)
 
     # Station: "am Flughafen München", "ab Hauptbahnhof Nürnberg", "Abholung in Stuttgart"
-    kind = "Flughafen" if re.search(r"flughafen|airport", t) else "Hauptbahnhof" if re.search(r"bahnhof|hbf", t) else ""
+    kind = "Flughafen" if re.search(r"flughafen|airport", t) else "Hauptbahnhof" if re.search(r"bahnhof|hbf|train station|central station", t) else ""
     city = _city(t, skip=dest or "")
     # Rückgabe an einer anderen Station (Einweg): "ich gebe am Flughafen München ab", "Rückgabe in Friedrichshafen"
-    drop = re.search(r"abgeben|abgabe|zurückgeben|rückgabe|\bgebe\b[^.!?]{0,40}\b(?:ab|zurück)\b", t) and not re.search(r"abhol", t)
+    drop = re.search(r"abgeben|abgabe|zurückgeben|rückgabe|\bgebe\b[^.!?]{0,40}\b(?:ab|zurück)\b|drop\w* (?:it |the car )?off|\breturn\b|hand (?:it |the car )?back", t) and not re.search(r"abhol|pick\w* ?up", t)
     if city and drop:
         add(tool_return(c, query=f"{city.title()} {kind}".strip()))
-    elif city and (kind or re.search(r"abhol|ausborgen|ausleihen|mieten ab|station", t)) and city != dest:
+    elif city and (kind or re.search(r"abhol|ausborgen|ausleihen|mieten ab|station|pick\w* ?up|rent from|collect", t)) and city != dest:
         add(tool_station(c, f"{city.title()} {kind}".strip()))
-    elif re.search(r"andere station|station wechseln|welche station", t):
+    elif re.search(r"andere station|station wechseln|welche station|other station|different station|change (?:the )?station|which station", t):
         add(tool_show(c, "stations", city or ""))
 
     # Zeiten
     np = nr = None
-    m = re.search(r"(?:abhol\w*|hole?n?)\D{0,12}?(\d{1,2})(?:[:.](\d{2}))?\s*(?:uhr|h\b)?", t)
+    m = re.search(r"(?:abhol\w*|hole?n?|pick\w* ?up|collect\w*)\D{0,12}?(\d{1,2})(?:[:.](\d{2}))?\s*(?:uhr|h\b|[ap]\.?m\b|o'?clock)?", t)
     if m and int(m.group(1)) < 24:
         np = b["pickup"][:11] + _clock(m)
-    m = re.search(r"(?:rückgabe|zurück\w*|abgeben|abgabe)\D{0,12}?(\d{1,2})(?:[:.](\d{2}))?\s*(?:uhr|h\b)?", t)
+    m = re.search(r"(?:rückgabe|zurück\w*|abgeben|abgabe|return\w*|back|drop\w* ?off)\D{0,12}?(\d{1,2})(?:[:.](\d{2}))?\s*(?:uhr|h\b|[ap]\.?m\b|o'?clock)?", t)
     if m and int(m.group(1)) < 24:
         nr = b["return"][:11] + _clock(m)
-    if re.search(r"tag länger|einen tag mehr|verlänger", t):
+    if re.search(r"tag länger|einen tag mehr|verlänger|day longer|one more day|extra day|extend", t):
         nr = _iso(_dt(nr or b["return"]) + timedelta(days=1))
-    if re.search(r"vorabend|abend vorher|am vortag|tag vorher", t):
+    if re.search(r"vorabend|abend vorher|am vortag|tag vorher|evening before|night before|day before", t):
         np = _iso((_dt(b["pickup"]) - timedelta(days=1)).replace(hour=17, minute=30))
     # Rückgabe-Retter: sie kommt später zurück, oder die Wunschzeit liegt außerhalb der Öffnungszeiten.
     # Dann echte Auswege zeigen, statt die Zeit still auf die Schließzeit zu schieben.
     late = not np and not (city and drop) and re.search(
         r"\b(?:komme|bin|lande|schaffe)\b[^.!?]{0,30}\berst\b|\berst\b[^.!?]{0,30}\b(?:zurück|wieder da|fertig)\b|dauert\w* länger|länger dauern|zieht sich"
-        r"|verspät|später zurück|zu spät zurück|nicht rechtzeitig zurück|rückgabe\b[^.!?]{0,30}(?:schaff|klappt nicht|zu knapp|zu früh)|schaffe\b[^.!?]{0,30}rückgabe", t)
+        r"|verspät|später zurück|zu spät zurück|nicht rechtzeitig zurück|rückgabe\b[^.!?]{0,30}(?:schaff|klappt nicht|zu knapp|zu früh)|schaffe\b[^.!?]{0,30}rückgabe"
+        r"|\b(?:only|not)\b[^.!?]{0,20}\bback\b|won't be back|running late|take[sn]? longer|runs? (?:over|late|longer)|back late|later back"
+        r"|\bdelayed\b|won't make (?:it|the return)|can't make (?:it|the return)|return is too early", t)
     if late:
-        clk = re.search(r"(\d{1,2})(?:[:.](\d{2}))?\s*(?:uhr|h\b)", t)
+        clk = re.search(r"(\d{1,2})(?:[:.](\d{2}))?\s*(?:uhr|h\b|[ap]\.?m\b|o'?clock)", t)
         said = _clock(clk) if clk and int(clk.group(1)) < 24 else ""
         back = _back_time(c, said)[0]
         if said and _rst(b)["hours"] and _is_open(_rst(b), _iso(back)):
@@ -2242,142 +2260,143 @@ def _agent_rules(c: dict, text: str) -> tuple:
         add(tool_times(c, np, nr))
 
     # Weiteres Ziel auf derselben Fahrt: "danach noch nach Zürich"
-    m = re.search(r"(?:weiter|danach|anschließend|anschliessend|abstecher|außerdem|ausserdem|noch)\b[^.!?]{0,40}?\bnach\s+([a-zäöüß]+)", t)
+    m = re.search(r"(?:weiter|danach|anschließend|anschliessend|abstecher|außerdem|ausserdem|noch|then|afterwards|after that|also|detour|on)\b[^.!?]{0,40}?\b(?:nach|to)\s+([a-zäöüß]+)", t)
     if m and m.group(1) in PLACES and m.group(1) != c.get("dest"):
         add(tool_stop(c, m.group(1)))
-    m = re.search(r"\bzu\s+(zweit|dritt|viert|fünft)\b|(\d)\s*(?:personen|leute|kollegen)", t)
+    m = re.search(r"\bzu\s+(zweit|dritt|viert|fünft)\b|(\d)\s*(?:personen|leute|kollegen|people|persons|colleagues)|\b(two|three|four|five)\s+of\s+us\b", t)
     if m:
-        c["riders"] = {"zweit": 2, "dritt": 3, "viert": 4, "fünft": 5}.get(m.group(1) or "", 0) or int(m.group(2) or 0)
+        c["riders"] = _GROUP.get(m.group(1) or m.group(3) or "", 0) or int(m.group(2) or 0)
 
     # Elektrisch?
-    if re.search(r"e-?auto|elektr|lade|reichweite|e-?tankstelle|stromer", t):
+    if re.search(r"e-?auto|elektr|lade|reichweite|e-?tankstelle|stromer|electric|\bevs?\b|charg|\brange\b", t):
         add(tool_ev(c, dest or ""))
     else:
         # Autowunsch
-        group = next((g for k, g in (("suv", "SUV"), ("kombi", "STATION_WAGON"), ("cabrio", "CONVERTIBLE"), ("coup", "COUPE"),
-                                      ("van", "VAN"), ("bus", "VAN"), ("limousine", "SEDAN")) if k in t), "")
+        group = next((g for k, g in (("suv", "SUV"), ("kombi", "STATION_WAGON"), ("estate", "STATION_WAGON"), ("cabrio", "CONVERTIBLE"), ("convertible", "CONVERTIBLE"),
+                                      ("coup", "COUPE"), ("van", "VAN"), ("minivan", "VAN"), ("bus", "VAN"), ("limousine", "SEDAN"), ("sedan", "SEDAN"), ("saloon", "SEDAN"))
+                      if re.search(rf"\b{k}", t)), "")
         seats = 0
-        m = re.search(r"(\d)\s*(?:personen|leute|sitze|sitzer|kollegen)|zu\s+(\w+)", t)
+        m = re.search(r"(\d)\s*(?:personen|leute|sitze|sitzer|kollegen|people|persons|seats|seater|colleagues)|zu\s+(\w+)|\b(\w+)\s+of\s+us\b", t)
         if m:
-            seats = int(m.group(1)) if m.group(1) else {"dritt": 3, "viert": 4, "fünft": 5, "sechst": 6, "siebt": 7}.get(m.group(2), 0)
+            seats = int(m.group(1)) if m.group(1) else _GROUP.get(m.group(2) or m.group(3), 0)
         brands = [w for w in re.findall(r"[a-zäöü0-9\-]+", t) if any(w in (o["title"].lower().split()) for o in (_safe(lambda: offers_for(b, full=True)) or offers_for(b))) and len(w) > 2]
         if "volkswagen" in t:
             brands.append("vw")
         if brands or group or seats > 4:
             found = _search(c, " ".join(brands), min_seats=seats, group=group)
             if not found:
-                parts.append("So ein Auto ist an dieser Station für den Zeitraum nicht frei.")
+                parts.append("A car like that isn't available at this station for these dates.")
                 add(tool_show(c, "offers"))
-            elif len(found) == 1 or re.search(r"\b(nimm|buch|will|möchte|hätte|lieber|gib mir|am liebsten)\b", t):
+            elif len(found) == 1 or re.search(r"\b(nimm|buch|will|möchte|hätte|lieber|gib mir|am liebsten|take|book|want|rather|prefer|give me|i'd like|i would like)\b", t):
                 add(tool_select(c, found[0]["id"]))
                 if len(found) > 1:
-                    widgets.append(_offers_widget(c, found, "Weitere Treffer"))
+                    widgets.append(_offers_widget(c, found, "More matches"))
             else:
-                parts.append("Das habe ich gefunden. Tipp eins an, dann stelle ich die Buchung um.")
-                widgets.append(_offers_widget(c, found, "Treffer an dieser Station"))
-        elif re.search(r"günstig|billig|sparen|zu teuer|preiswert", t):
+                parts.append("Here's what I found. Tap one and I'll update the booking.")
+                widgets.append(_offers_widget(c, found, "Matches at this station"))
+        elif re.search(r"günstig|billig|sparen|zu teuer|preiswert|cheap|save|too expensive|less expensive|lower price", t):
             ok = [o for o in _search(c) if o["compliant"] and (o["passengers"] or 0) >= 4]
-            if ok and re.search(r"\b(nimm|buch|gib mir)\b", t):  # "nimm das günstigste": direkt umstellen
+            if ok and re.search(r"\b(nimm|buch|gib mir|take|book|give me)\b", t):  # "nimm das günstigste": direkt umstellen
                 add(tool_select(c, ok[0]["id"]))
             else:  # "geht das günstiger?": Sparhebel zeigen
                 add(tool_savings(c))
-        elif re.search(r"zu klein|größer|grösser|mehr platz|gepäck|material|koffer|kombi|geräumig", t):
+        elif re.search(r"zu klein|größer|grösser|mehr platz|gepäck|material|koffer|kombi|geräumig|too small|bigger|larger|more (?:space|room)|luggage|baggage|bags|suitcase|equipment|roomy|estate", t):
             pool = (_safe(lambda: offers_for(b, full=True)) or _search(c))
             roomy = _rank_by_need(c, pool, t) or _bigger_rule(c, [o for o in pool if o["compliant"]])
             roomy = [o for o in roomy if (o["passengers"] or 0) >= seats]
             if roomy:
-                parts.append("Diese Autos haben deutlich mehr Platz und liegen im Budget. Tipp eins an, dann stelle ich die Buchung um.")
-                widgets.append(_offers_widget(c, roomy, "Mehr Platz, im Budget"))
+                parts.append("These cars have a lot more space and are within budget. Tap one and I'll update the booking.")
+                widgets.append(_offers_widget(c, roomy, "More space, within budget"))
             else:
                 add(tool_show(c, "offers"))
-        elif re.search(r"premium|luxus|schick|bequem", t):
+        elif re.search(r"premium|luxus|schick|bequem|luxury|fancy|comfortable", t):
             add(tool_show(c, "premium"))
-        elif re.search(r"ander\w* auto|andere wagen|alternativ|auswahl|welche autos", t):
+        elif re.search(r"ander\w* auto|andere wagen|alternativ|auswahl|welche autos|other cars?|different car|which cars|options", t):
             add(tool_show(c, "offers"))
 
-    if re.search(r"vollkasko|vollschutz|selbstbeteiligung|versicher|schutz", t):
-        if re.search(r"vollkasko|vollschutz|ohne selbst", t) and re.search(r"\b(nimm|buch|will|möchte|bitte|dazu)\b", t):
-            full = next((p for p in b["options"]["protection"] if "keine selbst" in p["text"].lower()), None)
+    if re.search(r"vollkasko|vollschutz|selbstbeteiligung|versicher|schutz|insurance|protection|deductible|excess|full cover", t):
+        if re.search(r"vollkasko|vollschutz|ohne selbst|full (?:cover|protection)|(?:no|zero) (?:deductible|excess)", t) and re.search(r"\b(nimm|buch|will|möchte|bitte|dazu|take|book|want|please|add)\b", t):
+            full = next((p for p in b["options"]["protection"] if re.search(r"keine selbst|no deductible|no excess|zero", p["text"].lower())), None)
             add(tool_protection(c, full["id"]) if full else tool_show(c, "protection"))
         else:
             add(tool_show(c, "protection"))
-    if re.search(r"kilometer|\bkm\b|freikilometer", t):
+    if re.search(r"kilometer|\bkm\b|freikilometer|mileage|\bmiles\b", t):
         add(tool_show(c, "mileage"))
-    if re.search(r"schneekette|kindersitz|navi|skiträger|extras|zusatzfahrer|ausstattung|mitfahr|abwechseln|brauche ich noch", t) and not any(w.get("type") == "extras" for w in widgets):
+    if re.search(r"schneekette|kindersitz|navi|skiträger|extras|zusatzfahrer|ausstattung|mitfahr|abwechseln|brauche ich noch|snow chain|child seat|sat ?nav|ski rack|additional driver|take turns|do i need", t) and not any(w.get("type") == "extras" for w in widgets):
         add(tool_show(c, "extras"))
-    if re.search(r"richtlinie|regel|darf ich|erlaubt|budget", t) and not parts:
+    if re.search(r"richtlinie|regel|darf ich|erlaubt|budget|policy|rules?\b|am i allowed|allowed", t) and not parts:
         add(tool_show(c, "rules"))
 
     if not parts and not widgets:
-        if re.search(r"\b(buchen|buch das|buche|passt so|passt\b|ok\b|okay|mach das so|bestätigen)", t):
+        if re.search(r"\b(buchen|buch das|buche|passt so|passt\b|ok\b|okay|mach das so|bestätigen|book|confirm|looks good|go ahead|that's fine|sounds good)", t):
             if b["can_checkout"]:
-                return ("Dann fehlt nur dein Klick. Danach geht die Buchung zur Freigabe an " + EMP["approver"] + ".", [],
-                        [{"label": "Jetzt buchen", "action": {"type": "checkout"}}])
-            return "Gern. Vorher brauche ich noch eine Antwort von dir.", []
+                return ("Then all it takes is your click. After that the booking goes to " + EMP["approver"] + " for approval.", [],
+                        [{"label": "Book now", "action": {"type": "checkout"}}])
+            return "Sure. I just need one more answer from you first.", []
         if b["check"]["notes"] and len(text) > 12:
             c["note"] = text
-            return f"Danke, den Grund gebe ich so an {EMP['approver']} weiter.", []
-        if re.search(r"hallo|hi\b|hey|danke", t):
-            return "Gern. Sag mir einfach, was an der Buchung anders sein soll.", []
-        return ("Das habe ich nicht sicher verstanden. Ich kann das Auto, die Station, die Zeiten und den Schutz ändern "
-                "oder prüfen, ob die Strecke elektrisch geht.", [],
-                [{"label": "Andere Autos zeigen", "action": {"type": "show", "what": "offers"}},
-                 {"label": "Geht das elektrisch?", "action": {"type": "show", "what": "ev"}},
-                 {"label": "Firmenregeln zeigen", "action": {"type": "show", "what": "rules"}}])
+            return f"Thanks, I'll pass that reason on to {EMP['approver']}.", []
+        if re.search(r"hallo|hi\b|hey|danke|hello|thanks|thank you", t):
+            return "Happy to help. Just tell me what you'd like to change about the booking.", []
+        return ("I'm not sure I understood that. I can change the car, the station, the times and the protection, "
+                "or check whether the trip works electric.", [],
+                [{"label": "Show other cars", "action": {"type": "show", "what": "offers"}},
+                 {"label": "Can I go electric?", "action": {"type": "show", "what": "ev"}},
+                 {"label": "Show company rules", "action": {"type": "show", "what": "rules"}}])
     return " ".join(parts), widgets
 
 
 TOOLS = [
-    {"name": "change_trip", "description": "Abholstation oder Zeiten der Buchung ändern. Die Rückgabe ist an der Abholstation, außer du setzt return_station_query (Einwegmiete, SIXT rechnet den Einwegpreis ein).",
+    {"name": "change_trip", "description": "Change the pickup station or the times of the booking. The return is at the pickup station unless you set return_station_query (one-way rental, SIXT includes the one-way price).",
      "parameters": {"type": "object", "properties": {
-         "station_query": {"type": "string", "description": "Abholstation, z. B. 'München Flughafen' oder 'Nürnberg Hauptbahnhof'"},
-         "return_station_query": {"type": "string", "description": "Nur wenn sie das Auto an einer anderen Station abgeben will, z. B. 'München Flughafen'. Die Abholstation selbst beendet die Einwegmiete."},
+         "station_query": {"type": "string", "description": "Pickup station, e.g. 'München Flughafen' or 'Nürnberg Hauptbahnhof'"},
+         "return_station_query": {"type": "string", "description": "Only if she wants to return the car at a different station, e.g. 'München Flughafen'. The pickup station itself ends the one-way rental."},
          "pickup": {"type": "string", "description": "YYYY-MM-DDTHH:MM"}, "return": {"type": "string", "description": "YYYY-MM-DDTHH:MM"}}}},
-    {"name": "return_options", "description": "Rückgabe-Retter: wenn die Rückgabe nicht mehr zu den Öffnungszeiten passt (sie kommt später zurück, der Termin dauert länger, "
-     "die Station hat dann zu), rechnet echte Auswege bei SIXT durch und zeigt bis zu drei als Widget mit Preis: nächster Morgen an derselben Station, am selben Abend "
-     "an einer länger geöffneten Station in der Nähe (Einweg), Abgabe am Zielort (Einweg). Ändert nichts an der Buchung, ein Tipp auf eine Zeile übernimmt sie. "
-     "Nutze es statt einer stillen Verschiebung und statt eines Verweises auf die Hotline.",
-     "parameters": {"type": "object", "properties": {"back": {"type": "string", "description": "Wann sie wieder am Abholort wäre, HH:MM oder YYYY-MM-DDTHH:MM. Weglassen, wenn sie keine Uhrzeit genannt hat."}}}},
-    {"name": "find_cars", "description": "Autos an der Station suchen und als Auswahl-Widget zeigen. Mit select=true wird der beste Treffer direkt in die Buchung übernommen.",
+    {"name": "return_options", "description": "Return rescue: when the return no longer fits the opening hours (she gets back later, the meeting runs longer, "
+     "the station is closed then), calculates real options at SIXT and shows up to three as a widget with prices: next morning at the same station, the same evening "
+     "at a station nearby that is open longer (one-way), drop-off at the destination (one-way). Changes nothing in the booking, tapping a row applies it. "
+     "Use it instead of silently moving the time and instead of pointing to the hotline.",
+     "parameters": {"type": "object", "properties": {"back": {"type": "string", "description": "When she would be back at the pickup location, HH:MM or YYYY-MM-DDTHH:MM. Leave out if she gave no time."}}}},
+    {"name": "find_cars", "description": "Search cars at the station and show them as a choice widget. With select=true the best match goes straight into the booking.",
      "parameters": {"type": "object", "properties": {
-         "query": {"type": "string", "description": "Marke oder Modell, z. B. 'Porsche' oder 'Golf'"},
-         "electric": {"type": "boolean"}, "min_seats": {"type": "integer"}, "min_bags": {"type": "integer", "description": "Für viel Gepäck oder Material: 4 oder mehr"},
-         "budget_only": {"type": "boolean", "description": "Nur Autos im Firmenbudget"},
+         "query": {"type": "string", "description": "Brand or model, e.g. 'Porsche' or 'Golf'"},
+         "electric": {"type": "boolean"}, "min_seats": {"type": "integer"}, "min_bags": {"type": "integer", "description": "For lots of luggage or equipment: 4 or more"},
+         "budget_only": {"type": "boolean", "description": "Only cars within the company budget"},
          "group": {"type": "string", "enum": ["SUV", "STATION_WAGON", "CONVERTIBLE", "COUPE", "VAN", "SEDAN"]},
-         "need": {"type": "string", "description": "Relativer oder weicher Wunsch in ihren Worten, gemessen am Auto in der Buchung, z. B. 'größer als der Peugeot E-208, mehr Platz', "
-                  "'sportlicher', 'bequemer für lange Strecken'. Ein interner Abgleich prüft dann jedes Angebot und liefert nur passende, das beste zuerst."},
+         "need": {"type": "string", "description": "Relative or soft wish in her words, measured against the car in the booking, e.g. 'bigger than the Peugeot E-208, more space', "
+                  "'sportier', 'more comfortable for long drives'. An internal check then looks at every offer and returns only matching ones, the best first."},
          "sort": {"type": "string", "enum": ["price", "premium"]}, "select": {"type": "boolean"}}}},
-    {"name": "set_protection", "description": "Schutzpaket wählen. id aus der Liste 'Schutzpakete' im Stand.", "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
-    {"name": "set_mileage", "description": "Kilometerpaket wählen. plan aus der Liste 'Kilometerpakete' im Stand.", "parameters": {"type": "object", "properties": {"plan": {"type": "string"}}, "required": ["plan"]}},
-    {"name": "set_extra", "description": "Ein Extra dazubuchen oder entfernen (z. B. Kindersitz, Schneeketten, Navigation). id aus der Liste 'Extras' im Stand.",
+    {"name": "set_protection", "description": "Choose a protection package. id from the list 'Protection packages' in the state.", "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
+    {"name": "set_mileage", "description": "Choose a mileage package. plan from the list 'Mileage packages' in the state.", "parameters": {"type": "object", "properties": {"plan": {"type": "string"}}, "required": ["plan"]}},
+    {"name": "set_extra", "description": "Add or remove an extra (e.g. child seat, snow chains, navigation). id from the list 'Extras' in the state.",
      "parameters": {"type": "object", "properties": {"id": {"type": "string"}, "on": {"type": "boolean"}}, "required": ["id"]}},
-    {"name": "ev_route", "description": "Prüfen, ob eine Strecke elektrisch geht. Zeigt Route mit Ladestopps und die E-Autos der Station.",
+    {"name": "ev_route", "description": "Check whether a route works electric. Shows the route with charging stops and the electric cars at the station.",
      "parameters": {"type": "object", "properties": {"destination_city": {"type": "string"}}}},
-    {"name": "select_car", "description": "Ein bestimmtes Auto in die Buchung übernehmen. offer_id stammt aus dem Ergebnis von find_cars.",
+    {"name": "select_car", "description": "Put a specific car into the booking. offer_id comes from the result of find_cars.",
      "parameters": {"type": "object", "properties": {"offer_id": {"type": "string"}}, "required": ["offer_id"]}},
-    {"name": "answer_question", "description": "Eine offene Grundfrage für die Reisende beantworten, wenn sie sich im Chat dazu geäußert hat. key und mögliche Werte stehen unter 'Offene Fragen'.",
+    {"name": "answer_question", "description": "Answer an open basic question for the traveller when she has said something about it in the chat. key and possible values are under 'Open questions'.",
      "parameters": {"type": "object", "properties": {"key": {"type": "string", "enum": ["merge", "pickup_late", "return_early", "chain"]},
                                                       "value": {"type": "string", "enum": ["yes", "no", "ok"]}}, "required": ["key", "value"]}},
-    {"name": "note_for_approver", "description": "Begründung der Reisenden für den Chef festhalten, z. B. warum ein teureres Auto nötig ist.",
+    {"name": "note_for_approver", "description": "Record the traveller's reason for the manager, e.g. why a more expensive car is needed.",
      "parameters": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}},
-    {"name": "quick_replies", "description": "Zwei bis drei kurze Antwortvorschläge als Knöpfe unter deine Nachricht setzen. Nutze das immer, wenn du eine Rückfrage stellst.",
-     "parameters": {"type": "object", "properties": {"options": {"type": "array", "items": {"type": "string"}, "description": "Je höchstens fünf Wörter, aus Sicht der Reisenden formuliert"}}, "required": ["options"]}},
-    {"name": "suggest_extras", "description": "Extras zum Termin: zeigt das Extras-Widget und hebt bis zu drei Extras hervor, die zu genau dieser Fahrt passen, jedes mit einem kurzen Grund. "
-     "Bucht nichts. Nutze es, wenn sie nach Extras fragt oder wenn etwas an der Fahrt ein Extra nahelegt (Ausland, Winter in Bergnähe, Mitfahrende, wenig Zeit nach der Landung). "
-     "ids aus der Liste 'Extras' im Stand. Ohne items gelten die Standardvorschläge. Schlage nichts vor, was zur Fahrt nicht passt.",
+    {"name": "quick_replies", "description": "Put two or three short suggested replies as buttons under your message. Always use this when you ask a question.",
+     "parameters": {"type": "object", "properties": {"options": {"type": "array", "items": {"type": "string"}, "description": "At most five words each, phrased from the traveller's point of view"}}, "required": ["options"]}},
+    {"name": "suggest_extras", "description": "Extras for the trip: shows the extras widget and highlights up to three extras that fit exactly this trip, each with a short reason. "
+     "Books nothing. Use it when she asks about extras or when something about the trip suggests an extra (abroad, winter near mountains, passengers, little time after landing). "
+     "ids from the list 'Extras' in the state. Without items the default suggestions apply. Don't suggest anything that doesn't fit the trip.",
      "parameters": {"type": "object", "properties": {"items": {"type": "array", "items": {"type": "object", "properties": {
-         "id": {"type": "string"}, "reason": {"type": "string", "description": "Ein kurzer Satz, konkret aus Termin, Ort, Jahreszeit, Strecke oder Mitfahrenden. Keine Werbesprache."}},
+         "id": {"type": "string"}, "reason": {"type": "string", "description": "One short sentence, concrete from meeting, place, season, route or passengers. No marketing language."}},
          "required": ["id", "reason"]}}}}},
-    {"name": "find_savings", "description": "Sparhebel: rechnet echte günstigere Varianten bei SIXT durch (andere Station derselben Stadt mit demselben Auto, günstigeres Auto im Budget, "
-     "ein Miettag weniger) und zeigt die bis zu drei größten Ersparnisse als Widget, jede mit einem Klick übernehmbar. Ändert nichts an der Buchung. "
-     "Nutze es bei 'geht das günstiger', 'zu teuer', 'wo kann ich sparen'.", "parameters": {"type": "object", "properties": {}}},
-    {"name": "approval_brief", "description": "Chef-Brief: zeigt als Widget, wie die Anfrage beim Chef ankommt (Auto, Firmenlimit, Mehrkosten gegenüber der Alternative im Budget, Kostenstelle) "
-     "und bietet bis zu drei Begründungen zum Antippen an. Nur wenn die Buchung nicht zu den Firmenregeln passt. Formuliere die Begründungen aus Sicht der Reisenden, "
-     "konkret aus Termin, Strecke oder Mitfahrenden, je höchstens 90 Zeichen, nichts erfinden.",
+    {"name": "find_savings", "description": "Savings levers: calculates real cheaper options at SIXT (another station in the same city with the same car, a cheaper car within budget, "
+     "one rental day less) and shows the up to three biggest savings as a widget, each one click to apply. Changes nothing in the booking. "
+     "Use it for 'can it be cheaper', 'too expensive', 'where can I save'.", "parameters": {"type": "object", "properties": {}}},
+    {"name": "approval_brief", "description": "Manager brief: shows as a widget how the request reaches the manager (car, company limit, extra cost compared with the alternative within budget, cost center) "
+     "and offers up to three reasons to tap. Only when the booking doesn't fit the company rules. Phrase the reasons from the traveller's point of view, "
+     "concrete from meeting, route or passengers, at most 90 characters each, invent nothing.",
      "parameters": {"type": "object", "properties": {"reasons": {"type": "array", "items": {"type": "string"}}}}},
-    {"name": "add_stop", "description": "Ein weiteres Ziel auf derselben Fahrt eintragen, z. B. 'danach fahre ich noch nach Zürich'. Rechnet die geschätzte Strecke neu und zeigt den Kilometer-Check und passende Extras.",
-     "parameters": {"type": "object", "properties": {"city": {"type": "string", "description": "Stadtname, z. B. 'Zürich'"}}, "required": ["city"]}},
-    {"name": "show", "description": "Ein Widget zeigen: stations (Stationen), protection (Schutzpakete), mileage (Kilometer-Check: Strecke gegen Inklusiv-Kilometer), extras (Extras), rules (Firmenregeln).",
+    {"name": "add_stop", "description": "Add another destination to the same trip, e.g. 'afterwards I'm driving on to Zürich'. Recalculates the estimated distance and shows the mileage check and fitting extras.",
+     "parameters": {"type": "object", "properties": {"city": {"type": "string", "description": "City name, e.g. 'Zürich'"}}, "required": ["city"]}},
+    {"name": "show", "description": "Show a widget: stations, protection (protection packages), mileage (mileage check: distance against included kilometres), extras, rules (company rules).",
      "parameters": {"type": "object", "properties": {"what": {"type": "string", "enum": ["stations", "protection", "mileage", "extras", "rules"]}, "city": {"type": "string"}}, "required": ["what"]}},
 ]
 
@@ -2389,77 +2408,77 @@ def _system(c: dict) -> str:
     qs = c.get("questions") or []
     m = c.get("merge")
     return (
-        f"Du bist Orca, der Reiseassistent von SIXT business für {EMP['name']} bei {COMPANY['company']} (Standort {COMPANY['home_city']}). "
-        "Du betreust genau eine Mietwagenbuchung für einen Kalendertermin. Rechts neben dem Chat sieht die Reisende die Buchung "
-        "mit Preis und dem Knopf zum Buchen. Du änderst die Buchung nur über Tools, sie sieht jede Änderung sofort.\n\n"
-        "So arbeitest du:\n"
-        "Wenn eine Aussage etwas an der Buchung ändert (Auto, Station, Zeiten, Schutz), führe es sofort mit dem passenden Tool aus und sag danach, was du geändert hast. "
-        "Frag nicht um Erlaubnis für etwas, das sie gerade gesagt hat: 'ich will am Flughafen München abholen' heißt change_trip mit station_query 'München Flughafen'. "
-        "Bei ungenauen Zeiten nimm die naheliegendste zulässige Zeit innerhalb der Öffnungszeiten ('Freitagabend' heißt 30 Minuten vor Schließung am Freitag) und nenne sie. "
-        "Jede Änderung lässt sich mit einem Satz zurücknehmen, also handle lieber, als zu fragen. "
-        "Wenn du doch eine Rückfrage stellst, setze mit quick_replies zwei bis drei kurze Antwortvorschläge. "
-        "Stellst du eine der Fragen aus 'Offene Fragen' unten, nimm stattdessen ask_open_question. "
-        "Sagt sie etwas über Mitfahrende, Gepäck, Material oder das Projekt dieser Fahrt, halte es mit trip_details fest, auch wenn es nur nebenbei fällt. "
-        "Wenn sie etwas sehen oder vergleichen will, zeige ein Widget (find_cars, ev_route, show), statt Daten in den Text zu schreiben. "
-        "Nennt sie ein weiteres Ziel auf derselben Fahrt, trag es mit add_stop ein. Bei Extras nutze suggest_extras und begründe höchstens drei aus dem Termin, statt die ganze Liste aufzuzählen. "
-        "Priority Service betrifft nur die Abholung (Schlüssel ohne Warteschlange). Fragt sie, ob es günstiger geht, rechne mit find_savings echte Varianten durch, statt zu schätzen. "
-        "Erfinde keine Autos, Preise, Stationen oder Öffnungszeiten: alles kommt aus Tool-Ergebnissen oder aus dem Stand unten. "
-        "Ob etwas zu den Firmenregeln passt, entscheidet der Code: übernimm die Aussage aus dem Tool-Ergebnis. "
-        "Ein Auto über dem Budget ist buchbar, geht dann aber mit Begründung an den Chef: frag in dem Fall kurz nach dem Grund und halte ihn mit note_for_approver fest. "
-        "Denk mit: weise von dir aus auf Dinge hin, die sie übersehen haben könnte (Öffnungszeiten, Fahrzeit zum Termin, Gepäck, Mitfahrende, Reichweite, "
-        "inklusive Kilometer gegen die Strecke, Schneeketten im Winter in den Bergen), aber stell höchstens eine Rückfrage pro Antwort. "
-        "Nennt sie eine Gewohnheit, die über diese eine Fahrt hinaus gilt ('ich fahre nur Automatik', 'wir haben immer den Messekoffer dabei', "
-        "'Vorabend geht nicht, ich habe abends ein Kind'), ruf sofort remember auf, ohne zu fragen, ob du es dir merken sollst. Der Code passt danach alle offenen Fahrten an. "
-        "Was unten unter 'Gemerkte Vorlieben' steht, hat sie schon einmal gesagt: halte dich daran und frag nie erneut danach. "
-        "Wird ihr am Schalter ein anderes Auto oder ein Aufpreis angeboten, entscheidet counter_check: übernimm das Urteil und ändere die Buchung nicht selbst. "
-        "Buchen kannst du nicht selbst: wenn alles passt, verweise auf den Knopf rechts.\n\n"
-        "So schreibst du:\n"
-        "Deutsch, per Du, ein bis drei kurze Sätze, freundlich und direkt. Wichtige Namen und Preise darfst du mit **doppelten Sternen** hervorheben. "
-        "Keine Listen, keine Überschriften, keine Gedankenstriche, keine Pfeilzeichen, keine Emojis. "
-        "Wiederhole nicht, was ein Widget schon zeigt, sondern sag in einem Satz, was daraus folgt. "
-        "Schreib erst, wenn deine Tool-Aufrufe durch sind: davor kein Text, danach immer selbst ein abschließender Satz. "
-        "Nur quick_replies und ask_open_question rufst du im selben Zug wie deinen Text auf. Sprich nie von Widgets, Tools oder Systemen, sag einfach 'hier' oder 'unten'. "
-        "Wenn du Autos zeigst, empfiehl genau eins davon mit Grund, statt nur aufzuzählen, und zwar das erste aus dem Ergebnis. "
-        "Bei relativen Wünschen ('größer', 'mehr Platz', 'sportlicher', 'bequemer') rufst du find_cars immer mit need auf, statt selbst über Sitze oder Klassen zu raten. "
-        "Nenne nur Autos und Preise, die wörtlich im Ergebnis von find_cars aus diesem Zug stehen, nie welche aus dem Gedächtnis oder aus früheren Zügen. "
-        "Korrigiere oder entschuldige dich nicht für frühere Antworten, sag einfach, was jetzt gilt. "
-        "Sag nie, was du nicht getan hast ('ich habe noch nichts geändert'). Bei einem eindeutigen Wunsch ('nimm den Tesla', 'mit Kindersitz', 'den günstigsten') "
-        "führst du ihn direkt aus: find_cars mit select=true, set_extra, set_mileage. Nur bei einer echten Auswahlfrage ('was gibt es Sportliches?') zeigst du erst und empfiehlst eins. "
-        "'Gebucht' oder 'reserviert' sagst du nie, solange der Knopf rechts nicht gedrückt wurde: bis dahin ist ein Auto 'gewählt' oder 'in der Buchung'. "
-        "Nenne Preise so, wie sie im Tool-Ergebnis stehen, und sag 'bleibt' nur, wenn sich der Preis wirklich nicht geändert hat. "
-        "Antworte in der Sprache, in der die Reisende schreibt. "
-        "Schick sie nie zum Nachsehen oder zur Hotline: Öffnungszeiten anderer Stationen holst du mit show what=stations, "
-        "zur Haftung nennst du die Selbstbeteiligung des gewählten Schutzpakets und zeigst die Pakete mit show what=protection. "
-        "Kommt sie später zurück, dauert der Termin länger oder passt die Rückgabe nicht zu den Öffnungszeiten, rechne mit return_options echte Auswege durch "
-        "(nächster Morgen, länger geöffnete Station in der Nähe, Abgabe am Zielort), statt die Zeit still zu verschieben. "
-        "Will sie das Auto an einer bestimmten anderen Station abgeben, nimm change_trip mit return_station_query.\n\n"
-        f"Firmenregeln: {G['text']} E-Autos sind {'erlaubt und bevorzugt' if G.get('allow_electric', True) else 'nicht erlaubt'}. "
-        f"Kostenstelle {EMP['cost_center']}. Jede Buchung gibt {EMP['approver']} frei.\n"
+        f"You are Orca, the SIXT business travel assistant for {EMP['name']} at {COMPANY['company']} (based in {COMPANY['home_city']}). "
+        "You look after exactly one rental car booking for one calendar event. Next to the chat the traveller sees the booking "
+        "with the price and the button to book. You only change the booking through tools, she sees every change immediately.\n\n"
+        "How you work:\n"
+        "If something she says changes the booking (car, station, times, protection), do it right away with the right tool and then say what you changed. "
+        "Don't ask permission for something she just said: 'I want to pick up at Munich airport' means change_trip with station_query 'München Flughafen'. "
+        "For vague times take the most obvious allowed time within the opening hours ('Friday evening' means 30 minutes before closing on Friday) and name it. "
+        "Every change can be undone with one sentence, so act rather than ask. "
+        "If you do ask a question, add two or three short suggested replies with quick_replies. "
+        "If you ask one of the questions from 'Open questions' below, use ask_open_question instead. "
+        "If she says anything about passengers, luggage, equipment or the project of this trip, record it with trip_details, even if it's only mentioned in passing. "
+        "If she wants to see or compare something, show a widget (find_cars, ev_route, show) instead of writing data into the text. "
+        "If she names another destination on the same trip, add it with add_stop. For extras use suggest_extras and justify at most three from the meeting instead of listing everything. "
+        "Priority Service only affects the pickup (key without queueing). If she asks whether it can be cheaper, calculate real options with find_savings instead of guessing. "
+        "Never invent cars, prices, stations or opening hours: everything comes from tool results or from the state below. "
+        "Whether something fits the company rules is decided by the code: take the statement from the tool result. "
+        "A car over budget can be booked, but then goes to the manager with a reason: in that case briefly ask for the reason and record it with note_for_approver. "
+        "Think ahead: point out things she might have missed (opening hours, driving time to the meeting, luggage, passengers, range, "
+        "included kilometres against the distance, snow chains in winter in the mountains), but ask at most one question per reply. "
+        "If she names a habit that applies beyond this one trip ('I only drive automatic', 'we always bring the trade fair case', "
+        "'the evening before doesn't work, I have a child in the evenings'), call remember right away, without asking whether you should remember it. The code then adjusts all open trips. "
+        "Whatever is under 'Remembered preferences' below she has already said once: stick to it and never ask about it again. "
+        "If she is offered a different car or a surcharge at the counter, counter_check decides: take its verdict and don't change the booking yourself. "
+        "You can't book yourself: when everything fits, point to the button on the right.\n\n"
+        "How you write:\n"
+        "Always answer in English, informal and friendly, one to three short sentences, direct. You may highlight important names and prices with **double asterisks**. "
+        "No lists, no headings, no dashes as punctuation, no arrow characters, no emojis. "
+        "Don't repeat what a widget already shows, say in one sentence what follows from it. "
+        "Only write once your tool calls are done: no text before, and always a closing sentence of your own after. "
+        "Only quick_replies and ask_open_question are called in the same turn as your text. Never talk about widgets, tools or systems, just say 'here' or 'below'. "
+        "When you show cars, recommend exactly one of them with a reason instead of just listing them, namely the first one in the result. "
+        "For relative wishes ('bigger', 'more space', 'sportier', 'more comfortable') always call find_cars with need instead of guessing seats or classes yourself. "
+        "Only name cars and prices that appear word for word in the result of find_cars in this turn, never any from memory or from earlier turns. "
+        "Don't correct or apologise for earlier answers, just say what applies now. "
+        "Never say what you didn't do ('I haven't changed anything yet'). For a clear wish ('take the Tesla', 'with a child seat', 'the cheapest one') "
+        "carry it out directly: find_cars with select=true, set_extra, set_mileage. Only for a real choice question ('what sporty cars are there?') show first and recommend one. "
+        "Never say 'booked' or 'reserved' until the button on the right has been pressed: until then a car is 'selected' or 'in the booking'. "
+        "State prices as they appear in the tool result, and only say 'stays' if the price really didn't change. "
+        "Write dates like 'Tue, 1 Dec', times like '10:00' and prices like '€57.99'. "
+        "Never send her off to look things up or to the hotline: you get opening hours of other stations with show what=stations, "
+        "for liability name the deductible of the selected protection package and show the packages with show what=protection. "
+        "If she gets back later, the meeting runs longer or the return doesn't fit the opening hours, calculate real options with return_options "
+        "(next morning, a station nearby that is open longer, drop-off at the destination) instead of silently moving the time. "
+        "If she wants to return the car at a specific other station, use change_trip with return_station_query.\n\n"
+        f"Company rules: {G['text']} Electric cars are {'allowed and preferred' if G.get('allow_electric', True) else 'not allowed'}. "
+        f"Cost center {EMP['cost_center']}. {EMP['approver']} approves every booking.\n"
         f"{_prefs_line(c)}"
-        f"Termin: {e['title']}, {'ganztägig ab ' + e['start'] if e.get('all_day') else _when(e['start']) + ' bis ' + _dt(e['end']).strftime('%H:%M')}, Ort: {e.get('location')}.\n"
-        + (f"Durchgemietet, zweiter Termin auf derselben Miete: {m['title']}, {_when(m['start'])} bis {_dt(m['end']):%H:%M}.\n" if m and m.get("chain") and m["state"] == "yes"
-           else f"Zweiter Termin am selben Tag: {m['title']} um {_dt(m['start']):%H:%M} (Stand: {m['state']}).\n" if m else "")
-        + (f"Offener Vorschlag von dir: mit der nächsten Fahrt ({c['chain']['title']}) durchmieten, eine Miete {c['chain']['one']} € statt zwei Mieten {c['chain']['two']} €. "
-           "Sagt sie ja oder nein dazu, nutze answer_question mit key chain.\n" if (c.get("chain") or {}).get("state") == "open" else "")
-        + f"Einfache Strecke von der Station zum Termin: {'rund ' + str(round(c['oneway_km'])) + ' km, etwa ' + str(_drive(c)) + ' Minuten' if c.get('oneway_km') else 'unbekannt'}.\n"
-        f"Buchung jetzt: {o.get('title')} ({'elektrisch' if o.get('electric') else 'Verbrenner'}, {o.get('passengers')} Sitze, {o.get('transmission')}), "
-        f"{b['price_day']} € pro Tag, {b['price_total']} € gesamt für {b['days']} Tag(e). "
-        + (f"Abholung {b['pickup']} an der Station {b['station']['title']} ({b['station']['hours_text']}), Rückgabe {b['return']} als Einwegmiete "
-           f"an der Station {b['return_station']['title']} ({b['return_station']['hours_text']}). " if b.get("return_station") else
-           f"Abholung {b['pickup']}, Rückgabe {b['return']}, beides an der Station {b['station']['title']} ({b['station']['hours_text']}). ")
+        f"Event: {e['title']}, {'all day from ' + e['start'] if e.get('all_day') else _when(e['start']) + ' to ' + _dt(e['end']).strftime('%H:%M')}, location: {e.get('location')}.\n"
+        + (f"Rented through, second event on the same rental: {m['title']}, {_when(m['start'])} to {_dt(m['end']):%H:%M}.\n" if m and m.get("chain") and m["state"] == "yes"
+           else f"Second event on the same day: {m['title']} at {_dt(m['start']):%H:%M} (state: {m['state']}).\n" if m else "")
+        + (f"Your open suggestion: keep the car through to the next trip ({c['chain']['title']}), one rental for €{c['chain']['one']} instead of two rentals for €{c['chain']['two']}. "
+           "If she says yes or no to it, use answer_question with key chain.\n" if (c.get("chain") or {}).get("state") == "open" else "")
+        + f"One-way distance from the station to the event: {'about ' + str(round(c['oneway_km'])) + ' km, roughly ' + str(_drive(c)) + ' minutes' if c.get('oneway_km') else 'unknown'}.\n"
+        f"Booking now: {o.get('title')} ({'electric' if o.get('electric') else 'combustion'}, {o.get('passengers')} seats, {o.get('transmission')}), "
+        f"€{b['price_day']} per day, €{b['price_total']} in total for {b['days']} day(s). "
+        + (f"Pickup {b['pickup']} at {b['station']['title']} ({b['station']['hours_text']}), return {b['return']} as a one-way rental "
+           f"at {b['return_station']['title']} ({b['return_station']['hours_text']}). " if b.get("return_station") else
+           f"Pickup {b['pickup']}, return {b['return']}, both at {b['station']['title']} ({b['station']['hours_text']}). ")
         +
-        f"Schutz: {b['protection_info']['title']}. Kilometerpaket: {(b.get('mileage_info') or {}).get('title')}. Extras: {[x['title'] for x in b.get('extras_info') or []] or 'keine'}. "
-        f"Strecke hin und zurück: {str(b['trip_km']) + ' km' if b.get('trip_km') else 'unbekannt'}.\n"
-        f"Kilometerpakete: {[(m['id'], m['title'], str(m['price_total']) + ' € gesamt') for m in b['options']['mileage']]}.\n"
-        f"Schutzpakete: {[(p['id'], p['title'], str(p['per_day']) + ' €/Tag', p['text']) for p in b['options']['protection']]}.\n"
+        f"Protection: {b['protection_info']['title']}. Mileage package: {(b.get('mileage_info') or {}).get('title')}. Extras: {[x['title'] for x in b.get('extras_info') or []] or 'none'}. "
+        f"Round trip distance: {str(b['trip_km']) + ' km' if b.get('trip_km') else 'unknown'}.\n"
+        f"Mileage packages: {[(m['id'], m['title'], '€' + str(m['price_total']) + ' total') for m in b['options']['mileage']]}.\n"
+        f"Protection packages: {[(p['id'], p['title'], '€' + str(p['per_day']) + '/day', p['text']) for p in b['options']['protection']]}.\n"
         f"Extras: {[(x['id'], x['title'], x['label']) for x in b['options']['extras']]}.\n"
-        f"Regelprüfung: {'passt' if b['check']['compliant'] else 'nicht konform: ' + '; '.join(b['check']['notes'])}. "
+        f"Rule check: {'fits' if b['check']['compliant'] else 'not compliant: ' + '; '.join(b['check']['notes'])}. "
         f"Status: {c['status']}"
-        + {"open": " (noch nicht gebucht).", "declined": " (vom Chef abgelehnt, noch nicht neu gebucht).",
-           "pending": " (gebucht, die Freigabe des Chefs läuft: sag nicht, es sei nichts gebucht).",
-           "approved": f" (freigegeben und reserviert, Nummer {(c.get('approval') or {}).get('reservation')}: die Fahrt steht. Kleine Änderungen bis {TOLERANCE:.0f} € "
-                       "Mehrkosten darfst du ohne neue Freigabe ausführen, der Chef wird informiert)."}.get(c["status"], ".") + "\n"
-        f"Offene Fragen (blockieren den Buchen-Knopf): {[{'key': q['key'], 'frage': q['text']} for q in qs] or 'keine'}."
+        + {"open": " (not booked yet).", "declined": " (declined by the manager, not rebooked yet).",
+           "pending": " (booked, the manager's approval is running: don't say nothing is booked).",
+           "approved": f" (approved and reserved, number {(c.get('approval') or {}).get('reservation')}: the trip is set. Small changes up to €{TOLERANCE:.0f} "
+                       "extra cost you may carry out without a new approval, the manager gets informed)."}.get(c["status"], ".") + "\n"
+        f"Open questions (block the book button): {[{'key': q['key'], 'question': q['text']} for q in qs] or 'none'}."
     )
 
 
@@ -2469,7 +2488,7 @@ def _history(c: dict, text: str) -> list[dict]:
         if m["text"] or m.get("draft"):  # draft: der Text dieser Nachricht wird gerade noch vom Modell geschrieben (_voice), solange zählt die Vorlage
             msgs.append({"role": "assistant" if m["role"] == "agent" else "user", "content": m["text"] or m["draft"]})
     if not msgs or msgs[0]["role"] != "user":
-        msgs.insert(0, {"role": "user", "content": f"(Neuer Kalendertermin erkannt: {c['event']['title']})"})
+        msgs.insert(0, {"role": "user", "content": f"(New calendar event detected: {c['event']['title']})"})
     msgs.append({"role": "user", "content": text})
     return msgs
 
@@ -2484,12 +2503,12 @@ def _agent_claude(c: dict, text: str) -> tuple:
     nudged = False
     results_seen = False
     for _ in range(7):
-        rules_part, state_part = _system(c).split("\n\nFirmenregeln:", 1)
+        rules_part, state_part = _system(c).split("\n\nCompany rules:", 1)
         system = [{"type": "text", "text": rules_part, "cache_control": {"type": "ephemeral"}},
-                  {"type": "text", "text": "Firmenregeln:" + state_part}]
+                  {"type": "text", "text": "Company rules:" + state_part}]
         args = dict(model=CLAUDE_MODEL, max_tokens=8000, system=system, tools=tools, messages=msgs,
                     output_config={"effort": CLAUDE_EFFORT})
-        _step("Orca überlegt" if not results_seen else "Orca formuliert die Antwort")
+        _step("Orca is thinking" if not results_seen else "Orca is writing the reply")
         try:
             # Streaming: jeder Textschnipsel landet sofort im Live-Puffer des Cases (activity liefert ihn als text an die UI)
             if CLAUDE_MODEL.startswith("claude-haiku"):
@@ -2508,12 +2527,12 @@ def _agent_claude(c: dict, text: str) -> tuple:
             c["saying"] = False
             if results_seen:  # Tools haben die Buchung schon geändert: nicht noch einmal über den Regel-Agenten anwenden
                 c["say"] = spoken  # ein abgerissener Satz bleibt nicht stehen
-                return spoken or last or "Ich habe die Buchung angepasst. Schau rechts, ob alles passt.", widgets
+                return spoken or last or "I've updated the booking. Check on the right that everything fits.", widgets
             c["say"] = ""
             raise
         if r.stop_reason == "refusal":
             c["say"] = ""
-            return "Dabei kann ich dir nicht helfen. Bei deiner Mietwagenbuchung aber gern.", widgets
+            return "I can't help with that. But I'm happy to help with your rental car booking.", widgets
         said = "".join(b.text for b in r.content if b.type == "text").strip()
         if said:
             spoken = _join(spoken, said)  # Text vor und nach den Tool-Aufrufen läuft zu einer Antwort zusammen, so wie er live erschienen ist
@@ -2522,10 +2541,10 @@ def _agent_claude(c: dict, text: str) -> tuple:
             said = spoken if said or results_seen else ""
             if not said and not nudged and len(msgs) > 1:  # Tools gelaufen, aber kein Satz dazu: einmal nachfassen
                 nudged = True
-                msgs.append({"role": "assistant", "content": r.content or "(keine Antwort)"} if r.content else {"role": "assistant", "content": "(Änderungen ausgeführt)"})
-                msgs.append({"role": "user", "content": "(Systemhinweis: Schreib jetzt deine Antwort an die Reisende, ein bis zwei natürliche Sätze. Nenne, was sich geändert hat oder was du empfiehlst, und wenn nötig die eine nächste Frage. Erwähne nicht, was du nicht getan hast, und sprich nicht von Widgets oder Tools.)"})
+                msgs.append({"role": "assistant", "content": r.content or "(no reply)"} if r.content else {"role": "assistant", "content": "(changes carried out)"})
+                msgs.append({"role": "user", "content": "(System note: now write your reply to the traveller in English, one or two natural sentences. Say what changed or what you recommend, and if needed the one next question. Don't mention what you didn't do, and don't talk about widgets or tools.)"})
                 continue
-            return said or last or "Erledigt. Schau rechts, ob alles passt.", widgets
+            return said or last or "Done. Check on the right that everything fits.", widgets
         msgs.append({"role": "assistant", "content": r.content})
         results = []
         for blk in r.content:
@@ -2545,7 +2564,7 @@ def _agent_claude(c: dict, text: str) -> tuple:
             return spoken, widgets  # die Antwort steht schon, dazu kamen nur Antwortknöpfe: keine weitere Modellrunde (spart rund eine Sekunde)
         msgs.append({"role": "user", "content": results})
         results_seen = True
-    return "Ich habe die Buchung angepasst. Schau rechts, ob alles passt.", widgets
+    return "I've updated the booking. Check on the right that everything fits.", widgets
 
 
 def _agent_llm(c: dict, text: str) -> tuple:
@@ -2553,17 +2572,17 @@ def _agent_llm(c: dict, text: str) -> tuple:
     b, e = c["booking"], c["event"]
     o = b["offer"] or {}
     system = (
-        "Du bist der SIXT business Assistent für " + EMP["name"] + " bei " + COMPANY["company"] + ". "
-        "Du passt genau eine Mietwagenbuchung an und antwortest auf Deutsch, in ein bis drei kurzen Sätzen, per Du. "
-        "Nutze die Tools für jede Änderung und für jede Anzeige, erfinde keine Autos, Preise oder Stationen. "
-        "Ob etwas zur Richtlinie passt, entscheidet der Code, nicht du: übernimm die Aussage aus dem Tool-Ergebnis. "
-        "Keine Gedankenstriche, keine Pfeile, keine Aufzählungen. Stell höchstens eine Rückfrage.\n"
-        f"Firmenregeln: {G['text']} Kostenstelle {EMP['cost_center']}. Freigabe durch {EMP['approver']}.\n"
+        "You are the SIXT business assistant for " + EMP["name"] + " at " + COMPANY["company"] + ". "
+        "You adjust exactly one rental car booking and always answer in English, in one to three short, friendly sentences. "
+        "Use the tools for every change and every display, never invent cars, prices or stations. "
+        "Whether something fits the policy is decided by the code, not by you: take the statement from the tool result. "
+        "No dashes as punctuation, no arrows, no bullet lists. Ask at most one question.\n"
+        f"Company rules: {G['text']} Cost center {EMP['cost_center']}. Approval by {EMP['approver']}.\n"
         f"{_prefs_line(c)}"
-        f"Termin: {e['title']} am {_when(e['start']) if not e.get('all_day') else e['start']}, Ort: {e.get('location')}.\n"
-        f"Buchung: {o.get('title')} ({'elektrisch' if o.get('electric') else 'Verbrenner'}), {b['price_total']} € gesamt, "
-        f"Abholung {b['pickup']} und Rückgabe {b['return']} an der Station {b['station']['title']} ({b['station']['hours_text']}), "
-        f"Schutz {b['protection']}, konform: {b['check']['compliant']}. Offene Fragen: {[q['label'] for q in c.get('questions', [])]}."
+        f"Event: {e['title']} on {_when(e['start']) if not e.get('all_day') else e['start']}, location: {e.get('location')}.\n"
+        f"Booking: {o.get('title')} ({'electric' if o.get('electric') else 'combustion'}), €{b['price_total']} in total, "
+        f"pickup {b['pickup']} and return {b['return']} at {b['station']['title']} ({b['station']['hours_text']}), "
+        f"protection {b['protection']}, compliant: {b['check']['compliant']}. Open questions: {[q['label'] for q in c.get('questions', [])]}."
     )
     msgs = [{"role": "system", "content": system}]
     for m in c["messages"][-9:-1]:
@@ -2587,7 +2606,7 @@ def _agent_llm(c: dict, text: str) -> tuple:
                 res, ws = _run_tool(c, call["function"]["name"], args)
             widgets.extend(ws)
             msgs.append({"role": "tool", "tool_call_id": call["id"], "content": res})
-    return "Ich habe die Buchung angepasst.", widgets
+    return "I've updated the booking.", widgets
 
 
 def _run_tool(c: dict, name: str, a: dict) -> tuple[str, list]:
@@ -2610,7 +2629,7 @@ def _run_tool(c: dict, name: str, a: dict) -> tuple[str, list]:
             r = tool_times(c, a.get("pickup"), a.get("return"))
             out.append(r[0])
             ws = r[1]
-        return " ".join(out) or "Nichts geändert.", ws
+        return " ".join(out) or "Nothing changed.", ws
     if name == "find_cars":
         found = _search(c, a.get("query", ""), a.get("electric"), a.get("min_seats") or 0, a.get("group", ""), a.get("sort", "price"), full=bool(a.get("need")))
         if a.get("min_bags"):
@@ -2619,26 +2638,26 @@ def _run_tool(c: dict, name: str, a: dict) -> tuple[str, list]:
             found = [o for o in found if o["compliant"]] or found
         need = str(a.get("need") or "").strip()
         if need and found:
-            _step("Angebote mit dem Wunsch abgleichen")
+            _step("Matching offers against your wish")
             ranked = _rank_by_need(c, found, need)
             if ranked is None and re.search(r"größer|grösser|platz|geräumig|kofferraum|bigger|larger|more space", need.lower()):
                 ranked = _bigger_rule(c, found)
             if ranked is not None:
                 found = ranked
             if not found:
-                return f"Kein Auto an dieser Station passt zu '{need}'. Das jetzige bleibt drin.", []
+                return f"No car at this station fits '{need}'. The current one stays in.", []
         if not found:
-            return "Kein passendes Auto an dieser Station.", []
+            return "No suitable car at this station.", []
         if a.get("select"):
             return tool_select(c, found[0]["id"])
-        brief = "; ".join(f"{o['title']} (offer_id {o['id']}, {o['price_day']} €/Tag, {o['passengers']} Sitze, {o['bags']} Koffer, {o['transmission']}, {'elektrisch, ' if o['electric'] else ''}"
-                          f"{'im Budget' if o['compliant'] else 'nicht konform: ' + o['reason']})" for o in found[:6])
+        brief = "; ".join(f"{o['title']} (offer_id {o['id']}, €{o['price_day']}/day, {o['passengers']} seats, {o['bags']} bags, {o['transmission']}, {'electric, ' if o['electric'] else ''}"
+                          f"{'within budget' if o['compliant'] else 'not compliant: ' + o['reason']})" for o in found[:6])
         why = c.pop("_need_why", "") if need else ""
-        head = ("Widget mit Auswahl wird angezeigt, sortiert nach dem Wunsch, das erste passt am besten" + (f" ({why})" if why else "") + ": ") if need else "Widget mit Auswahl wird angezeigt: "
-        return head + brief, [_offers_widget(c, found, "Passt zu deinem Wunsch" if need else "Treffer an dieser Station")]
+        head = ("Choice widget is shown, sorted by the wish, the first fits best" + (f" ({why})" if why else "") + ": ") if need else "Choice widget is shown: "
+        return head + brief, [_offers_widget(c, found, "Matches your wish" if need else "Matches at this station")]
     if name == "quick_replies":
         c["_chips"] = [{"label": str(o)[:48], "action": {"type": "say", "text": str(o)[:200]}} for o in (a.get("options") or [])[:3]]
-        return "Antwortvorschläge gesetzt.", []
+        return "Suggested replies set.", []
     if name == "select_car":
         return tool_select(c, a.get("offer_id", ""))
     if name == "answer_question":
@@ -2646,7 +2665,7 @@ def _run_tool(c: dict, name: str, a: dict) -> tuple[str, list]:
     if name == "note_for_approver":
         c["note"] = c["booking"]["note"] = (a.get("text") or "")[:400]
         _finish(c)  # wie beim Antippen im Chef-Brief: die Frage nach der Begründung ist beantwortet, der Knopf wird frei
-        return f"Begründung für {EMP['approver']} gespeichert.", []
+        return f"Reason for {EMP['approver']} saved.", []
     if name == "set_protection":
         return tool_protection(c, str(a.get("id", "")))
     if name == "set_mileage":
@@ -2669,7 +2688,7 @@ def _run_tool(c: dict, name: str, a: dict) -> tuple[str, list]:
         return tool_show(c, a.get("what", ""), a.get("city", ""))
     if name in MORE_TOOLS:  # Gedächtnis und Schalter-Check (weiter unten)
         return MORE_TOOLS[name](c, a)
-    return "Unbekanntes Tool.", []
+    return "Unknown tool.", []
 
 
 # ---------- Checkout und Freigabe ----------
@@ -2678,7 +2697,7 @@ def checkout(c: dict) -> dict:
     with LOCK:
         b = c["booking"]
         if not b or not b["can_checkout"] or c["status"] not in ("open", "declined"):
-            raise ValueError("Die Buchung ist noch nicht vollständig.")
+            raise ValueError("The booking isn't complete yet.")
         c["status"] = "pending"
         alt = None
         if not b["check"]["compliant"]:  # für die Karte des Chefs: was hätte das Auto im Budget gekostet
@@ -2696,7 +2715,7 @@ def checkout(c: dict) -> dict:
         total = b["price_total"]
         auto = (MANDATE["on"] and b["check"]["compliant"] and total <= MANDATE["per_trip"] and MANDATE["used"] + total <= MANDATE["per_month"])
         if not auto:
-            c["messages"].append(_msg("agent", f"Gebucht. Die Freigabe liegt jetzt bei **{EMP['approver']}**, ich melde mich, sobald er entschieden hat.",
+            c["messages"].append(_msg("agent", f"Booked. Approval is now with **{EMP['approver']}**, I'll let you know as soon as he has decided.",
                                       [{"type": "status", "state": "pending", "approver": EMP["approver"]}]))
             return c
         MANDATE["used"] = round(MANDATE["used"] + total, 2)
@@ -2735,8 +2754,8 @@ def _book_real(c: dict) -> dict:
     fresh = offers_for(b, full=True)
     m = next((x for x in fresh if x["id"] == o["id"]), None) or next((x for x in fresh if x["title"] == o["title"] and x["acriss"] == o["acriss"]), None)
     if not m:
-        raise RuntimeError("Das Angebot ist bei SIXT nicht mehr verfügbar")
-    _step("Buchung bei SIXT angelegt")
+        raise RuntimeError("The offer is no longer available at SIXT")
+    _step("Created the booking at SIXT")
     dr = sixt.call("CreateBooking", {"offer_matrix_id": m["matrix"], "offer_id": m["id"]})
     bid = dr["booking_id"]
     plan = b.get("mileage_info")
@@ -2758,7 +2777,7 @@ def _book_real(c: dict) -> dict:
     done = sixt.call("ConfirmBooking", {"booking_id": bid, "confirmed": True, "agreed_total_price": sm["total_price"], "consent_ids": consents})
     rid = str(done.get("reservation_id") or "")
     if not rid:
-        raise RuntimeError("SIXT hat keine Reservierungsnummer geliefert")
+        raise RuntimeError("SIXT didn't return a reservation number")
     RESERVATIONS.append({"id": rid, "case": c["id"], "at": time.time(), "cancelled": False})
     _save_reservations()
     return {"reservation": rid, "confirmed_total": now}
@@ -2800,16 +2819,16 @@ def _reserve(c: dict, a: dict):
 def decide(c: dict, approve: bool, comment: str = "", by: str = "chef") -> dict:
     with LOCK:
         if c["status"] != "pending":
-            raise ValueError("Für diese Buchung ist keine Freigabe offen.")
+            raise ValueError("There's no open approval for this booking.")
         a = c["approval"]
         if not approve:
             a["decided_at"], a["decision"], a["comment"] = time.time(), "declined", comment or None
             c["seq"] += 1
             c["status"] = "declined"
-            why = f" Sein Kommentar: „{comment}“." if comment else ""
-            c["messages"].append(_msg("agent", f"**{EMP['approver']}** hat die Buchung abgelehnt.{why} Soll ich dir ein Auto im Budget heraussuchen?",
+            why = f" His comment: \"{comment}\"." if comment else ""
+            c["messages"].append(_msg("agent", f"**{EMP['approver']}** declined the booking.{why} Shall I find you a car within budget?",
                                       [{"type": "status", "state": "declined", "approver": EMP["approver"]}],
-                                      [{"label": "Autos im Budget zeigen", "action": {"type": "show", "what": "offers"}}]))
+                                      [{"label": "Show cars within budget", "action": {"type": "show", "what": "offers"}}]))
             return c
     try:  # die Buchung bei SIXT dauert einige Sekunden: ohne die Sperre, damit die Oberfläche nicht wartet
         _reserve(c, a)
@@ -2828,12 +2847,12 @@ def decide(c: dict, approve: bool, comment: str = "", by: str = "chef") -> dict:
         a.pop("price_changed", None)
         c["status"] = "approved"
         c["seq"] += 1
-        who = f"**{EMP['approver']}** hat freigegeben." if by == "chef" else f"Im Rahmen der Vollmacht von **{EMP['approver']}** gebucht, er muss nichts mehr tun."
+        who = f"**{EMP['approver']}** approved it." if by == "chef" else f"Booked within the authority from **{EMP['approver']}**, he doesn't need to do anything."
         if by == "chef" and a.get("countered"):  # Gegenvorschlag: ein anderes Auto als das gewünschte, mit dem Grund dazu
             k = a["countered"]
-            who = f"**{EMP['approver']}** hat den **{k['to']}** statt des {k['from']} freigegeben. {k['why']}"
-        kind = "Das ist eine echte Testreservierung bei SIXT" if a["real"] else "Die Reservierungsnummer ist simuliert"
-        c["messages"].append(_msg("agent", f"{who} Dein Wagen ist reserviert, Nummer **{a['reservation']}**. {kind}, bezahlt wird bei der Abholung.",
+            who = f"**{EMP['approver']}** approved the **{k['to']}** instead of the {k['from']}. {k['why']}"
+        kind = "This is a real test reservation at SIXT" if a["real"] else "The reservation number is simulated"
+        c["messages"].append(_msg("agent", f"{who} Your car is reserved, number **{a['reservation']}**. {kind}, payment is at pickup.",
                                   [{"type": "status", "state": "approved", "approver": EMP["approver"], "reservation": a["reservation"], "real": a["real"]}]))
         return c
 
@@ -2851,14 +2870,16 @@ def _loaded(b: dict) -> tuple[list[dict], bool]:
 
 
 def _note_needs(text: str) -> tuple[int, int]:
-    """Sitze und Koffer, die eine Begründung nennt ("wir sind zu fünft", "mit zwei Kollegen und drei Koffern", "viel Material")."""
+    """Sitze und Koffer, die eine Begründung nennt ("wir sind zu fünft", "mit zwei Kollegen und drei Koffern", "viel Material",
+    englisch "there are five of us", "three big suitcases")."""
     t = (text or "").lower()
-    num = {**_NUM, "fünf": 5, "sechs": 6, "sieben": 7, "acht": 8, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9}
+    num = {**_NUM, "fünf": 5, "sechs": 6, "sieben": 7, "acht": 8, "five": 5, "six": 6, "seven": 7, "eight": 8, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9}
     words = "|".join(sorted(num, key=len, reverse=True))
     n, many = _passengers_in(t)
-    m = re.search(rf"\b({words})\s*(?:sitze|sitzplätze|plätze|personen|leute|mann|fahrgäste)", t) or re.search(rf"\bzu\s+({words})\b", t)
+    m = (re.search(rf"\b({words})\s*(?:sitze|sitzplätze|plätze|personen|leute|mann|fahrgäste|seats|people|persons|passengers)", t)
+         or re.search(rf"\bzu\s+({words})\b", t) or re.search(rf"\b({words})\s+of\s+us\b", t))
     n = max(n or 0, num[m.group(1)] if m else 0, next((v for w, v in (("zu sechst", 6), ("zu siebt", 7), ("zu acht", 8)) if w in t), 0))
-    k = re.search(rf"\b({words})\s*(?:große[nr]?\s+|schwere[nr]?\s+)?(?:koffer|taschen|kisten|kartons)", t)
+    k = re.search(rf"\b({words})\s*(?:große[nr]?\s+|schwere[nr]?\s+|big\s+|large\s+|heavy\s+)?(?:koffer|taschen|kisten|kartons|suitcases|bags|cases|boxes)", t)
     return (5 if n == 4 else n), (num[k.group(1)] if k else 3 if many else 0)
 
 
@@ -2870,12 +2891,12 @@ def _counter(c: dict) -> dict | None:
     cur, days = b["offer"], max(1, b["days"])
     want, info, src = _wants(c), c.get("trip_info") or {}, []
     if info.get("passengers") or info.get("bags"):
-        src.append("Antworten zur Fahrt")
+        src.append("trip answers")
     if any(_need(c)[k] for k in ("automatic", "bags", "seats")):
-        src.append("gemerkte Vorlieben")
+        src.append("remembered preferences")
     seats, bags = _note_needs(c.get("note") or "")
     if seats > want["seats"] or bags > want["bags"]:
-        src.append("Begründung")
+        src.append("reason")
         want["seats"], want["bags"] = max(want["seats"], seats), max(want["bags"], bags)
     rest = b["price_total"] - cur["price_total"]  # Schutz, Kilometerpaket und Extras bleiben, wie sie angefragt sind
     limit = G.get("max_price_per_day")
@@ -2901,13 +2922,13 @@ def counter(c: dict, comment: str = "") -> dict:
         a = c.get("approval") or {}
         k = a.get("counter")
         if c["status"] != "pending" or not k:
-            raise ValueError("Für diese Buchung gibt es keinen Gegenvorschlag.")
+            raise ValueError("There's no counter-proposal for this booking.")
         b = c["booking"]
         pool = (_safe(lambda: offers_for(b, full=True)) or []) + _loaded(b)[0]
         o = (next((x for x in pool if x["id"] == k["offer"]["id"]), None)
              or next((x for x in pool if x["title"] == k["offer"]["title"] and x["acriss"] == k["offer"]["acriss"]), None))
         if not o:
-            raise ValueError(f"Der {k['offer']['title']} ist bei SIXT nicht mehr frei. Du kannst die Anfrage freigeben oder ablehnen.")
+            raise ValueError(f"The {k['offer']['title']} is no longer available at SIXT. You can approve or decline the request.")
         old, before = b["offer"], _snap(b)
         b["offer"] = o
         _finish(c)
@@ -2915,9 +2936,9 @@ def counter(c: dict, comment: str = "") -> dict:
         b["changed"] = [x for x in after if after[x] != before[x]]
         saving = round(k["requested"]["price_total"] - b["price_total"], 2)
         need = k["needs"]
-        fits = " und ".join(x for x in (f"{o['passengers']} Sitzen" if need["seats"] else "", f"{o['bags']} Koffern" if need["bags"] else "") if x)
-        why = ("Er passt zu den Firmenregeln" + (f", hat mit {fits} alles, was deine Fahrt braucht," if fits else "")
-               + f" und kostet {eur(saving)} weniger." + (f" Sein Kommentar: „{comment}“." if comment else ""))
+        fits = " and ".join(x for x in (f"{o['passengers']} seats" if need["seats"] else "", f"{o['bags']} bags" if need["bags"] else "") if x)
+        why = ("It fits the company rules" + (f", has everything your trip needs with {fits}," if fits else "")
+               + f" and costs {eur(saving)} less." + (f" His comment: \"{comment}\"." if comment else ""))
         a["countered"] = {"from": old["title"], "from_total": k["requested"]["price_total"], "to": o["title"], "saving": saving, "why": why}
         a["counter"], a["alternative"] = None, None
         c["seq"] += 1
@@ -2973,26 +2994,26 @@ def flight_cancelled() -> dict | None:
         c["replan"] = {"station": home, "pickup": pickup, "return": ret, "offer": o, "state": "open", "oneway_km": km,
                        "old_total": old["price_total"], "merge": bool(also)}
         title = c["flight_event"]["title"]
-        text = (f"**{title} fällt aus** (Demo-Meldung). Ich habe sofort umgeplant, damit dein Termin steht: "
-                f"du fährst ab der Station **{home['title']}** statt zu fliegen, rund {_dur(drive)} Fahrt. ")
+        text = (f"**{title} is cancelled** (demo notice). I replanned right away so your meeting still works: "
+                f"you drive from **{home['title']}** instead of flying, about {_dur(drive)} of driving. ")
         if eve:
-            text += f"Abholung schon {_when(pickup)}, weil die Station morgens erst um {_window(home, start)[0] if _window(home, start) else 'später'} öffnet und du sonst zu spät wärst. "
+            text += f"Pickup already on {_when(pickup)}, because the station only opens at {_window(home, start)[0] if _window(home, start) else 'a later time'} in the morning and you'd be late otherwise. "
         else:
-            text += f"Abholung {_when(pickup)}, damit bist du pünktlich. "
+            text += f"Pickup {_when(pickup)}, so you're on time. "
         if morning:
-            text += f"Rückgabe {_when(ret)}, weil die Station bei deiner Rückkehr schon geschlossen hat. "
-        car = f"**{o['title']}**" if same else f"Den {cur.get('title')} gibt es dort nicht, stattdessen **{o['title']}**"
-        text += f"{car} für {eur(o['price_total'])}, bisher waren es {eur(old['price_total'])}."
-        stops = [{"kind": "pickup", "time": _when(pickup), "label": "Abholung", "sub": home["title"]},
+            text += f"Return {_when(ret)}, because the station is already closed when you get back. "
+        car = f"**{o['title']}**" if same else f"The {cur.get('title')} isn't available there, so **{o['title']}** instead"
+        text += f"{car} for {eur(o['price_total'])}, it was {eur(old['price_total'])} before."
+        stops = [{"kind": "pickup", "time": _when(pickup), "label": "Pickup", "sub": home["title"]},
                  {"kind": "meeting", "time": _when(e["start"]), "label": e["title"], "sub": e.get("location") or ""}]
         if also:
             stops.append({"kind": "meeting", "time": _when(also["start"]), "label": also["title"], "sub": ""})
-        stops.append({"kind": "return", "time": _when(ret), "label": "Rückgabe", "sub": home["title"]})
+        stops.append({"kind": "return", "time": _when(ret), "label": "Return", "sub": home["title"]})
         widget = {"type": "trip", "stops": stops, "distance_km": round(km / 5) * 5 if km else None}
-        chips = [{"label": "Umplanung übernehmen", "action": {"type": "apply_replan"}},
-                 {"label": "Beim alten Plan bleiben", "action": {"type": "answer", "key": "replan", "value": "no"}}]
+        chips = [{"label": "Apply the new plan", "action": {"type": "apply_replan"}},
+                 {"label": "Keep the old plan", "action": {"type": "answer", "key": "replan", "value": "no"}}]
         c["messages"].append(_msg("agent", text, [widget], chips))
-        _voice(c, c["messages"][-1], "der Flug zu diesem Termin fällt aus, du hast die Anfahrt mit dem Mietwagen schon umgeplant")  # das Modell formuliert, die Fakten bleiben die des Codes
+        _voice(c, c["messages"][-1], "the flight to this meeting is cancelled, you have already replanned the journey with the rental car")  # das Modell formuliert, die Fakten bleiben die des Codes
         c["alert"] = True
         c["seq"] += 1
     return c
@@ -3010,7 +3031,7 @@ from zoneinfo import ZoneInfo  # noqa: E402
 TZ = ZoneInfo("Europe/Berlin")
 TRIP_KEYS = ("passengers", "project", "reason")
 CUSTOMERS = re.compile(r"\b(audi|bmw|bosch|siemens(?: healthineers)?|zf|mercedes|daimler|porsche|vw|volkswagen|sap|allianz|continental|infineon|airbus|man|knorr-bremse)\b", re.I)
-_NUM = {"einem": 1, "einer": 1, "zwei": 2, "drei": 3, "vier": 4, "1": 1, "2": 2, "3": 3, "4": 4}
+_NUM = {"einem": 1, "einer": 1, "zwei": 2, "drei": 3, "vier": 4, "one": 1, "two": 2, "three": 3, "four": 4, "1": 1, "2": 2, "3": 3, "4": 4}
 
 
 def _customer(title: str) -> str | None:
@@ -3021,24 +3042,24 @@ def _customer(title: str) -> str | None:
 def _trip_questions(c: dict) -> list[dict]:
     b, info, qs = c["booking"], c.setdefault("trip_info", {}), []
     if "project" not in info and _customer(c["event"].get("title", "")):
-        info["project"] = f"Kunde {_customer(c['event']['title'])}"  # steht im Termin, keine Frage nötig
+        info["project"] = f"Client {_customer(c['event']['title'])}"  # steht im Termin, keine Frage nötig
     b["project"] = info.get("project")
     if "passengers" not in info:
         # soft: Orca nimmt "allein, normales Gepäck" an. Die Frage steht im Chat, sperrt aber den Buchen-Knopf nicht.
-        qs.append({"key": "passengers", "label": "Mitfahrer und Gepäck klären", "soft": True,
-                   "text": "Fährst du allein?",
+        qs.append({"key": "passengers", "label": "Passengers and luggage", "soft": True,
+                   "text": "Are you travelling alone?",
                    "chips": [{"label": label, "action": {"type": "answer", "key": "passengers", "value": v}}
-                             for label, v in (("Allein", "1"), ("Zu zweit", "2"), ("Zu dritt oder mehr", "4"), ("Mit viel Gepäck", "bags"))]})
+                             for label, v in (("Alone", "1"), ("Two of us", "2"), ("Three or more", "4"), ("Lots of luggage", "bags"))]})
     if "project" not in info:
-        qs.append({"key": "project", "label": "Projekt oder Kunde angeben", "soft": True,
-                   "text": "Auf welches Projekt läuft die Fahrt?",
-                   "chips": [{"label": "Nur Kostenstelle", "action": {"type": "answer", "key": "project", "value": ""}},
-                             {"label": "Interne Fahrt", "action": {"type": "answer", "key": "project", "value": "Intern"}}]})
+        qs.append({"key": "project", "label": "Project or client", "soft": True,
+                   "text": "Which project is this trip for?",
+                   "chips": [{"label": "Cost center only", "action": {"type": "answer", "key": "project", "value": ""}},
+                             {"label": "Internal trip", "action": {"type": "answer", "key": "project", "value": "Internal"}}]})
     if b.get("offer") and not b["check"]["compliant"] and not c.get("note"):
-        qs.append({"key": "reason", "label": "Begründung für die Freigabe",
-                   "text": f"Das Auto liegt über den Firmenregeln. Warum brauchst du genau dieses? {EMP['approver']} sieht die Begründung.",
+        qs.append({"key": "reason", "label": "Reason for approval",
+                   "text": f"This car is over the company rules. Why do you need exactly this one? {EMP['approver']} will see the reason.",
                    "chips": [{"label": label, "action": {"type": "answer", "key": "reason", "value": label}}
-                             for label in ("Wichtiger Kundentermin", "Viel Gepäck oder Material", "Nichts anderes frei")]})
+                             for label in ("Important client meeting", "Lots of luggage or equipment", "Nothing else available")]})
     return qs
 
 
@@ -3047,7 +3068,7 @@ def _trip_answer(c: dict, key: str, value: str) -> tuple[str, list]:
     if key == "project":
         info["project"] = value.strip()[:80] or None
         _finish(c)
-        return (f"Gut, die Fahrt läuft auf **{info['project']}**." if info["project"] else f"Gut, sie läuft nur über die Kostenstelle {EMP['cost_center']}."), []
+        return (f"Good, the trip is billed to **{info['project']}**." if info["project"] else f"Good, it's billed to cost center {EMP['cost_center']} only."), []
     if key == "reason":
         out = tool_note(c, value)
         _finish(c)  # die Begründung steht: die offene Frage danach fällt weg, der Knopf wird frei
@@ -3061,22 +3082,32 @@ def _trip_answer(c: dict, key: str, value: str) -> tuple[str, list]:
     fits = lambda x: (x["passengers"] or 0) >= seats and (x["bags"] or 0) >= bags and (x["automatic"] or not need["automatic"])  # noqa: E731
     if o and fits(o):
         _finish(c)
-        return f"Passt, der **{o['title']}** hat {o['passengers']} Sitze und {o['bags']} Koffer, das reicht.", []
+        return f"Fits, the **{o['title']}** has {o['passengers']} seats and {o['bags']} bags, that's enough.", []
     pool = [x for x in (_safe(lambda: offers_for(b, full=True)) or offers_for(b)) if fits(x)]
     pick = _choose([x for x in pool if x["compliant"]] or pool, c) if pool else None
     if not pick:
         _finish(c)
-        return f"Ein größeres Auto ist an der Station {b['station']['title']} gerade nicht frei, der {o['title'] if o else 'Vorschlag'} bleibt drin.", []
+        return f"There's no bigger car available at {b['station']['title']} right now, so the {o['title'] if o else 'suggestion'} stays in.", []
     b["offer"] = pick
     _finish(c)
-    return f"Dann nehme ich den **{pick['title']}** mit {pick['passengers']} Sitzen und {pick['bags']} Koffern, {eur(b['price_total'])} gesamt.", []
+    return f"Then I'll take the **{pick['title']}** with {pick['passengers']} seats and {pick['bags']} bags, {eur(b['price_total'])} in total.", []
 
 
 def _passengers_in(t: str) -> tuple[int | None, bool]:
     t = t.lower()
-    bags = bool(re.search(r"gepäck|koffer|material|messestand|muster", t))
-    m = re.search(r"mit\s+(einem|einer|zwei|drei|vier|\d)\s+kolleg", t)
-    n = (_NUM[m.group(1)] + 1) if m else 1 if re.search(r"\ballein", t) else next((v for w, v in (("zu zweit", 2), ("zu dritt", 3), ("zu viert", 4), ("zu fünft", 5)) if w in t), None)
+    bags = bool(re.search(r"gepäck|koffer|material|messestand|muster|luggage|baggage|suitcase|\bbags\b|equipment|samples|trade fair|booth", t))
+    m = re.search(r"mit\s+(einem|einer|zwei|drei|vier|\d)\s+kolleg|with\s+(a|an|one|two|three|four|\d)\s+(?:colleague|coworker|co-worker)", t)
+    en = re.search(r"\b(two|three|four|five)\s+of\s+us\b|\b(two|three|four|five|\d)\s+(?:people|persons)\b", t)
+    if m:
+        w = m.group(1) or m.group(2)
+        n = ({"a": 1, "an": 1}.get(w) or _NUM.get(w, 1)) + 1
+    elif re.search(r"\ballein|\balone\b|by myself|on my own|just me", t):
+        n = 1
+    elif en:
+        w = en.group(1) or en.group(2)
+        n = int(w) if w.isdigit() else _GROUP[w]
+    else:
+        n = next((v for w, v in (("zu zweit", 2), ("zu dritt", 3), ("zu viert", 4), ("zu fünft", 5)) if w in t), None)
     return n, bags
 
 
@@ -3089,7 +3120,7 @@ def _typed_answer(c: dict, text: str) -> tuple[str, list] | None:
         if n or bags:
             return _trip_answer(c, "passengers", "bags" if bags and (n or 1) < 4 else str(n or 2))
     if q == "project" and "?" not in text and len(text) <= 80:
-        return _trip_answer(c, "project", "" if re.search(r"\b(keins|kein projekt|nur kostenstelle)\b", text.lower()) else text)
+        return _trip_answer(c, "project", "" if re.search(r"\b(keins|kein projekt|nur kostenstelle|none|no project|cost center only|just the cost center|only the cost center)\b", text.lower()) else text)
     if q == "reason" and "?" not in text:
         return _trip_answer(c, "reason", text)
     return None
@@ -3098,9 +3129,13 @@ def _typed_answer(c: dict, text: str) -> tuple[str, list] | None:
 # ---------- Ad-hoc: Buchung ohne Termin, alles im Chat ----------
 
 WEEKDAYS = ["montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag"]
+WEEKDAYS_EN = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 MONTHS_DE = {m: i + 1 for i, m in enumerate(["januar", "februar", "märz", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "dezember"])}
-GREETING = ("Wohin geht es und wann? Schreib es einfach in deinen Worten, zum Beispiel: "
-            "**Donnerstag 10 Uhr Kundentermin bei Bosch in Stuttgart, zurück gegen 16 Uhr, wir sind zu zweit.**")
+MONTHS_EN = {**{m.lower(): i + 1 for i, m in enumerate(MONTH_NAMES)}, **{m.lower(): i + 1 for i, m in enumerate(MONTHS) if m.lower() != "may"}}
+KIND_EN = {"kundentermin": "Client meeting", "kundenbesuch": "Client visit", "messe": "Trade fair", "schulung": "Training", "termin": "Meeting",
+           "workshop": "Workshop", "meeting": "Meeting", "appointment": "Meeting"}
+GREETING = ("Where are you going and when? Just write it in your own words, for example: "
+            "**Thursday 10am client meeting at Bosch in Stuttgart, back around 4pm, two of us.**")
 
 
 def create_adhoc() -> dict:
@@ -3108,7 +3143,7 @@ def create_adhoc() -> dict:
     today = datetime.now(TZ).date().isoformat()
     c = {"id": cid, "adhoc": True, "draft": {}, "status": "draft", "flight_event": None, "booking": None, "merge": None,
          "linked_to": None, "error": None, "approval": None, "seq": 0,
-         "event": {"id": cid, "title": "Neue Buchung", "start": today, "end": today, "all_day": True, "location": None},
+         "event": {"id": cid, "title": "New booking", "start": today, "end": today, "all_day": True, "location": None},
          "plan": {"pickup_query": "", "pickup": "", "return": "", "note": ""},
          "messages": [_msg("agent", GREETING)]}
     with LOCK:
@@ -3120,20 +3155,37 @@ def _hm2(h: str, m: str | None) -> str:
     return f"{int(h):02d}:{int(m or 0):02d}"
 
 
+def _hm3(h: str, m: str | None, suffix: str | None) -> str:
+    """Wie _hm2, dazu englisch "am"/"pm" ("5pm" ist 17:00)."""
+    hh = int(h)
+    if suffix and suffix.strip().startswith("p") and hh < 12:
+        hh += 12
+    return _hm2(str(hh), m)
+
+
 def _extract_rules(text: str, now: datetime) -> dict:
-    t, out = text.lower(), {}
+    """Regel-Parser für die Ad-hoc-Buchung, Deutsch und Englisch ("Donnerstag 10 Uhr bei Bosch in Stuttgart, zu zweit",
+    "Thursday 10am at Bosch in Stuttgart, two of us")."""
+    t, out = _en_places(text.lower()), {}
     today = now.date()
-    if "übermorgen" in t:
+    if re.search(r"übermorgen|day after tomorrow", t):
         out["date"] = today + timedelta(days=2)
-    elif re.search(r"\bmorgen\b", t):
+    elif re.search(r"\b(?:morgen|tomorrow)\b", t):
         out["date"] = today + timedelta(days=1)
-    elif re.search(r"\bheute\b", t):
+    elif re.search(r"\b(?:heute|today)\b", t):
         out["date"] = today
     m = re.search(r"\b(\d{1,2})\.\s?(\d{1,2})\.(\d{2,4})?", t)
-    m2 = re.search(r"\b(\d{1,2})\.?\s*(" + "|".join(MONTHS_DE) + r")\b", t)
-    wd = re.search(r"\b(" + "|".join(WEEKDAYS) + r")\b", t)
-    if m or m2:
-        day, month = (int(m.group(1)), int(m.group(2))) if m else (int(m2.group(1)), MONTHS_DE[m2.group(2)])
+    m2 = (re.search(r"\b(\d{1,2})\.?\s*(" + "|".join(MONTHS_DE) + r")\b", t)
+          or re.search(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(" + "|".join(MONTHS_EN) + r")\b", t))
+    m3 = re.search(r"\b(" + "|".join(MONTHS_EN) + r")\s+(\d{1,2})(?:st|nd|rd|th)?\b", t)  # "December 3"
+    wd = re.search(r"\b(" + "|".join(WEEKDAYS + WEEKDAYS_EN) + r")\b", t)
+    if m or m2 or m3:
+        if m:
+            day, month = int(m.group(1)), int(m.group(2))
+        elif m2:
+            day, month = int(m2.group(1)), MONTHS_DE.get(m2.group(2)) or MONTHS_EN[m2.group(2)]
+        else:
+            day, month = int(m3.group(2)), MONTHS_EN[m3.group(1)]
         year = int(m.group(3)) if m and m.group(3) else today.year
         year += 2000 if year < 100 else 0
         try:
@@ -3142,32 +3194,38 @@ def _extract_rules(text: str, now: datetime) -> dict:
         except ValueError:
             pass
     elif wd:
-        ahead = (WEEKDAYS.index(wd.group(1)) - today.weekday()) % 7 or 7
+        w = wd.group(1)
+        idx = WEEKDAYS.index(w) if w in WEEKDAYS else WEEKDAYS_EN.index(w)
+        ahead = (idx - today.weekday()) % 7 or 7
         out["date"] = today + timedelta(days=ahead)
-    rng = re.search(r"(?:von\s+)?(\d{1,2})(?::(\d{2}))?\s*(?:uhr\s*)?(?:bis|-)\s*(\d{1,2})(?::(\d{2}))?\s*uhr", t)
+    ampm = r"(uhr|[ap]\.?m\.?|o'?clock)"
+    rng = re.search(r"(?:von\s+|from\s+)?\b(\d{1,2})(?::(\d{2}))?\s*(?:uhr\s*|([ap])\.?m\.?\s*)?(?:bis|-|to|until|till)\s*(\d{1,2})(?::(\d{2}))?\s*" + ampm, t)
     if rng:
-        out["start"], out["end"] = _hm2(rng.group(1), rng.group(2)), _hm2(rng.group(3), rng.group(4))
+        end_sfx = rng.group(6)
+        start_sfx = rng.group(3) or ("p" if end_sfx.startswith("p") and int(rng.group(1)) < int(rng.group(4)) else None)
+        out["start"], out["end"] = _hm3(rng.group(1), rng.group(2), start_sfx), _hm3(rng.group(4), rng.group(5), end_sfx)
     else:
-        st = re.search(r"\b(?:um|gegen)\s+(\d{1,2})(?::(\d{2}))?\b|\b(\d{1,2})(?::(\d{2}))?\s*uhr", t)
-        back = re.search(r"(?:zurück|bis|ende|endet)\D{0,12}(\d{1,2})(?::(\d{2}))?\s*uhr", t)
+        st = re.search(r"\b(?:um|gegen|at|around)\s+(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\b)?(?!\s*(?:km|tage|days|leute|people|personen))|\b(\d{1,2})(?::(\d{2}))?\s*" + ampm, t)
+        back = re.search(r"(?:zurück|bis|ende|endet|back|until|till|ends?|finish\w*)\D{0,12}(\d{1,2})(?::(\d{2}))?\s*" + ampm, t)
         if st and (not back or st.start() < back.start()):
-            out["start"] = _hm2(st.group(1) or st.group(3), st.group(2) or st.group(4))
+            out["start"] = _hm3(st.group(1) or st.group(4), st.group(2) or st.group(5), st.group(3) or st.group(6))
         if back:
-            out["end"] = _hm2(back.group(1), back.group(2))
-    if re.search(r"ganztägig|ganzen tag|den tag über", t):
+            out["end"] = _hm3(back.group(1), back.group(2), back.group(3))
+    if re.search(r"ganztägig|ganzen tag|den tag über|all day|whole day|full day", t):
         out.setdefault("start", "09:00")
         out.setdefault("end", "17:00")
-    days = re.search(r"(\d+|zwei|drei|vier)\s+tage", t)
+    days = re.search(r"(\d+|zwei|drei|vier|two|three|four)\s+(?:tage|days)", t)
     if days:
         out["days"] = _NUM.get(days.group(1), int(days.group(1)) if days.group(1).isdigit() else 1)
-    pick = re.search(r"\b(?:ab|abholung in|abholen in|abholung am)\s+(?:dem\s+)?(flughafen\s+)?([a-zäöüß]+)(\s+flughafen|\s+hauptbahnhof|\s+hbf)?", t)
+    pick = re.search(r"\b(?:ab|abholung in|abholen in|abholung am|from|pick ?up (?:in|at|from)|pickup (?:in|at|from))\s+(?:dem\s+|the\s+)?"
+                     r"(flughafen\s+|airport\s+)?([a-zäöüß]+)(\s+flughafen|\s+hauptbahnhof|\s+hbf|\s+airport|\s+central station|\s+train station)?", t)
     if pick and pick.group(2) in PLACES:
-        suffix = " Flughafen" if (pick.group(1) or "").strip() or "flughafen" in (pick.group(3) or "") else " Hauptbahnhof" if pick.group(3) else ""
+        suffix = " Flughafen" if (pick.group(1) or "").strip() or re.search(r"flughafen|airport", pick.group(3) or "") else " Hauptbahnhof" if pick.group(3) else ""
         out["pickup"] = pick.group(2).title() + suffix
-    skip = pick.group(2) if pick else ""
+    skip = pick.group(2) if pick and pick.group(2) in PLACES else ""
     cities = [w for w in re.findall(r"[a-zäöüß]+", t) if w in PLACES and w != skip]
-    near = re.search(r"\b(?:nach|in|zu)\s+([a-zäöüß]+)", t)
-    if near and near.group(1) in PLACES and (near.group(1) != skip or re.search(r"\bnach\s+" + re.escape(skip) + r"\b", t)):  # "nach Stuttgart, Abholung am Flughafen Stuttgart": Ziel und Abholort dürfen dieselbe Stadt sein
+    near = re.search(r"\b(?:nach|in|zu|to)\s+([a-zäöüß]+)", t)
+    if near and near.group(1) in PLACES and (near.group(1) != skip or re.search(r"\b(?:nach|to)\s+" + re.escape(skip) + r"\b", t)):  # "nach Stuttgart, Abholung am Flughafen Stuttgart": Ziel und Abholort dürfen dieselbe Stadt sein
         out["dest"] = near.group(1)
     elif cities:
         out["dest"] = cities[0]
@@ -3177,28 +3235,30 @@ def _extract_rules(text: str, now: datetime) -> dict:
     if bags:
         out["bags"] = True
     cust = _customer(text)
-    kind = re.search(r"\b(kundentermin|kundenbesuch|workshop|messe|schulung|meeting|termin)\b", t)
+    kind = re.search(r"\b(kundentermin|kundenbesuch|workshop|messe|schulung|meeting|termin|client meeting|customer meeting|client visit|customer visit|"
+                     r"trade fair|training|appointment)\b", t)
     # Ein Firmenname allein ist kein Anlass ("kann ich einen Porsche haben"): Zweck nur mit "bei", "zu" oder einem Wort für den Termin davor
-    if cust and not kind and not re.search(r"\b(bei|zu|zum|zur)\s+(?:de[rnm]\s+|die\s+)?" + re.escape(cust.lower()), t):
+    if cust and not kind and not re.search(r"\b(bei|zu|zum|zur|at|with|to|visit|visiting)\s+(?:de[rnm]\s+|die\s+|the\s+)?" + re.escape(cust.lower()), t):
         cust = None
-    car = re.search(r"\b(porsche|bmw|audi|mercedes|tesla|vw|volkswagen|skoda|mini|cupra|kombi|suv|cabrio|van|limousine)\b", t)
-    if car and not cust and re.search(r"\b(ein|einen|nen|den|im|als|mit einem|mit dem)\s+(?:\w+\s+)?" + car.group(1), t):
+    car = re.search(r"\b(porsche|bmw|audi|mercedes|tesla|vw|volkswagen|skoda|mini|cupra|kombi|suv|cabrio|van|limousine|estate|convertible|sedan)\b", t)
+    if car and not cust and re.search(r"\b(ein|einen|nen|den|im|als|mit einem|mit dem|a|an|the)\s+(?:\w+\s+)?" + car.group(1), t):
         out["car_wish"] = car.group(1).upper() if len(car.group(1)) <= 3 else car.group(1).title()  # Autowunsch, kein Kunde: geht in den Vorschlag (_apply_wish)
-    if re.search(r"\belektrisch|\be-auto|\belektroauto", t):
+    if re.search(r"\belektrisch|\be-auto|\belektroauto|\belectric|\bevs?\b", t):
         out["electric"] = True
+    label = KIND_EN.get(kind.group(1), kind.group(1).capitalize()) if kind else None
     if cust:
-        out["purpose"] = f"{(kind.group(1).title() if kind else 'Termin')} bei {cust}"
-    elif kind and kind.group(1) != "termin":
-        out["purpose"] = kind.group(1).title()
+        out["purpose"] = f"{label or 'Meeting'} at {cust}"
+    elif kind and kind.group(1) not in ("termin", "appointment"):
+        out["purpose"] = label
     return out
 
 
 def _extract_llm(text: str, now: datetime, draft: dict) -> dict:
-    prompt = (f"Heute ist {WEEKDAYS[now.weekday()].title()}, {now:%Y-%m-%d}. Bisher bekannt: {json.dumps({k: str(v) for k, v in draft.items()}, ensure_ascii=False)}. "
-              "Lies aus der Nachricht eine Mietwagenfahrt aus. Antworte nur mit JSON mit den Feldern date (YYYY-MM-DD), start (HH:MM, Terminbeginn), "
-              "end (HH:MM, Terminende), days (Anzahl Tage, nur bei mehrtägig), dest (Zielstadt, kleingeschrieben), pickup (Abholstation, z. B. 'München Flughafen'), "
-              "passengers (Zahl inklusive der Person), bags (true bei viel Gepäck oder Material), purpose (kurzer Titel, z. B. 'Kundentermin bei Bosch'). "
-              "Unbekanntes weglassen.\n\nNachricht: " + text)
+    prompt = (f"Today is {WEEKDAYS_EN[now.weekday()].title()}, {now:%Y-%m-%d}. Known so far: {json.dumps({k: str(v) for k, v in draft.items()}, ensure_ascii=False)}. "
+              "Read a rental car trip from the message (it may be German or English). Answer only with JSON with the fields date (YYYY-MM-DD), start (HH:MM, meeting start), "
+              "end (HH:MM, meeting end), days (number of days, only if several), dest (destination city, lowercase, German spelling as in 'münchen'), pickup (pickup station, e.g. 'München Flughafen'), "
+              "passengers (number including the person), bags (true for lots of luggage or equipment), purpose (short English title, e.g. 'Client meeting at Bosch'). "
+              "Leave out anything unknown.\n\nMessage: " + text)
     if _claude:
         r = _claude.messages.create(model=CLAUDE_MODEL, max_tokens=300, messages=[{"role": "user", "content": prompt}])
         raw = "".join(getattr(x, "text", "") for x in r.content)
@@ -3231,15 +3291,15 @@ def _draft_text(d: dict) -> str:
     if d.get("purpose"):
         parts.append(d["purpose"])
     if d.get("dest"):
-        parts.append(f"nach {d['dest'].title()}")
+        parts.append(f"to {d['dest'].title()}")
     if d.get("date"):
-        parts.append(f"am {_day(datetime.combine(d['date'], _time(9)))}")
+        parts.append(f"on {_day(datetime.combine(d['date'], _time(9)))}")
     if d.get("start"):
-        parts.append(f"ab {d['start']} Uhr" + (f" bis {d['end']} Uhr" if d.get("end") else ""))
+        parts.append(f"from {d['start']}" + (f" to {d['end']}" if d.get("end") else ""))
     if d.get("passengers"):
-        parts.append("allein" if d["passengers"] == 1 else f"zu {d['passengers']}")
+        parts.append("alone" if d["passengers"] == 1 else f"{d['passengers']} people")
     if d.get("car_wish"):
-        parts.append(f"am liebsten {d['car_wish']}")
+        parts.append(f"ideally a {d['car_wish']}")
     return ", ".join(parts)
 
 
@@ -3255,13 +3315,13 @@ def adhoc_chat(c: dict, text: str) -> dict:
         got = _draft_text(d)
         if missing:
             ask, chips = {
-                "dest": ("Wohin geht die Fahrt? Eine Stadt reicht, zum Beispiel Stuttgart.", []),
-                "date": ("An welchem Tag?", [{"label": x, "action": {"type": "draft", "text": x.lower()}} for x in ("Heute", "Morgen", "Übermorgen")]),
-                "start": ("Um wie viel Uhr beginnt der Termin, und bis wann geht er ungefähr?",
-                          [{"label": x, "action": {"type": "draft", "text": y}} for x, y in (("9 bis 17 Uhr", "von 9 bis 17 uhr"), ("Ganztägig", "ganztägig"))]),
+                "dest": ("Where are you going? A city is enough, for example Stuttgart.", []),
+                "date": ("Which day?", [{"label": x, "action": {"type": "draft", "text": x.lower()}} for x in ("Today", "Tomorrow", "Day after tomorrow")]),
+                "start": ("What time does the meeting start, and roughly when does it end?",
+                          [{"label": x, "action": {"type": "draft", "text": y}} for x, y in (("9:00 to 17:00", "from 9 to 5pm"), ("All day", "all day"))]),
             }[missing[0]]
             # Mit Modell: seine Antwort. Fragt es nicht selbst nach dem, was fehlt, hängt die Frage des Codes an.
-            c["messages"].append(_msg("agent", (reply if "?" in reply else f"{reply} {ask}") if reply else (f"Verstanden: {got}. " if got else "") + ask, chips=chips))
+            c["messages"].append(_msg("agent", (reply if "?" in reply else f"{reply} {ask}") if reply else (f"Got it: {got}. " if got else "") + ask, chips=chips))
             if reply:
                 c["messages"][-1]["by"] = "model"
             c["seq"] += 1
@@ -3272,13 +3332,13 @@ def adhoc_chat(c: dict, text: str) -> dict:
         if end <= start:
             end = start + timedelta(hours=2)
         dest = d["dest"].title()
-        e = {"id": c["id"], "title": d.get("purpose") or f"Fahrt nach {dest}", "start": start.isoformat(), "end": end.isoformat(),
+        e = {"id": c["id"], "title": d.get("purpose") or f"Trip to {dest}", "start": start.isoformat(), "end": end.isoformat(),
              "all_day": False, "location": dest, "online": False, "attendees": 0, "link": None,
              "description": " ".join(m["text"] for m in c["messages"] if m["role"] == "user")[:600]}  # ihre eigenen Worte: Kontext für das Modell beim Vorschlag
         c["event"] = e
         plan = trips.plan(e, [e], COMPANY)
         if d.get("pickup"):
-            plan["pickup_query"], plan["note"] = d["pickup"], f"Abholung an der Station {d['pickup']}, wie gewünscht."
+            plan["pickup_query"], plan["note"] = d["pickup"], f"Pickup at {d['pickup']}, as requested."
         c["plan"] = plan
         if d.get("passengers") or d.get("bags"):
             n = int(d.get("passengers") or 2)
@@ -3287,7 +3347,7 @@ def adhoc_chat(c: dict, text: str) -> dict:
             c["wish"] = {"car": d.get("car_wish") or "", "electric": d.get("electric")}
         # Alles steht: eine Rückfrage des Modells passt jetzt nicht mehr, seine Sätze davor bleiben
         mine = " ".join(s for s in re.split(r"(?<=[.!?])\s+", reply) if s and not s.endswith("?"))
-        c["messages"].append(_msg("agent", mine or f"Alles klar: {got}. Ich baue dir jetzt den Vorschlag: Station suchen, Angebote holen, Firmenregeln prüfen."))
+        c["messages"].append(_msg("agent", mine or f"All right: {got}. I'm building your suggestion now: finding a station, getting offers, checking the company rules."))
         if mine:
             c["messages"][-1]["by"] = "model"
         c["status"] = "preparing"
@@ -3341,14 +3401,14 @@ def recheck(what: str):
             _finish(c)
             o = b["offer"]
             if o and before != b["check"]["compliant"]:
-                text = (f"{EMP['approver']} hat die Firmenregeln geändert ({what}). "
-                        + (f"Dein Vorschlag **{o['title']}** passt jetzt: {b['check']['reason']}." if b["check"]["compliant"]
-                           else f"Dein Vorschlag **{o['title']}** passt nicht mehr: {b['check']['reason']}."))
-                chips = [] if b["check"]["compliant"] else [{"label": "Autos im Budget zeigen", "action": {"type": "show", "what": "offers"}}]
+                text = (f"{EMP['approver']} changed the company rules ({what}). "
+                        + (f"Your suggestion **{o['title']}** fits now: {b['check']['reason']}." if b["check"]["compliant"]
+                           else f"Your suggestion **{o['title']}** no longer fits: {b['check']['reason']}."))
+                chips = [] if b["check"]["compliant"] else [{"label": "Show cars within budget", "action": {"type": "show", "what": "offers"}}]
                 c["messages"].append(_msg("agent", text, chips=chips))
                 told += 1
                 if told <= 3:  # das Modell formuliert die Meldung, bei vielen betroffenen Fahrten nur die ersten drei (Kosten)
-                    _voice(c, c["messages"][-1], f"{EMP['approver']} hat gerade die Firmenregeln geändert, das betrifft den Vorschlag dieser Fahrt")
+                    _voice(c, c["messages"][-1], f"{EMP['approver']} just changed the company rules, which affects the suggestion for this trip")
             c["seq"] += 1
 
 
@@ -3359,7 +3419,7 @@ def protection_overview() -> dict:
     """Für den Chef: wie die anstehenden Fahrten geschützt sind und was jede Stufe kostet (echte SIXT-Preise aus den Entwürfen)."""
     with LOCK:
         live = [c for c in CASES.values() if c.get("booking") and c["status"] in ("open", "declined") and (c["booking"].get("options") or {}).get("real")]
-        names = {"none": "Kein Extra-Schutz", "basic": "Basic-Schutz", "smart": "Smart-Schutz", "all": "All Inclusive-Schutz"}
+        names = {"none": "No extra protection", "basic": "Basic protection", "smart": "Smart protection", "all": "All Inclusive protection"}
         rows = {k: {"key": k, "title": names[k], "text": "", "total": 0.0, "days": 0} for k in names}
         days = uncovered = 0
         current = set()
@@ -3382,7 +3442,7 @@ def protection_overview() -> dict:
 def set_protection_level(level: str) -> dict:
     """Der Chef legt den Schutz für alle Fahrten fest: gilt für offene Fahrten sofort und für neue als Standard."""
     if level not in ("none", "basic", "smart", "all"):
-        raise ValueError("Unbekannte Schutzstufe")
+        raise ValueError("Unknown protection level")
     with LOCK:
         PROTECT["level"] = level
         for c in CASES.values():
@@ -3397,8 +3457,8 @@ def set_protection_level(level: str) -> dict:
             _finish(c)
             after = _snap(b)
             b["changed"] = [k for k in after if after[k] != before[k]]
-            extra = f" Das sind {eur(hit['per_day'])} pro Tag, neuer Gesamtpreis {eur(b['price_total'])}." if hit["per_day"] else f" Neuer Gesamtpreis {eur(b['price_total'])}."
-            c["messages"].append(_msg("agent", f"**{EMP['approver']}** hat den Schutz für alle Fahrten der Firma festgelegt: **{hit['title']}** ({hit['text']}).{extra}"))
+            extra = f" That's {eur(hit['per_day'])} per day, new total {eur(b['price_total'])}." if hit["per_day"] else f" New total {eur(b['price_total'])}."
+            c["messages"].append(_msg("agent", f"**{EMP['approver']}** set the protection for all company trips: **{hit['title']}** ({hit['text']}).{extra}"))
             c["seq"] += 1
     return protection_overview()
 
@@ -3527,24 +3587,24 @@ def _decision_text(c: dict, q: dict, rec: dict | None) -> tuple[str, str]:
     a = (rec or {}).get("action") or {}
     if a.get("type") == "set_times" and (a.get("return") or a.get("pickup")):
         d = _dt(a.get("return") or a["pickup"])
-        day = "am Vorabend" if rec["label"].startswith("Am Vorabend") else WEEKDAYS[d.weekday()].capitalize()
-        would = f"Ich würde {day} um {d:%H:%M} {'zurückgeben' if a.get('return') else 'abholen'}."
+        day = "the evening before" if "the evening before" in rec["label"] else f"on {WEEKDAYS_EN[d.weekday()].capitalize()}"
+        would = f"I'd {'return' if a.get('return') else 'pick up'} {day} at {d:%H:%M}."
     try:
         drive = _drive(c)
         if key == "merge":
             m = c["merge"]
-            return f"Am selben Tag steht noch {m['title']} um {_dt(m['start']):%H:%M} an.", "Ich würde den Wagen dafür gleich behalten."
+            return f"On the same day you also have {m['title']} at {_dt(m['start']):%H:%M}.", "I'd keep the car for that too."
         if key == "pickup_late":
             pick = _dt(b["pickup"])
-            return (f"Mit Abholung um {pick:%H:%M} wärst du erst gegen {pick + timedelta(minutes=drive):%H:%M} da, "
-                    f"der Termin beginnt um {_dt(e['start']):%H:%M}."), would
+            return (f"With pickup at {pick:%H:%M} you'd only get there around {pick + timedelta(minutes=drive):%H:%M}, "
+                    f"but the meeting starts at {_dt(e['start']):%H:%M}."), would
         if key == "return_early":
             m, end, ret = c.get("merge"), _dt(e["end"]), _dt(b["return"])
             if m and m["state"] == "yes":
                 end = max(end, _dt(m["end"]))
             w = _window(b["station"], ret)
-            head = f"Die Station schließt um {ret:%H:%M}" if w and ret.strftime("%H:%M") >= _hm(w[1]) else f"Die Rückgabe steht auf {ret:%H:%M}"
-            return f"{head}, zurück bist du erst gegen {end + timedelta(minutes=drive):%H:%M}.", would
+            head = f"The station closes at {ret:%H:%M}" if w and ret.strftime("%H:%M") >= _hm(w[1]) else f"The return is set for {ret:%H:%M}"
+            return f"{head}, but you'll only be back around {end + timedelta(minutes=drive):%H:%M}.", would
     except (KeyError, TypeError, ValueError):
         pass  # unerwartete Daten: der Fragetext aus dem Chat trägt auch
     plain = re.sub(r"\*\*(.+?)\*\*", r"\1", q["text"])
@@ -3599,7 +3659,8 @@ def checkout_all(ids=None) -> list[dict]:
 
 PREFS: list[dict] = []
 PREF_KINDS = ("automatic", "min_bags", "min_seats", "no_evening_pickup", "note")
-HABIT = re.compile(r"\b(immer|nie|niemals|grundsätzlich|generell|jedes ?mal|ab jetzt|in zukunft|künftig)\b", re.I)
+HABIT = re.compile(r"\b(immer|nie|niemals|grundsätzlich|generell|jedes ?mal|ab jetzt|in zukunft|künftig"
+                   r"|always|never|generally|every time|from now on|in (?:the )?future)\b", re.I)
 MORE_TOOLS: dict = {}  # Modell-Tools aus den Abschnitten hier unten: Name auf Funktion (c, Argumente)
 MORE_ACTS: dict = {}   # Aktionen aus den Widgets hier unten: Typ auf Funktion (c, Aktion)
 
@@ -3639,13 +3700,13 @@ def _wants(c: dict) -> dict:
 
 def _prefs_line(c: dict) -> str:
     """Zeilen für den Systemprompt jeder Fahrt: was die Reisende schon einmal gesagt hat, und ob die Fahrt schon abgeschlossen ist."""
-    items = [p["text"] + (f" (Grund: {p['why']})" if p.get("why") else "") for p in PREFS]
+    items = [p["text"] + (f" (reason: {p['why']})" if p.get("why") else "") for p in PREFS]
     own = [p["text"] for p in c.get("own_prefs") or []]
-    done = "Das Auto ist zurückgegeben, die Fahrt ist abgeschlossen. Der Buchungsbeleg mit Kostenstelle steht im Chat, die Rechnung mit dem Endbetrag kommt von SIXT.\n" if c.get("returned") else ""
+    done = "The car has been returned, the trip is complete. The booking receipt with cost center is in the chat, the invoice with the final amount comes from SIXT.\n" if c.get("returned") else ""
     if not items and not own:
-        return "Gemerkte Vorlieben der Reisenden: noch keine.\n" + done
-    return done + ("Gemerkte Vorlieben der Reisenden (gelten für alle Fahrten, sie hat sie schon einmal gesagt: halte dich daran und frag nicht erneut danach, "
-            "Firmenregeln gehen vor): " + "; ".join(items or ["keine"]) + "." + (f" Nur für diese Fahrt: {'; '.join(own)}." if own else "") + "\n")
+        return "Remembered preferences of the traveller: none yet.\n" + done
+    return done + ("Remembered preferences of the traveller (apply to all trips, she has said them before: stick to them and don't ask again, "
+            "company rules come first): " + "; ".join(items or ["none"]) + "." + (f" Only for this trip: {'; '.join(own)}." if own else "") + "\n")
 
 
 def _rechoose(c: dict) -> dict | None:
@@ -3698,7 +3759,7 @@ def _tell(c: dict, text: str):
         text += "\n\n" + qs[0]["text"]
         chips, c["asked"] = qs[0]["chips"], qs[0]["key"]
     elif b.get("can_checkout") and c["status"] == "open":
-        chips = [{"label": "Jetzt buchen", "action": {"type": "checkout"}}]
+        chips = [{"label": "Book now", "action": {"type": "checkout"}}]
     c["messages"].append(_msg("agent", text, chips=chips))
     c["alert"] = True
     c["seq"] += 1
@@ -3708,7 +3769,7 @@ def tool_remember(c: dict, text: str, kind: str = "note", value=None, why: str =
     """Merkt sich eine Gewohnheit für alle Fahrten, passt diese Fahrt an und meldet sich in den anderen offenen Fahrten, deren Vorschlag sich ändert."""
     text = " ".join(str(text or "").split()).strip(" .!")[:80]
     if not text:
-        return "Sag mir bitte in einem Satz, was ich mir für alle Fahrten merken soll.", []
+        return "Please tell me in one sentence what I should remember for all trips.", []
     kind = kind if kind in PREF_KINDS else "note"
     val = None
     if kind in ("min_bags", "min_seats"):
@@ -3722,7 +3783,7 @@ def tool_remember(c: dict, text: str, kind: str = "note", value=None, why: str =
     p = {"id": uuid.uuid4().hex[:8], "text": text, "kind": kind, "value": val, "why": "" if any(w in text.lower() for w in re.findall(r"\w{5,}", why.lower())) else why,  # ein Grund, der nur die Vorliebe wiederholt, sagt nichts
          "from": c["event"]["title"], "case": c["id"], "at": time.time()}
     PREFS.append(p)
-    _step(f"Gemerkt für alle Fahrten: {text}")
+    _step(f"Remembered for all trips: {text}")
     here = _apply_pref(c, p)
     moved = []
     for o in list(CASES.values()):
@@ -3738,27 +3799,27 @@ def tool_remember(c: dict, text: str, kind: str = "note", value=None, why: str =
             continue
         ob = o["booking"]
         if mark.get("to"):
-            _tell(o, f"Ich habe deinen Vorschlag an „{text}“ angepasst: **{ob['offer']['title']}** statt {mark['old']['title']}, {eur(ob['price_total'])} gesamt.")
-            moved.append({"id": o["id"], "title": o["event"]["title"], "text": f"{ob['offer']['title']} statt {mark['old']['title']}"})
+            _tell(o, f"I adjusted your suggestion to \"{text}\": **{ob['offer']['title']}** instead of the {mark['old']['title']}, {eur(ob['price_total'])} in total.")
+            moved.append({"id": o["id"], "title": o["event"]["title"], "text": f"{ob['offer']['title']} instead of {mark['old']['title']}"})
         else:
-            _tell(o, f"Gemerkt für alle Fahrten: „{text}“. Die Abholung am Vorabend biete ich dir hier nicht mehr an.")
-            moved.append({"id": o["id"], "title": o["event"]["title"], "text": "ohne Abholung am Vorabend"})
+            _tell(o, f"Remembered for all trips: \"{text}\". I won't offer you pickup the evening before here any more.")
+            moved.append({"id": o["id"], "title": o["event"]["title"], "text": "no pickup the evening before"})
     if moved:
-        _step(f"{len(moved)} weitere {'Fahrt' if len(moved) == 1 else 'Fahrten'} angepasst")
+        _step(f"Adjusted {len(moved)} more {'trip' if len(moved) == 1 else 'trips'}")
     b = c.get("booking") or {}
-    parts = [f"Gemerkt: **{text}**. Das gilt ab jetzt für alle deine Fahrten, du musst es nicht noch einmal sagen."]
+    parts = [f"Got it: **{text}**. That now applies to all your trips, you don't need to say it again."]
     if here and here.get("to"):
-        parts.append(f"Hier wechsle ich deshalb auf **{b['offer']['title']}** statt {here['old']['title']}, {eur(b['price_total'])} gesamt.")
+        parts.append(f"So here I'm switching to the **{b['offer']['title']}** instead of the {here['old']['title']}, {eur(b['price_total'])} in total.")
     elif here:
-        parts.append("Die Abholung am Vorabend biete ich dir bei dieser Fahrt nicht mehr an.")
+        parts.append("I won't offer you pickup the evening before on this trip any more.")
     elif c["status"] in ("pending", "approved"):
-        parts.append("An dieser Fahrt ändere ich nichts mehr, sie ist schon gebucht.")
+        parts.append("I won't change anything on this trip, it's already booked.")
     elif b.get("offer") and not _pref_ok(b["offer"], _need(c)):
-        parts.append("Für diese Fahrt finde ich dazu kein Auto innerhalb der Firmenregeln, der Vorschlag bleibt.")
+        parts.append("For this trip I can't find a car for that within the company rules, the suggestion stays.")
     elif b.get("offer") and kind in ("automatic", "min_bags", "min_seats"):
-        parts.append(f"Der {b['offer']['title']} in dieser Fahrt passt dazu schon, hier ändert sich nichts.")
+        parts.append(f"The {b['offer']['title']} on this trip already fits, nothing changes here.")
     if moved:
-        parts.append(f"{'Eine weitere Fahrt' if len(moved) == 1 else f'{len(moved)} weitere Fahrten'} habe ich gleich angepasst.")
+        parts.append(f"I've also adjusted {'one more trip' if len(moved) == 1 else f'{len(moved)} more trips'} right away.")
     return " ".join(parts), [{"type": "memory", "id": p["id"], "text": text, "why": p["why"], "trips": moved}]
 
 
@@ -3785,9 +3846,9 @@ def forget(pid: str, keep: dict | None = None) -> dict | None:
                 b["offer"] = back
             _finish(c)
             if back:
-                _tell(c, f"„{p['text']}“ gilt nicht mehr für alle Fahrten. Dein Vorschlag ist wieder **{back['title']}**, {eur(b['price_total'])} gesamt.")
+                _tell(c, f"\"{p['text']}\" no longer applies to all trips. Your suggestion is the **{back['title']}** again, {eur(b['price_total'])} in total.")
             elif mark.get("eve"):
-                _tell(c, f"„{p['text']}“ gilt nicht mehr für alle Fahrten.")
+                _tell(c, f"\"{p['text']}\" no longer applies to all trips.")
         return p
 
 
@@ -3795,25 +3856,30 @@ def _act_pref_once(c: dict, action: dict) -> tuple[str, list]:
     c.pop("_chips", None)  # Antwortvorschläge des Modells aus dem Zug davor gelten nicht für diese Antwort
     p = forget(str(action.get("id", "")), keep=c)
     if not p:
-        return "Das habe ich schon vergessen, es gilt für keine andere Fahrt mehr.", []
-    return f"In Ordnung, **{p['text']}** gilt nur für diese Fahrt. Für alle anderen habe ich es wieder vergessen.", []
+        return "I've already forgotten that, it no longer applies to any other trip.", []
+    return f"Okay, **{p['text']}** only applies to this trip. I've forgotten it for all the others.", []
 
 
 def _habit(text: str) -> tuple | None:
     """Einfache Erkennung einer Gewohnheit im Satz (Plan B ohne Modell): (Vorliebe, Art, Wert) oder None."""
     t = text.lower()
-    if ("automatik" in t and re.search(r"\b(nur|immer|ausschließlich|grundsätzlich)\b", t)) or re.search(r"\b(kein\w*|nie) schalt", t):
-        return "nur Automatik", "automatic", None
-    if re.search(r"vorabend|abend vorher|am vortag", t) and re.search(r"geht nicht|geht nie|\bnie\b|\bkein|\bnicht\b", t):
-        return "keine Abholung am Vorabend", "no_evening_pickup", None
+    if (("automatik" in t and re.search(r"\b(nur|immer|ausschließlich|grundsätzlich)\b", t)) or re.search(r"\b(kein\w*|nie) schalt", t)
+            or ("automatic" in t and re.search(r"\b(only|always|exclusively)\b", t)) or re.search(r"\b(?:no|never|can't drive|don't drive)\s+(?:a\s+)?manual", t)):
+        return "Automatic only", "automatic", None
+    if (re.search(r"vorabend|abend vorher|am vortag|evening before|night before|day before", t)
+            and re.search(r"geht nicht|geht nie|\bnie\b|\bkein|\bnicht\b|doesn't work|does not work|\bnever\b|can't|cannot|\bnot\b|\bno\b", t)):
+        return "No pickup the evening before", "no_evening_pickup", None
     if not HABIT.search(t):
         return None
-    m = re.search(r"\b(\w*koffer|messestand|material|gepäck|muster)\b", t)
+    m = re.search(r"\b(\w*koffer|messestand|material|gepäck|muster|trade fair case|sample case|\w*case|luggage|equipment|samples|booth)\b", t)
     if m:
-        return f"{m.group(1).capitalize()} immer dabei", "min_bags", 4 if re.search(r"messe|muster|material", t) else 3
-    n = next((v for w, v in (("zu zweit", 2), ("zu dritt", 3), ("zu viert", 4), ("zu fünft", 5)) if w in t), None)
+        w = m.group(1)
+        thing = {"messekoffer": "the trade fair case", "musterkoffer": "the sample case", "koffer": "a suitcase", "messestand": "the trade fair booth",
+                 "material": "equipment", "gepäck": "luggage", "muster": "samples"}.get(w, w if w in ("luggage", "equipment", "samples") else f"the {w}")
+        return f"Always travels with {thing}", "min_bags", 4 if re.search(r"messe|muster|material|trade fair|sample|equipment|booth", t) else 3
+    n = next((v for w, v in (("zu zweit", 2), ("zu dritt", 3), ("zu viert", 4), ("zu fünft", 5), ("two of us", 2), ("three of us", 3), ("four of us", 4), ("five of us", 5)) if w in t), None)
     if n:
-        return f"immer {('zu zweit', 'zu dritt', 'zu viert', 'zu fünft')[n - 2]} unterwegs", "min_seats", n
+        return f"Always travels in a group of {n}", "min_seats", n
     return " ".join(text.split()).strip(" .!")[:80], "note", None
 
 
@@ -3827,21 +3893,21 @@ def _rules_pre(c: dict, text: str) -> tuple | None:
 
 
 TOOLS.append(
-    {"name": "remember", "description": "Eine Gewohnheit der Reisenden für ALLE ihre Fahrten merken, damit sie es nie wieder sagen muss. Nutze es sofort und ohne Rückfrage, "
-     "wenn sie etwas sagt, das grundsätzlich für sie gilt ('ich fahre nur Automatik', 'wir haben immer den Messekoffer dabei', 'Vorabend geht nicht, ich habe abends ein Kind'). "
-     "Nicht für einmalige Wünsche zu dieser einen Fahrt. Der Code passt danach die Vorschläge aller offenen Fahrten an, Firmenregeln gehen vor: "
-     "übernimm aus dem Ergebnis, was sich geändert hat, und ändere dafür nicht selbst noch einmal das Auto.",
+    {"name": "remember", "description": "Remember a habit of the traveller for ALL her trips, so she never has to say it again. Use it right away and without asking "
+     "when she says something that generally applies to her ('I only drive automatic', 'we always bring the trade fair case', 'the evening before doesn't work, I have a child in the evenings'). "
+     "Not for one-off wishes for this one trip. The code then adjusts the suggestions of all open trips, company rules come first: "
+     "take from the result what changed, and don't change the car yourself again for it.",
      "parameters": {"type": "object", "properties": {
-         "text": {"type": "string", "description": "Die Vorliebe als kurzer Stichpunkt, höchstens sechs Wörter, z. B. 'nur Automatik', 'keine Abholung am Vorabend', 'Messekoffer immer dabei'"},
-         "kind": {"type": "string", "enum": list(PREF_KINDS), "description": "automatic: fährt nur Automatik. min_bags: braucht immer Platz für Gepäck oder Material (value = wie viele Koffer das Auto mindestens fassen muss: "
-                  "3 bei viel Gepäck, 4 bei Messekoffer, Musterkoffer, Messestand oder Material). "
-                  "min_seats: fährt immer mit Mitfahrenden (value = Sitze). no_evening_pickup: holt nie am Vorabend ab. note: alles andere, steht dann bei jeder Fahrt als Hinweis für dich bereit."},
-         "value": {"type": "integer", "description": "Nur bei min_bags und min_seats"},
-         "because": {"type": "string", "description": "Der Grund in wenigen Wörtern, falls sie ihn nennt, z. B. 'abends ein Kind'"}},
+         "text": {"type": "string", "description": "The preference as a short English note, at most six words, e.g. 'Automatic only', 'No pickup the evening before', 'Always travels with the trade fair case'"},
+         "kind": {"type": "string", "enum": list(PREF_KINDS), "description": "automatic: only drives automatic. min_bags: always needs room for luggage or equipment (value = how many bags the car must hold at least: "
+                  "3 for lots of luggage, 4 for a trade fair case, sample case, booth or equipment). "
+                  "min_seats: always travels with passengers (value = seats). no_evening_pickup: never picks up the evening before. note: anything else, it is then available to you on every trip as a note."},
+         "value": {"type": "integer", "description": "Only for min_bags and min_seats"},
+         "because": {"type": "string", "description": "The reason in a few words, if she gives one, e.g. 'child in the evenings'"}},
          "required": ["text", "kind"]}})
 MORE_TOOLS["remember"] = lambda c, a: tool_remember(c, a.get("text", ""), a.get("kind", "note"), a.get("value"), a.get("because", ""))
 MORE_ACTS["pref_once"] = _act_pref_once
-STEP_LABELS["remember"] = "Für alle Fahrten merken"
+STEP_LABELS["remember"] = "Remembering for all trips"
 
 
 # ---------- Fahrtbeleg von selbst: nach der Rückgabe liegt der Beleg mit Kostenstelle bereit ----------
@@ -3849,7 +3915,8 @@ STEP_LABELS["remember"] = "Für alle Fahrten merken"
 # Der Beleg ist ein Buchungsbeleg, keine Rechnung von SIXT: Endbetrag, gefahrene Kilometer und Rückgabezeit kennt Orca nicht.
 
 RETURNED = re.compile(r"\b(auto|wagen|mietwagen|fahrzeug|schlüssel)\b[^.!?]{0,30}\b(ist|sind|steht)\s+(wieder\s+)?(zurück|abgegeben|da|an der station)\b"
-                      r"|\b(zurückgegeben|abgegeben|zurückgebracht)\b", re.I)
+                      r"|\b(zurückgegeben|abgegeben|zurückgebracht)\b"
+                      r"|\b(car|vehicle|keys?)\b[^.!?]{0,30}\b(is|are|'s)\s+(?:now\s+)?(back|returned|dropped off)\b|\b(i|we)\s+(?:have\s+|'ve\s+|just\s+)*(returned|dropped off|brought back)\b", re.I)
 
 
 def _sixt_breakdown(c: dict) -> dict | None:
@@ -3898,10 +3965,10 @@ def _receipt_widget(c: dict) -> dict:
     days = b["days"]
     plan, prot = b.get("mileage_info") or {}, b.get("protection_info") or {}
     real = _sixt_breakdown(c)
-    _step("Preisaufschlüsselung bei SIXT abgefragt" if real else "Preiszeilen aus der Buchung zusammengestellt")
-    local = [{"group": "", "label": f"{o.get('title')}, {days} {'Tag' if days == 1 else 'Tage'}", "amount": o.get("price_total") or 0},
-             {"group": "", "label": f"Kilometerpaket {plan.get('title')}", "amount": plan.get("price_total") or 0},
-             {"group": "", "label": f"Schutz {prot.get('title')}", "amount": round((prot.get("per_day") or 0) * days, 2)},
+    _step("Got the price breakdown from SIXT" if real else "Put the price lines together from the booking")
+    local = [{"group": "", "label": f"{o.get('title')}, {days} {'day' if days == 1 else 'days'}", "amount": o.get("price_total") or 0},
+             {"group": "", "label": f"Mileage package {plan.get('title')}", "amount": plan.get("price_total") or 0},
+             {"group": "", "label": f"Protection {prot.get('title')}", "amount": round((prot.get("per_day") or 0) * days, 2)},
              *[{"group": "", "label": x["title"], "amount": round(x["price"] * (days if x["per_day"] else 1), 2)} for x in b.get("extras_info") or []]]
     return {"type": "receipt", "event": e["title"], "location": e.get("location"), "traveler": EMP["name"], "company": COMPANY["company"],
             "cost_center": b["cost_center"], "project": b.get("project"), "car": o.get("title"), "station": b["station"]["title"],
@@ -3917,8 +3984,8 @@ def _receipt_widget(c: dict) -> dict:
 
 
 def _returned_text(c: dict, w: dict, lead: str = "") -> str:
-    return (f"{lead}Fahrt abgeschlossen, der Beleg liegt für die Buchhaltung bereit: Kostenstelle {c['booking']['cost_center']}, {eur(w['total'])} wie vereinbart. "
-            "Einreichen musst du nichts. Den Endbetrag bestätigt die Rechnung von SIXT.")
+    return (f"{lead}Trip complete, the receipt is ready for accounting: cost center {c['booking']['cost_center']}, {eur(w['total'])} as agreed. "
+            "You don't need to submit anything. The SIXT invoice confirms the final amount.")
 
 
 def _close_questions(c: dict):
@@ -3937,7 +4004,7 @@ def _said_returned(c: dict, text: str) -> tuple[str, list] | None:
     w = _receipt_widget(c)
     c["returned"] = c.get("returned") or {"at": time.time()}
     _close_questions(c)
-    return ("Der Beleg liegt schon bereit, hier ist er noch einmal." if again else _returned_text(c, w)), [w]
+    return ("The receipt is already there, here it is again." if again else _returned_text(c, w)), [w]
 
 
 def returned(case_id: str = "") -> dict | None:
@@ -3954,7 +4021,7 @@ def returned(case_id: str = "") -> dict | None:
             return c
         c["returned"] = {"at": time.time()}
         _close_questions(c)
-        c["messages"].append(_msg("agent", _returned_text(c, w, "**Auto zurückgegeben** (Demo-Meldung). "), [w]))
+        c["messages"].append(_msg("agent", _returned_text(c, w, "**Car returned** (demo notice). "), [w]))
         c["alert"] = True
         c["seq"] += 1
     return c
@@ -3964,11 +4031,17 @@ def returned(case_id: str = "") -> dict | None:
 # Orca sagt in fünf Sekunden: nehmen oder nicht. Das Urteil fällt der Code (Sitze und Koffer gegen den Bedarf, Getriebe, Firmenregel über
 # trips.check, Antrieb, Spielraum nach der Freigabe), nie das Modell. Das angebotene Auto kommt aus den echten Angeboten der Station.
 
-COUNTER_SAID = re.compile(r"am schalter|aufpreis|upgrade|geben mir|gibt mir|bieten mir|bietet mir|angeboten|bekomme\b", re.I)
-CAR_KINDS = (("suv", "SUV"), ("kombi", "STATION_WAGON"), ("cabrio", "CONVERTIBLE"), ("coup", "COUPE"), ("van", "VAN"), ("bus", "VAN"), ("limousine", "SEDAN"))
+COUNTER_SAID = re.compile(r"am schalter|aufpreis|upgrade|geben mir|gibt mir|bieten mir|bietet mir|angeboten|bekomme\b"
+                          r"|at the (?:counter|desk)|surcharge|\b(?:they|he|she)(?:'re| are| is|'s)? (?:giving|give|gives|offering|offer|offers) me|offered|i'm getting|i am getting", re.I)
+CAR_KINDS = (("suv", "SUV"), ("kombi", "STATION_WAGON"), ("estate", "STATION_WAGON"), ("cabrio", "CONVERTIBLE"), ("convertible", "CONVERTIBLE"),
+             ("coup", "COUPE"), ("van", "VAN"), ("bus", "VAN"), ("limousine", "SEDAN"), ("sedan", "SEDAN"))
 CAR_FILLER = {"den", "dem", "der", "die", "das", "ein", "eine", "einen", "einem", "statt", "auto", "wagen", "und", "oder", "mit", "für", "fuer", "euro", "eur",
               "aufpreis", "pro", "tag", "am", "schalter", "mir", "geben", "gibt", "bieten", "bietet", "darf", "ich", "es", "ist", "nicht", "da", "an", "upgrade",
-              "diesel", "benziner", "benzin", "verbrenner", "automatik", "elektro", "elektrisch", "suv", "kombi", "van", "bus", "cabrio", "limousine", "neuen", "anderen"}
+              "diesel", "benziner", "benzin", "verbrenner", "automatik", "elektro", "elektrisch", "suv", "kombi", "van", "bus", "cabrio", "limousine", "neuen", "anderen",
+              # englisch
+              "the", "a", "an", "instead", "of", "car", "and", "or", "with", "for", "per", "day", "at", "counter", "desk", "me", "they", "they're", "re",
+              "give", "giving", "offer", "offering", "offered", "can", "may", "it", "is", "not", "surcharge", "extra", "petrol", "gasoline", "automatic",
+              "electric", "estate", "convertible", "sedan", "new", "other", "getting", "are", "my", "booked", "i'm", "am", "should", "take", "this", "that"}
 _lowfirst = lambda s: s[:1].lower() + s[1:] if s[1:2].islower() else s  # noqa: E731  ("Über dem Budget" ja, "SUVs sind" nein)
 
 
@@ -3979,11 +4052,12 @@ def _counter_find(c: dict, car: str) -> tuple[dict | None, bool, bool]:
     b = c["booking"]
     cur = b["offer"]
     # Was nach "statt" steht, ist das gebuchte Auto ("einen Kona statt dem Octavia"): es zählt nicht als Name des angebotenen
-    raw = re.sub(r"(?i:\bstatt\s+(?:(?:dem|den|der|des|einem|einen|meinem|meinen)\s+)?(?:gebuchten\s+)?)(?:[A-ZÄÖÜ0-9][\wäöüß\-]*\s*){1,3}", " ", car or "")
+    # englisch genauso: "a Kona instead of the Octavia"
+    raw = re.sub(r"(?i:\b(?:statt|instead of)\s+(?:(?:dem|den|der|des|einem|einen|meinem|meinen|the|my|a|an)\s+)?(?:gebuchten\s+|booked\s+)?)(?:[A-ZÄÖÜ0-9][\wäöüß\-]*\s*){1,3}", " ", car or "")
     t = raw.lower().replace("volkswagen", "vw")
     # klein geschrieben: der Teil vor "statt", und steht "statt" vorn, fällt das Wort danach weg
-    t = (re.split(r"\bstatt\b", t, maxsplit=1)[0].strip()
-         or re.sub(r"\bstatt\s+(?:(?:dem|den|der|des|einem|einen|meinem|meinen)\s+)?(?:gebuchten\s+)?[a-zäöüß0-9\-]+", " ", t))
+    t = (re.split(r"\b(?:statt|instead of)\b", t, maxsplit=1)[0].strip()
+         or re.sub(r"\b(?:statt|instead of)\s+(?:(?:dem|den|der|des|einem|einen|meinem|meinen|the|my|a|an)\s+)?(?:gebuchten\s+|booked\s+)?[a-zäöüß0-9\-]+", " ", t))
     other = lambda o: o["title"] != cur["title"]  # noqa: E731
     here = [o for o in (_safe(lambda: offers_for(b, full=True)) or offers_for(b)) if other(o)]
     cached = sorted(_offers.items(), key=lambda kv: not kv[0].startswith(b["station"]["id"] + "|"))  # dieselbe Station zuerst
@@ -4003,7 +4077,7 @@ def _counter_find(c: dict, car: str) -> tuple[dict | None, bool, bool]:
             hits = named or hits
             return hits[0], len({o["title"] for o in hits}) > 1, slot
     group = next((g for k, g in CAR_KINDS if k in t), "")
-    electric = True if re.search(r"elektr|e-?auto|stromer", t) else False if re.search(r"diesel|benzin|verbrenner", t) else None
+    electric = True if re.search(r"elektr|e-?auto|stromer|electric|\bev\b", t) else False if re.search(r"diesel|benzin|verbrenner|petrol|gasoline|combustion", t) else None
     if group or electric is not None:
         for pool, slot in ((here, True), (elsewhere, False)):
             hits = [o for o in pool if (not group or group in o["group"]) and (electric is None or o["electric"] == electric)]
@@ -4017,7 +4091,7 @@ def tool_counter(c: dict, car: str, per_day=None, total=None, reason: str = "") 
     b = c["booking"]
     cur = b.get("offer")
     if not cur:
-        return "Dafür brauche ich erst ein Auto in der Buchung.", []
+        return "For that I need a car in the booking first.", []
     num = lambda x: max(0.0, float(x)) if isinstance(x, (int, float)) and not isinstance(x, bool) else 0.0  # noqa: E731
     days = b["days"]
     up_day = round(num(per_day) or num(total) / days, 2)  # Aufpreis pro Tag
@@ -4030,14 +4104,14 @@ def tool_counter(c: dict, car: str, per_day=None, total=None, reason: str = "") 
     off, guess, slot = _counter_find(c, car)
     if not off:
         chk = trips.check({**cur, "price_day": new_day}, G)
-        money = "" if not up_day else (f" Mit {eur(up_day)} Aufpreis läge der Tagespreis bei {eur(new_day)}: "
-                                        + ("das passt zu den Firmenregeln." if chk["compliant"] else f"{_lowfirst(chk['reason'])}."))
-        needs = (f"mindestens {need_seats} {'Sitz' if need_seats == 1 else 'Sitze'}" + (f" und {need_bags} Koffer" if need_bags else "")
-                 + (" und Automatik" if want["automatic"] else ""))
-        name = f"„{car.strip()}“" if 0 < len(car.strip()) <= 30 else "Das angebotene Auto"
-        return (f"{name} finde ich in den Angeboten von SIXT nicht, Sitze und Koffer kann ich deshalb nicht prüfen. "
-                f"Frag am Schalter danach: du brauchst {needs}.{money} Im Zweifel bleib beim **{cur['title']}**."), []
-    _step(f"{off['title']} gegen {cur['title']} geprüft")
+        money = "" if not up_day else (f" With a {eur(up_day)} surcharge the daily price would be {eur(new_day)}: "
+                                        + ("that fits the company rules." if chk["compliant"] else f"{_lowfirst(chk['reason'])}."))
+        needs = (f"at least {need_seats} {'seat' if need_seats == 1 else 'seats'}" + (f" and {need_bags} bags" if need_bags else "")
+                 + (" and automatic" if want["automatic"] else ""))
+        name = f"\"{car.strip()}\"" if 0 < len(car.strip()) <= 30 else "The offered car"
+        return (f"I can't find {name} in the SIXT offers, so I can't check seats and bags. "
+                f"Ask at the counter: you need {needs}.{money} If in doubt, stay with the **{cur['title']}**."), []
+    _step(f"Checked the {off['title']} against the {cur['title']}")
     chk = trips.check({**off, "price_day": new_day}, G)  # Firmenregel: Budget mit Aufpreis, E-Auto, ausgeschlossene Fahrzeuggruppen
     seats, bags = off.get("passengers") or 0, off.get("bags") or 0
     had_seats, had_bags = cur.get("passengers") or 0, cur.get("bags") or 0
@@ -4045,71 +4119,71 @@ def tool_counter(c: dict, car: str, per_day=None, total=None, reason: str = "") 
     no: list[tuple[str, str]] = []  # (Grund fürs Urteil, Grund für den Satz am Schalter)
     if seats < need_seats:
         n = need_seats - seats
-        no.append((f"{n} {'Sitz' if n == 1 else 'Sitze'} zu wenig", f"er hat nur {seats} Sitze, ich brauche {need_seats}"))
+        no.append((f"{n} {'seat' if n == 1 else 'seats'} short", f"it only has {seats} seats, I need {need_seats}"))
     if bags < need_bags:
-        no.append((f"{need_bags - bags} Koffer zu wenig", f"er fasst nur {bags} Koffer, ich brauche Platz für {need_bags}"))
+        no.append((f"{need_bags - bags} {'bag' if need_bags - bags == 1 else 'bags'} short", f"it only fits {bags} bags, I need room for {need_bags}"))
     if want["automatic"] and not off.get("automatic"):
-        no.append(("keine Automatik", "ich fahre nur Automatik"))
+        no.append(("not automatic", "I only drive automatic"))
     if not chk["compliant"]:
         over = bool(limit) and new_day > limit
-        no.append((_lowfirst(chk["reason"]), f"{eur(new_day)} pro Tag liegen über dem Budget meiner Firma von {limit:g} €" if over else _lowfirst(chk["reason"])))
+        no.append((_lowfirst(chk["reason"]), f"{eur(new_day)} per day is over my company's budget of €{limit:g}" if over else _lowfirst(chk["reason"])))
     elif over_total:
-        no.append(("mit Aufpreis über dem Budget", f"mit Schutz und Extras liegt das über dem Budget meiner Firma von {limit:g} € pro Tag"))
+        no.append(("over budget with the surcharge", f"with protection and extras that's over my company's budget of €{limit:g} per day"))
     if bool(off["electric"]) != bool(cur["electric"]):
         if off["electric"]:
             far = bool(c.get("oneway_km")) and not _ev_ok(off, c)
-            no.append(("Elektro statt Verbrenner", "ich habe einen Verbrenner gebucht" + (", und meine Strecke geht elektrisch nicht ohne Laden" if far else "")))
+            no.append(("electric instead of combustion", "I booked a combustion car" + (", and my route doesn't work electric without charging" if far else "")))
         else:
-            no.append(("Verbrenner statt Elektro", "ich habe elektrisch gebucht"))
+            no.append(("combustion instead of electric", "I booked an electric car"))
     if c["status"] == "approved" and chk["compliant"] and not over_total and up > TOLERANCE:
-        no.append((f"Aufpreis über deinem Spielraum von {TOLERANCE:.0f} €", f"{eur(up)} Aufpreis muss {EMP['approver']} erst freigeben"))
+        no.append((f"surcharge over your leeway of €{TOLERANCE:.0f}", f"{EMP['approver']} has to approve a {eur(up)} surcharge first"))
     ok = not no
     if ok:
         smaller = seats < had_seats or bags < had_bags
         bigger = not smaller and (seats > had_seats or bags > had_bags)
-        size = "kleiner, reicht für dich" if smaller else "mehr Platz" if bigger else "gleiche Klasse" if off["acriss"][:1] == cur["acriss"][:1] else "gleich viel Platz"
-        verdict = f"Passt: {size}, {'im Budget' if limit else 'ohne Aufpreis' if not up_day else 'passt zu den Firmenregeln'}"
-        say = (f"Einverstanden, ich nehme den {off['title']} "
-               + (f"für {eur(up_day)} Aufpreis pro Tag, also {eur(new_day)} pro Tag." if up_day else f"ohne Aufpreis, zum reservierten Preis von {eur(cur['price_day'])} pro Tag.")
-               + " Bitte tragen Sie den Tausch in den Mietvertrag ein.")
-        text = f"**{verdict}.** Du kannst den **{off['title']}** nehmen. Unten stehen der Vergleich und ein Satz für den Schalter."
+        size = "smaller, but enough for you" if smaller else "more space" if bigger else "same class" if off["acriss"][:1] == cur["acriss"][:1] else "same amount of space"
+        verdict = f"Fits: {size}, {'within budget' if limit else 'no surcharge' if not up_day else 'fits the company rules'}"
+        say = (f"Fine, I'll take the {off['title']} "
+               + (f"for a {eur(up_day)} surcharge per day, so {eur(new_day)} per day." if up_day else f"with no surcharge, at the reserved price of {eur(cur['price_day'])} per day.")
+               + " Please note the swap in the rental agreement.")
+        text = f"**{verdict}.** You can take the **{off['title']}**. Below are the comparison and a sentence for the counter."
     else:
-        verdict = "Nicht nehmen: " + ", ".join(x[0] for x in no[:2])
-        say = ((f"Danke, ich bleibe bei meiner Reservierung{' ' + nr if nr else ''}: {cur['title']}. " if booked else f"Danke, ich bleibe beim {cur['title']}. ")
-               + f"Der {off['title']} passt für mich nicht: {' und '.join(x[1] for x in no[:2])}.")
-        text = f"**{verdict}.** Bleib beim **{cur['title']}**. Unten stehen der Vergleich und ein Satz für den Schalter."
+        verdict = "Don't take it: " + ", ".join(x[0] for x in no[:2])
+        say = ((f"Thanks, I'll stick with my reservation{' ' + nr if nr else ''}: {cur['title']}. " if booked else f"Thanks, I'll stick with the {cur['title']}. ")
+               + f"The {off['title']} doesn't work for me: {' and '.join(x[1] for x in no[:2])}.")
+        text = f"**{verdict}.** Stay with the **{cur['title']}**. Below are the comparison and a sentence for the counter."
     notes = []
     if guess:
-        notes.append(f"Welches Auto genau gemeint ist, weiß ich nicht: verglichen habe ich mit dem günstigsten passenden an der Station, {off['title']}.")
+        notes.append(f"I don't know exactly which car is meant: I compared with the cheapest matching one at the station, the {off['title']}.")
     diff = round(off["price_day"] - cur["price_day"], 2)  # Unterschied der regulären Tagespreise von SIXT heute
     if not slot:  # Preise eines anderen Tages sagen nichts über heute: nur Sitze, Koffer, Antrieb und Getriebe zählen
-        notes.append(f"Für deinen Zeitraum steht der {off['title']} nicht in den Angeboten der Station {st}. Sitze, Koffer, Antrieb und Getriebe stammen aus SIXT-Angeboten für einen anderen Tag.")
+        notes.append(f"The {off['title']} isn't in the offers at {st} for your dates. Seats, bags, drive and transmission come from SIXT offers for another day.")
     elif not up_day and diff <= -1:
-        notes.append(f"Der {off['title']} kostet für deinen Zeitraum regulär {eur(off['price_day'])} pro Tag, {eur(-diff)} weniger als dein Auto. Wenn du ihn nimmst, frag nach dem niedrigeren Preis.")
+        notes.append(f"The {off['title']} normally costs {eur(off['price_day'])} per day for your dates, {eur(-diff)} less than your car. If you take it, ask for the lower price.")
     elif up_day > max(diff, 0) + 1:
-        notes.append(f"Regulär kostet der {off['title']} für deinen Zeitraum " + (f"nur {eur(diff)} mehr pro Tag als dein Auto" if diff > 0 else "nicht mehr als dein Auto")
-                     + f". {eur(up_day)} Aufpreis pro Tag sind verhandelbar.")
+        notes.append(f"Normally the {off['title']} costs " + (f"only {eur(diff)} more per day than your car" if diff > 0 else "no more than your car")
+                     + f" for your dates. A {eur(up_day)} surcharge per day is negotiable.")
     flag = lambda a, z: "worse" if z < a else "better" if z > a else ""  # noqa: E731
-    drive = lambda o: "Elektro" if o["electric"] else "Verbrenner"  # noqa: E731
+    drive = lambda o: "Electric" if o["electric"] else "Combustion"  # noqa: E731
     rows = [
-        {"label": "Sitze", "booked": str(had_seats or "?"), "offered": str(seats or "?"), "flag": flag(had_seats, seats), "hint": f"du brauchst {need_seats}" if seats < need_seats else ""},
-        {"label": "Koffer", "booked": str(had_bags or "?"), "offered": str(bags or "?"), "flag": flag(had_bags, bags), "hint": f"du brauchst {need_bags}" if bags < need_bags else ""},
-        {"label": "Antrieb", "booked": drive(cur), "offered": drive(off), "flag": "worse" if off["electric"] != cur["electric"] else "", "hint": ""},
-        {"label": "Getriebe", "booked": cur.get("transmission") or "?", "offered": off.get("transmission") or "?",
+        {"label": "Seats", "booked": str(had_seats or "?"), "offered": str(seats or "?"), "flag": flag(had_seats, seats), "hint": f"you need {need_seats}" if seats < need_seats else ""},
+        {"label": "Bags", "booked": str(had_bags or "?"), "offered": str(bags or "?"), "flag": flag(had_bags, bags), "hint": f"you need {need_bags}" if bags < need_bags else ""},
+        {"label": "Drive", "booked": drive(cur), "offered": drive(off), "flag": "worse" if off["electric"] != cur["electric"] else "", "hint": ""},
+        {"label": "Transmission", "booked": cur.get("transmission") or "?", "offered": off.get("transmission") or "?",
          "flag": "worse" if cur.get("automatic") and not off.get("automatic") else "better" if off.get("automatic") and not cur.get("automatic") else "", "hint": ""},
-        {"label": "Pro Tag", "booked": eur(cur["price_day"]), "offered": eur(new_day), "flag": "worse" if up_day else "",
-         "hint": f"mit {eur(up_day)} Aufpreis" if up_day else "kein Aufpreis genannt"},
-        {"label": "Firmenregel", "booked": b["check"]["reason"], "offered": "Mit Schutz und Extras über dem Budget" if over_total else chk["reason"],
+        {"label": "Per day", "booked": eur(cur["price_day"]), "offered": eur(new_day), "flag": "worse" if up_day else "",
+         "hint": f"with {eur(up_day)} surcharge" if up_day else "no surcharge mentioned"},
+        {"label": "Company rule", "booked": b["check"]["reason"], "offered": "With protection and extras over the budget" if over_total else chk["reason"],
          "flag": "" if chk["compliant"] and not over_total else "worse", "hint": ""},
     ]
     reopen = booked and (c["status"] == "pending" or not chk["compliant"] or over_total or up > TOLERANCE)  # dann braucht der Tausch eine neue Freigabe
     w = {"type": "compare", "ok": ok, "verdict": verdict, "say": say, "notes": notes, "station": st, "guess": guess, "in_slot": slot,
-         "booked_label": "Gebucht" if booked else "Gewählt",
-         "booked": {"title": cur["title"], "image": cur.get("image"), "sub": f"Reservierung {nr}" if nr else ""},
-         "offered": {"title": off["title"], "image": off.get("image"), "sub": "Beispiel für diese Art" if guess else ""},
+         "booked_label": "Booked" if booked else "Selected",
+         "booked": {"title": cur["title"], "image": cur.get("image"), "sub": f"Reservation {nr}" if nr else ""},
+         "offered": {"title": off["title"], "image": off.get("image"), "sub": "Example of this type" if guess else ""},
          "rows": rows,
-         "keep": {"label": "Beim gebuchten Auto bleiben" if booked else f"Beim {cur['title']} bleiben", "action": {"type": "counter_keep"}},
-         "take": {"label": ("Angebot nehmen" if ok else "Trotzdem nehmen") + (", mit neuer Freigabe" if reopen else ""),
+         "keep": {"label": "Stay with the booked car" if booked else f"Stay with the {cur['title']}", "action": {"type": "counter_keep"}},
+         "take": {"label": ("Take the offer" if ok else "Take it anyway") + (", with new approval" if reopen else ""),
                   "action": {"type": "counter_take", "offer_id": off["id"], "title": off["title"], "surcharge_day": up_day, "verdict": verdict,
                              "reason": " ".join(str(reason or "").split())[:140]}}}
     return text, [w]
@@ -4119,7 +4193,7 @@ def _act_counter_keep(c: dict, action: dict) -> tuple[str, list]:
     c.pop("_chips", None)  # Antwortvorschläge des Modells aus dem Zug davor gelten nicht für diese Antwort
     cur = c["booking"].get("offer") or {}
     nr = (c.get("approval") or {}).get("reservation")
-    return f"Gut, du bleibst beim **{cur.get('title')}**" + (f", Reservierung {nr}" if nr else "") + ". An der Buchung ändert sich nichts.", []
+    return f"Good, you stay with the **{cur.get('title')}**" + (f", reservation {nr}" if nr else "") + ". Nothing changes in the booking.", []
 
 
 def _act_counter_take(c: dict, action: dict) -> tuple[str, list]:
@@ -4134,15 +4208,15 @@ def _act_counter_take(c: dict, action: dict) -> tuple[str, list]:
     seen = off or next((x for _, lst in list(_offers.values()) for x in lst if x["id"] == oid), None)  # sonst nur aus Angeboten für einen anderen Tag bekannt
     name = (seen or {}).get("title") or " ".join(str(action.get("title") or "").split())[:60]
     if not cur or not name or name == cur["title"]:
-        return "Dieses Angebot finde ich nicht mehr. Sag mir noch einmal, welches Auto dir angeboten wird.", []
+        return "I can't find that offer any more. Tell me again which car you're being offered.", []
     try:
         up_day = max(0.0, float(action.get("surcharge_day") or 0))
     except (TypeError, ValueError):
         up_day = 0.0
-    price = f", {eur(up_day)} Aufpreis pro Tag" if up_day else ", ohne Aufpreis"
+    price = f", {eur(up_day)} surcharge per day" if up_day else ", no surcharge"
     why = " ".join(str(action.get("reason") or "").split())[:140]
     verdict = " ".join(str(action.get("verdict") or "").split())[:140]
-    note = f"Am Schalter getauscht: {name} statt {cur['title']}{price}" + (f". Grund: {why}" if why else "") + (f". Urteil von Orca: {verdict}" if verdict else "")
+    note = f"Swapped at the counter: {name} instead of {cur['title']}{price}" + (f". Reason: {why}" if why else "") + (f". Orca's verdict: {verdict}" if verdict else "")
     before = _snap(b)
     base = {"price_day": round(cur["price_day"] + up_day, 2), "price_total": round(cur["price_total"] + up_day * b["days"], 2), "counter": name}  # reservierter Preis plus Aufpreis
     if off and c["status"] not in ("pending", "approved"):
@@ -4159,43 +4233,43 @@ def _act_counter_take(c: dict, action: dict) -> tuple[str, list]:
     a = c.get("approval") or {}
     delta = round(b["price_total"] - (a.get("total") or b["price_total"]), 2)
     if c["status"] == "approved" and b["check"]["compliant"] and delta <= TOLERANCE:  # dieselbe Regel wie der Spielraum in _reply
-        text = f"Eingetragen: **{name}** statt {cur['title']}{price}. Die Reservierung {a.get('reservation')} bleibt, den Wagen tauscht der Schalter."
+        text = f"Noted: **{name}** instead of the {cur['title']}{price}. Reservation {a.get('reservation')} stays, the counter swaps the car."
         after = _snap(b)
         if any(after[k] != before[k] for k in after if k != "note"):
             c["_counter"] = note  # _reply trägt die Änderung im Spielraum ein und informiert den Chef
             return text, []
         # nichts an Preis oder Auto in den Daten geändert: _reply sieht keine Änderung, die Abweichung steht trotzdem für den Chef fest
         c.setdefault("adjustments", []).append({"at": time.time(), "text": note, "delta": 0.0})
-        return f"{text} Das liegt in deinem Spielraum von {TOLERANCE:.0f} € (ohne Mehrkosten), {EMP['approver']} ist informiert und muss nichts tun.", []
+        return f"{text} That's within your leeway of €{TOLERANCE:.0f} (no extra cost), {EMP['approver']} is informed and doesn't need to do anything.", []
     c["note"] = b["note"] = (f"{c['note']} " if c.get("note") else "") + note
     _finish(c)  # die Notiz steht: eine Begründung wird nicht noch einmal gefragt
-    return f"**{name}** steht jetzt in der Buchung, {eur(b['price_total'])} gesamt. Die Abweichung steht als Notiz für {EMP['approver']} in der Anfrage.", []
+    return f"The **{name}** is now in the booking, {eur(b['price_total'])} in total. The change is in the request as a note for {EMP['approver']}.", []
 
 
 def _counter_said(c: dict, text: str) -> tuple | None:
     """Einfache Erkennung im Regel-Agenten: 'die geben mir einen Kona statt dem Octavia', 'Diesel-SUV für 15 Euro Aufpreis, darf ich das?'."""
     t = text.lower()
-    if not (COUNTER_SAID.search(t) or (re.search(r"\bstatt\b", t) and c["status"] in ("pending", "approved"))) or not c["booking"].get("offer"):
+    if not (COUNTER_SAID.search(t) or (re.search(r"\b(?:statt|instead of)\b", t) and c["status"] in ("pending", "approved"))) or not c["booking"].get("offer"):
         return None
-    m = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:€|euro|eur)\b", t)
-    amount = float(m.group(1).replace(",", ".")) if m else None
-    whole = bool(m and re.search(r"insgesamt|gesamt|einmalig|für die ganze", t))
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:€|euros?|eur)(?!\w)|€\s*(\d+(?:[.,]\d+)?)", t)
+    amount = float((m.group(1) or m.group(2)).replace(",", ".")) if m else None
+    whole = bool(m and re.search(r"insgesamt|gesamt|einmalig|für die ganze|in total|total|one-off|for the whole", t))
     if not amount and not _counter_find(c, text)[0]:
         return None  # weder Auto noch Aufpreis erkannt: der Regel-Agent macht weiter wie bisher
     return tool_counter(c, text, None if whole else amount, amount if whole else None)
 
 
 TOOLS.append(
-    {"name": "counter_check", "description": "Schalter-Check: am SIXT-Schalter wird ihr ein anderes Auto als das gebuchte oder ein Upgrade mit Aufpreis angeboten "
-     "('die geben mir einen Kona statt dem Octavia', 'Diesel-SUV für 15 Euro Aufpreis, darf ich das?'). Der Code vergleicht gebucht gegen angeboten "
-     "(Sitze, Koffer, Antrieb, Getriebe, Preis, Firmenregel) und fällt das Urteil. Ruf es sofort auf, ohne Rückfrage, und rate nicht selbst: "
-     "übernimm das Urteil aus dem Ergebnis in einem kurzen Satz. Ändert nichts an der Buchung, sie entscheidet danach selbst über die Knöpfe unter dem Vergleich. "
-     "Wähle danach nicht selbst ein anderes Auto.",
+    {"name": "counter_check", "description": "Counter check: at the SIXT counter she is offered a different car than the booked one or an upgrade with a surcharge "
+     "('they're giving me a Kona instead of the Octavia', 'diesel SUV for a 15 euro surcharge, can I take it?'). The code compares booked against offered "
+     "(seats, bags, drive, transmission, price, company rule) and gives the verdict. Call it right away, without asking, and don't guess yourself: "
+     "take the verdict from the result in one short sentence. Changes nothing in the booking, she decides afterwards with the buttons under the comparison. "
+     "Don't pick another car yourself afterwards.",
      "parameters": {"type": "object", "properties": {
-         "car": {"type": "string", "description": "Das angebotene Auto, wie sie es nennt: Modell ('Hyundai Kona') oder Art ('Diesel-SUV', 'Kombi', 'E-Auto')"},
-         "surcharge_per_day": {"type": "number", "description": "Aufpreis pro Tag in Euro, falls genannt"},
-         "surcharge_total": {"type": "number", "description": "Aufpreis für die ganze Miete in Euro, falls sie ihn so nennt"},
-         "reason": {"type": "string", "description": "Nur wenn sie selbst sagt, warum getauscht werden soll: ihre Worte, nichts ergänzen. Sonst weglassen."}},
+         "car": {"type": "string", "description": "The offered car as she calls it: model ('Hyundai Kona') or type ('diesel SUV', 'estate', 'electric car')"},
+         "surcharge_per_day": {"type": "number", "description": "Surcharge per day in euros, if mentioned"},
+         "surcharge_total": {"type": "number", "description": "Surcharge for the whole rental in euros, if she puts it that way"},
+         "reason": {"type": "string", "description": "Only if she herself says why the car should be swapped: her words, add nothing. Otherwise leave out."}},
          "required": ["car"]}})
 
 
@@ -4209,7 +4283,7 @@ def _own_words(c: dict, reason: str) -> str:
 MORE_TOOLS["counter_check"] = lambda c, a: tool_counter(c, str(a.get("car") or ""), a.get("surcharge_per_day"), a.get("surcharge_total"), _own_words(c, str(a.get("reason") or "")))
 MORE_ACTS["counter_keep"] = _act_counter_keep
 MORE_ACTS["counter_take"] = _act_counter_take
-STEP_LABELS["counter_check"] = "Angebot am Schalter gegen deine Buchung prüfen"
+STEP_LABELS["counter_check"] = "Checking the counter offer against your booking"
 
 
 # ---------- LLM-first: das Modell denkt beim Vorschlag mit und schreibt, was Orca von sich aus sagt ----------
@@ -4224,7 +4298,7 @@ STEP_LABELS["counter_check"] = "Angebot am Schalter gegen deine Buchung prüfen"
 import hashlib  # noqa: E402
 
 _minds = ThreadPoolExecutor(max_workers=12)  # Modellaufrufe im Hintergrund, parallel über die Fahrten (dazu das Vorladen der Angebotslisten, _warm)
-MIND_VERSION = "5"  # hochzählen, wenn sich die Aufgaben unten ändern: alte Cache-Einträge gelten dann nicht mehr
+MIND_VERSION = "6"  # hochzählen, wenn sich die Aufgaben unten ändern: alte Cache-Einträge gelten dann nicht mehr
 INTRO_LIMIT = float(os.environ.get("ORCA_INTRO_LIMIT", "15"))  # Sekunden je Vorschlag, danach gilt die Vorlage
 VOICE_LIMIT = float(os.environ.get("ORCA_VOICE_LIMIT", "6"))   # Sekunden je Antworttext, danach gilt die Vorlage
 VOICE_FIRST = 3.0  # kommt bis dahin kein erstes Wort, gilt die Vorlage: niemand wartet auf einen Satz
@@ -4302,10 +4376,10 @@ def _cache_put(key: str, value: dict):
 
 
 def _figures(s: str) -> set[float]:
-    """Alle Zahlen eines Textes, deutsch (1.234,50) und wie Python sie schreibt (142.5)."""
+    """Alle Zahlen eines Textes, deutsch (1.234,50), englisch (1,234.50) und wie Python sie schreibt (142.5)."""
     out = set()
-    for raw in re.findall(r"\d[\d.]*(?:,\d+)?", s):
-        for form in (raw.replace(".", "").replace(",", "."), raw.rstrip(".") if "," not in raw else ""):
+    for raw in re.findall(r"\d[\d.,]*\d|\d", s):
+        for form in (raw.replace(",", ""), raw.replace(".", "").replace(",", ".")):
             try:
                 out.add(float(form))
             except ValueError:
@@ -4321,24 +4395,25 @@ def _grounded(text: str, facts: str) -> bool:
     """Das Modell erfindet nichts: jeder Eurobetrag und jede Uhrzeit in seinem Text muss in den Fakten des Codes stehen
     (Stand der Buchung, Vorlage, Tool-Ergebnisse). Glatte Beträge dürfen gerundet sein. Sonst gilt die Vorlage."""
     have = _figures(facts)
-    for raw in re.findall(r"(\d[\d.]*(?:,\d+)?)\s*(?:€|Euro\b|EUR\b)", text):
+    amounts = re.findall(r"(\d[\d.,]*\d|\d)\s*(?:€|Euros?\b|EUR\b)", text, re.I) + re.findall(r"€\s*(\d[\d.,]*\d|\d)", text)  # "57,99 €" und "€57.99"
+    for raw in amounts:
         if not any(abs(v - f) < 0.006 or (v.is_integer() and abs(v - f) <= 0.5) for v in _figures(raw) for f in have):
             return False
     # Wochentage rechnet das Modell nicht selbst aus: genannt werden dürfen nur die Tage, die als Datum in den Fakten stehen
     days = {d.weekday() for d in (_safe(lambda x=x: datetime.fromisoformat(x)) for x in re.findall(r"\d{4}-\d{2}-\d{2}", facts)) if d}
     days |= {i for i, ab in enumerate(DAYS) if re.search(rf"\b{ab}, \d", facts)}  # so schreibt _day den Wochentag in die Vorlagen
-    said = {i for i, w in enumerate(WEEKDAYS) if re.search(rf"\b{w}s?\b", text.lower())}
+    said = {i for names in (WEEKDAYS, WEEKDAYS_EN) for i, w in enumerate(names) if re.search(rf"\b{w}s?\b", text.lower())}
     return _clocks(text) <= _clocks(facts) and said <= days
 
 
 def _tidy(text: str) -> str:
     """Hausregeln für Modelltext: keine langen Gedankenstriche, keine Pfeile."""
-    text = re.sub(r"\s*[—–]\s*", ", ", text or "")
-    return re.sub(r"[ \t]{2,}", " ", re.sub(r"\s*(?:→|->|=>)\s*", " ", text)).strip()
+    text = re.sub(r"\s*[\u2014\u2013]\s*", ", ", text or "")
+    return re.sub(r"[ \t]{2,}", " ", re.sub(r"\s*(?:\u2192|->|=>)\s*", " ", text)).strip()
 
 
 def _state(c: dict) -> str:
-    return _system(c).split("\n\nFirmenregeln:", 1)[1]
+    return _system(c).split("\n\nCompany rules:", 1)[1]
 
 
 def _mind(c: dict, msgs: list, allowed: tuple = (), rounds: int = 3, limit: float = 10.0, live=None, first: float = 0, think: bool = True) -> tuple[str, list, str]:
@@ -4351,10 +4426,10 @@ def _mind(c: dict, msgs: list, allowed: tuple = (), rounds: int = 3, limit: floa
         left = limit - (time.time() - t0)
         if left < 1.5:
             break
-        rules_part, state_part = _system(c).split("\n\nFirmenregeln:", 1)
+        rules_part, state_part = _system(c).split("\n\nCompany rules:", 1)
         args = dict(model=CLAUDE_MODEL, max_tokens=3000, tools=tools, messages=msgs, output_config={"effort": CLAUDE_EFFORT},
                     system=[{"type": "text", "text": rules_part, "cache_control": {"type": "ephemeral"}},
-                            {"type": "text", "text": "Firmenregeln:" + state_part}])
+                            {"type": "text", "text": "Company rules:" + state_part}])
         if not allowed:
             args["tool_choice"] = {"type": "none"}  # nur formulieren: ändert den Cache von Tools und Systemblock nicht
         if not think:
@@ -4363,14 +4438,14 @@ def _mind(c: dict, msgs: list, allowed: tuple = (), rounds: int = 3, limit: floa
         with _claude.with_options(timeout=left, max_retries=0).messages.stream(**args) as stream:
             for ev in stream:
                 if time.time() - t0 > limit or (first and not part and not text and time.time() - t0 > first):
-                    raise TimeoutError("Zeitlimit für das Modell überschritten")
+                    raise TimeoutError("model time limit exceeded")
                 if ev.type == "text":
                     part += ev.text
                     if live:
                         live(_join(text, part))
             r = stream.get_final_message()
         if r.stop_reason == "refusal":
-            raise RuntimeError("Modell hat abgelehnt")
+            raise RuntimeError("model refused")
         _mind_trouble["fails"] = 0  # das Modell antwortet
         said = "".join(blk.text for blk in r.content if blk.type == "text").strip()
         text = _join(text, said)
@@ -4379,7 +4454,7 @@ def _mind(c: dict, msgs: list, allowed: tuple = (), rounds: int = 3, limit: floa
             if text or nudged or not ops:
                 return text, ops, " ".join(seen)
             nudged = True  # Tools gelaufen, aber kein Satz dazu: einmal nachfassen, wie im Chat
-            msgs = msgs + [{"role": "assistant", "content": r.content or "(fertig)"}, {"role": "user", "content": "(Schreib jetzt deine Nachricht an die Reisende.)"}]
+            msgs = msgs + [{"role": "assistant", "content": r.content or "(done)"}, {"role": "user", "content": "(Now write your message to the traveller, in English.)"}]
             continue
         results = []
         if any(blk.name in ("find_cars", "select_car") for blk in calls):
@@ -4387,7 +4462,7 @@ def _mind(c: dict, msgs: list, allowed: tuple = (), rounds: int = 3, limit: floa
         for blk in calls:
             a = blk.input if isinstance(blk.input, dict) else {}
             if blk.name not in allowed:
-                results.append({"type": "tool_result", "tool_use_id": blk.id, "is_error": True, "content": "Dieses Tool steht hier nicht zur Verfügung."})
+                results.append({"type": "tool_result", "tool_use_id": blk.id, "is_error": True, "content": "This tool isn't available here."})
                 continue
             with LOCK:
                 saved = _save(c)
@@ -4401,7 +4476,7 @@ def _mind(c: dict, msgs: list, allowed: tuple = (), rounds: int = 3, limit: floa
         if said and all(blk.name in UI_TOOLS for blk in calls):
             return text, ops, " ".join(seen)  # Text steht, dazu kamen nur Antwortknöpfe: keine weitere Runde
         msgs = msgs + [{"role": "assistant", "content": r.content}, {"role": "user", "content": results}]
-    raise TimeoutError("Zeitlimit für das Modell überschritten")
+    raise TimeoutError("model time limit exceeded")
 
 
 # ----- 1. Eröffnung: das Modell schaut auf Termin und Vorschlag -----
@@ -4409,23 +4484,23 @@ def _mind(c: dict, msgs: list, allowed: tuple = (), rounds: int = 3, limit: floa
 def _event_brief(c: dict) -> str:
     e = c["event"]
     last = (_dt(e["end"][:10] + "T00:00") - timedelta(days=1)) if e.get("all_day") else None  # ganztägig: das Ende im Kalender ist der Tag danach
-    when = (f"ganztägig, {_day(_dt(e['start'][:10] + 'T00:00'))}" + (f" bis einschließlich {_day(last)}" if last and f"{last:%Y-%m-%d}" > e["start"][:10] else "")
-            if e.get("all_day") else f"{_when(e['start'])} bis {_dt(e['end']):%H:%M}")
-    lines = [f"Titel: {e['title']}", f"Zeit: {when}", f"Ort: {e.get('location') or 'unbekannt'}",
-             f"Teilnehmer laut Kalender: {e.get('attendees') or 'keine Angabe'} (das sind Eingeladene, nicht automatisch Mitfahrende)"]
+    when = (f"all day, {_day(_dt(e['start'][:10] + 'T00:00'))}" + (f" up to and including {_day(last)}" if last and f"{last:%Y-%m-%d}" > e["start"][:10] else "")
+            if e.get("all_day") else f"{_when(e['start'])} to {_dt(e['end']):%H:%M}")
+    lines = [f"Title: {e['title']}", f"Time: {when}", f"Location: {e.get('location') or 'unknown'}",
+             f"Attendees per calendar: {e.get('attendees') or 'not given'} (these are invitees, not automatically passengers)"]
     if e.get("description"):
-        lines.append(f"Beschreibung: {' '.join(str(e['description']).split())[:600]}")
-    day = [f"{x['title']} ({'ganztägig' if len(x['start']) <= 10 else x['start'][11:16]}{', ' + x['location'] if x.get('location') else ''})" for x in c.get("day") or []]
-    lines.append("Weitere Termine am selben Tag: " + ("; ".join(day) if day else "keine"))
+        lines.append(f"Description: {' '.join(str(e['description']).split())[:600]}")
+    day = [f"{x['title']} ({'all day' if len(x['start']) <= 10 else x['start'][11:16]}{', ' + x['location'] if x.get('location') else ''})" for x in c.get("day") or []]
+    lines.append("Other events on the same day: " + ("; ".join(day) if day else "none"))
     w, b = c.get("wish") or {}, c.get("booking") or {}
     if w.get("done"):
-        lines.append(f"Ausdrücklicher Wunsch der Reisenden: {_wish_text(c)}. Der Code hat dafür schon {(b.get('offer') or {}).get('title')} gewählt: lass dieses Auto stehen. "
-                     + ("Es passt zu den Firmenregeln." if b["check"]["compliant"] else
-                        f"Die Regelprüfung des Codes sagt: {b['check']['reason']}. Sag das in einem Halbsatz und dass dann {EMP['approver']} entscheidet, "
-                        "und stell als deine eine Frage die nach der Begründung (ask_open_question mit key reason)."))
+        lines.append(f"Explicit wish of the traveller: {_wish_text(c)}. The code has already chosen the {(b.get('offer') or {}).get('title')} for it: leave this car. "
+                     + ("It fits the company rules." if b["check"]["compliant"] else
+                        f"The code's rule check says: {b['check']['reason']}. Say that in half a sentence and that {EMP['approver']} then decides, "
+                        "and make your one question the one about the reason (ask_open_question with key reason)."))
     elif w.get("done") is False and _wish_text(c):
-        lines.append(f"Ausdrücklicher Wunsch der Reisenden: {_wish_text(c)}. Dazu gibt es an dieser Station kein Angebot: sag das ehrlich in einem Halbsatz. "
-                     "Als deine eine Frage darfst du anbieten, die sportlichsten oder ähnlichsten Autos dieser Station zu zeigen (quick_replies).")
+        lines.append(f"Explicit wish of the traveller: {_wish_text(c)}. There's no offer for it at this station: say so honestly in half a sentence. "
+                     "As your one question you may offer to show the sportiest or most similar cars at this station (quick_replies).")
     return "\n".join(lines)
 
 
@@ -4444,26 +4519,26 @@ def _think_intro(c: dict) -> dict | None:
     with LOCK:
         draft, state, saved, was_ok = _intro(c)["text"], _state(c), _save(c), b["check"]["compliant"]
         c.pop("_chips", None)
-    user = ("(Neuer Kalendertermin erkannt. Der Code hat dazu den Vorschlag gebaut, der unten im Stand steht. Schau einmal auf Termin und Vorschlag "
-            "und schreib die Eröffnungsnachricht an die Reisende.)\n"
+    user = ("(New calendar event detected. The code has built the suggestion for it that is in the state below. Take one look at event and suggestion "
+            "and write the opening message to the traveller, in English.)\n"
             f"{_event_brief(c)}\n"
-            f"Entwurf des Codes, alle Zahlen darin stimmen: {draft}\n\n"
-            "Erstens: Passt der Vorschlag zu genau diesem Termin? Nennt der Termin oder seine Beschreibung Mitfahrende, viel Gepäck oder Material "
-            "oder das Projekt, halte das zuerst mit trip_details fest (auch 'ich fahre allein' ist people=1): der Code richtet danach die Größe des Autos, "
-            "und die Frage danach entfällt. Bei sperrigem Material (Messestand, Rollbanner, Theke, Werkzeugkisten) ist die Kofferzahl kein Maß: "
-            "nimm danach zusätzlich mit find_cars (group STATION_WAGON, budget_only=true, select=true) einen Kombi. "
-            "Verlangt der Termin darüber hinaus erkennbar mehr (sehr lange Strecke, anderes Auto nötig), darfst du ihn anpassen: find_cars mit budget_only=true und select=true für ein anderes Auto (bei Material group STATION_WAGON), "
-            "set_mileage für die Kilometer, change_trip für die Zeiten. Nur innerhalb der Firmenregeln und der gemerkten Vorlieben und nur mit einem Grund, "
-            "der im Termin steht. Im Zweifel änderst du nichts und fragst lieber. Brauchst du mehrere Tools, ruf sie zusammen in einem Zug auf.\n"
-            "Zweitens die Nachricht, höchstens 30 Wörter, im knappen Ton des Entwurfs: Auto und Gesamtpreis, dann der eine Punkt, den sie zu genau "
-            "diesem Termin wissen muss (dein Grund für eine Anpassung, sonst das Wichtigste aus dem Entwurf), dann höchstens eine Frage. Nimm die Frage, "
-            "deren Antwort die Buchung am stärksten ändert. Steht sie unter 'Offene Fragen', stell sie in deinen Worten und ruf im selben Zug "
-            "ask_open_question mit ihrem key auf. Ist es eine eigene Frage, setz im selben Zug quick_replies. Ist nichts offen, stell keine Frage.\n"
-            "Nichts erfinden: Beträge, Uhrzeiten und Kilometer nur aus dem Stand, dem Entwurf oder Tool-Ergebnissen. Probleme mit Zeiten und Öffnungszeiten "
-            "erkennt der Code: nenne nur, was im Entwurf oder unter 'Offene Fragen' steht, und rechne keine Wochentage oder Uhrzeiten selbst aus. "
-            "Zähl keine Kennzahlen auf (Sitze, Fahrzeit, Kilometer), außer genau eine davon ist der Grund oder das Problem. "
-            "Kein Füllsatz wie 'das passt zu deinem Termin', keine Begrüßung, kein Hinweis auf den Buchen-Knopf. Sprich nicht über deine Prüfung oder "
-            "deine Quellen ('laut Beschreibung', 'laut Prüfung', 'ich ändere nichts', 'der Vorschlag passt'): sag einfach, was gilt und warum.")
+            f"The code's draft, all numbers in it are correct: {draft}\n\n"
+            "First: does the suggestion fit exactly this event? If the event or its description mentions passengers, lots of luggage or equipment "
+            "or the project, record that first with trip_details ('I'm driving alone' is people=1 too): the code then sizes the car accordingly, "
+            "and the question about it goes away. For bulky equipment (trade fair booth, roll-up banner, counter, tool boxes) the bag count is no measure: "
+            "then additionally pick an estate with find_cars (group STATION_WAGON, budget_only=true, select=true). "
+            "If the event clearly needs more beyond that (very long distance, different car needed), you may adjust it: find_cars with budget_only=true and select=true for another car (for equipment group STATION_WAGON), "
+            "set_mileage for the kilometres, change_trip for the times. Only within the company rules and the remembered preferences and only with a reason "
+            "that is in the event. If in doubt, change nothing and ask instead. If you need several tools, call them together in one turn.\n"
+            "Second the message, at most 30 words, in the short tone of the draft: car and total price, then the one point she needs to know for exactly "
+            "this event (your reason for an adjustment, otherwise the most important thing from the draft), then at most one question. Pick the question "
+            "whose answer changes the booking most. If it's under 'Open questions', ask it in your own words and call "
+            "ask_open_question with its key in the same turn. If it's your own question, set quick_replies in the same turn. If nothing is open, ask no question.\n"
+            "Invent nothing: amounts, times and kilometres only from the state, the draft or tool results. Write prices like '€57.99', times like '10:00', dates like 'Tue, 1 Dec'. "
+            "The code detects problems with times and opening hours: only mention what is in the draft or under 'Open questions', and don't work out weekdays or times yourself. "
+            "Don't list figures (seats, driving time, kilometres), unless exactly one of them is the reason or the problem. "
+            "No filler like 'that fits your meeting', no greeting, no pointer to the book button. Don't talk about your check or "
+            "your sources ('according to the description', 'according to the check', 'I'm not changing anything', 'the suggestion fits'): just say what applies and why.")
     # Schlüssel aus allem, was das Modell sieht (Termin, Vorschlag, Regeln, Vorlieben, Aufgabe): gleiche Eingaben nach einem Neustart kosten keinen
     # neuen Aufruf. Die Liste der buchbaren Extras bleibt draußen: SIXT Stage liefert sie bei jedem Entwurf in anderer Auswahl und Reihenfolge.
     seen_by_model = re.sub(r"\nExtras: \[.*?\]\.\n", "\n", _system(c), flags=re.S)
@@ -4496,9 +4571,9 @@ def _think_intro(c: dict) -> dict | None:
         text = _tidy(text)
         with LOCK:
             facts = " ".join([state, draft, seen, _state(c), _intro(c)["text"]])
-            why = ("kein Text" if not text else "zu lang" if len(text) > 700 else "Betrag, Uhrzeit oder Wochentag nicht belegt" if not _grounded(text, facts)
-                   else "kein Angebot mehr" if not b.get("offer") else "verstößt gegen die Firmenregeln" if was_ok and not b["check"]["compliant"]
-                   else "Wunschauto ausgetauscht" if (c.get("wish") or {}).get("done") and b["offer"]["title"] != saved["offer"]["title"] else "")
+            why = ("no text" if not text else "too long" if len(text) > 700 else "amount, time or weekday not grounded" if not _grounded(text, facts)
+                   else "no offer any more" if not b.get("offer") else "breaks the company rules" if was_ok and not b["check"]["compliant"]
+                   else "wished car swapped" if (c.get("wish") or {}).get("done") and b["offer"]["title"] != saved["offer"]["title"] else "")
         if why:
             _cache_put(key, {"text": "", "why": why})  # verworfen ist auch ein Ergebnis: der Neustart fragt nicht noch einmal
     except Exception as err:  # Zeitlimit, Netz, Limit: nicht merken, beim nächsten Mal neu versuchen
@@ -4519,7 +4594,7 @@ def _open(c: dict):
     """Zweiter Teil von _build, wenn ein Modell da ist: erst denkt das Modell mit, dann steht die Fahrt offen. Läuft im Pool _minds,
     damit die Vorschläge der anderen Fahrten währenddessen weitergebaut werden."""
     try:
-        c.setdefault("activity", []).append({"at": time.time(), "text": "Orca schaut auf Termin, Regeln und Vorschlag"})  # letzter Schritt im Live-Protokoll des Bauens
+        c.setdefault("activity", []).append({"at": time.time(), "text": "Orca is looking at the event, rules and suggestion"})  # letzter Schritt im Live-Protokoll des Bauens
         said = _safe(lambda: _think_intro(c))
         with LOCK:
             try:
@@ -4557,27 +4632,27 @@ def _voice_run(c: dict, m: dict, why: str, label: str, more: str = ""):
             msgs = [{"role": "assistant" if x["role"] == "agent" else "user", "content": x["text"] or x.get("draft") or ""}
                     for x in c["messages"][max(0, upto - 8):upto] if x["text"] or x.get("draft")]
         if not msgs or msgs[0]["role"] != "user":
-            msgs.insert(0, {"role": "user", "content": f"(Neuer Kalendertermin erkannt: {c['event']['title']})"})
+            msgs.insert(0, {"role": "user", "content": f"(New calendar event detected: {c['event']['title']})"})
         if why == "click":
-            task = (f"(Sie hat gerade „{label}“ angetippt. Der Code hat das schon ausgeführt, die Buchung rechts zeigt es. Ergebnis laut Code: «{draft}» {more}\n"
-                    "Schreib jetzt deine Antwort an sie, höchstens zwei kurze Sätze: was sich dadurch geändert hat und was daraus für genau diese Fahrt folgt. "
-                    "Steht im Ergebnis am Ende eine Frage, bleibt genau diese Frage dein letzter Satz, in deinen Worten. Steht dort keine Frage, stellst du auch keine "
-                    "und bietest nichts Neues an. "
-                    "Beträge und Uhrzeiten nur aus dem Ergebnis oder dem Stand, nichts dazuerfinden, kein Tool.)")
+            task = (f"(She just tapped \"{label}\". The code has already carried it out, the booking on the right shows it. Result according to the code: \"{draft}\" {more}\n"
+                    "Now write your reply to her in English, at most two short sentences: what changed and what follows from it for exactly this trip. "
+                    "If the result ends with a question, exactly that question stays your last sentence, in your own words. If there's no question, don't ask one either "
+                    "and don't offer anything new. "
+                    "Amounts and times only from the result or the state, written like '€57.99' and '10:00', invent nothing, no tool.)")
         else:
-            task = (f"(Du meldest dich von selbst, sie hat nichts gefragt. Anlass: {why}. Meldung des Codes mit allen Fakten: «{draft}»\n"
-                    "Schreib diese Meldung in deinen Worten, höchstens drei kurze Sätze: zuerst, was passiert ist, dann, was du schon getan hast oder vorschlägst. "
-                    "Steht in der Meldung eine Frage, bleibt sie dein letzter Satz. "
-                    + (f"Unter deiner Meldung stehen die Antwortknöpfe {', '.join('„' + ch['label'] + '“' for ch in chips)}: du darfst mit der einen Frage enden, die genau dazu passt. "
-                       if chips else "Stell keine Frage. ")
-                    + "Beträge, Uhrzeiten und Namen nur aus der Meldung, nichts dazuerfinden, kein Tool.)")
+            task = (f"(You're reaching out on your own, she didn't ask anything. Occasion: {why}. The code's notice with all facts: \"{draft}\"\n"
+                    "Write this notice in your own words in English, at most three short sentences: first what happened, then what you've already done or suggest. "
+                    "If the notice contains a question, it stays your last sentence. "
+                    + (f"Under your notice are the reply buttons {', '.join(chr(34) + ch['label'] + chr(34) for ch in chips)}: you may end with the one question that fits them exactly. "
+                       if chips else "Don't ask a question. ")
+                    + "Amounts, times and names only from the notice, invent nothing, no tool.)")
         msgs.append({"role": "user", "content": task})
         said, _, _ = _mind(c, msgs, (), rounds=1, limit=VOICE_LIMIT, first=VOICE_FIRST, think=False, live=lambda t: c["voices"].__setitem__(m["id"], t) if m["id"] in c.get("voices", {}) else None)
         said = _tidy(said)
         # Der Code behält das letzte Wort: belegte Zahlen, und genau dann eine Frage, wenn auch die Vorlage eine stellt (an ihr hängen die Antwortknöpfe)
-        bad = ("kein Text" if not said else "zu lang" if len(said) > max(420, 2 * len(draft)) else "Betrag, Uhrzeit oder Wochentag nicht belegt" if not _grounded(said, " ".join([draft, more, state]))
-               else "Frage weggelassen" if "?" in draft and "?" not in said
-               else "Frage dazuerfunden" if "?" in said and "?" not in draft and (why == "click" or not chips) else "")
+        bad = ("no text" if not said else "too long" if len(said) > max(420, 2 * len(draft)) else "amount, time or weekday not grounded" if not _grounded(said, " ".join([draft, more, state]))
+               else "question dropped" if "?" in draft and "?" not in said
+               else "question invented" if "?" in said and "?" not in draft and (why == "click" or not chips) else "")
         if bad:
             print(f"[orca] Antworttext {c['id']}: Vorlage statt Modell ({bad})")  # nur der Grund, nie Inhalte oder Schlüssel
         else:
@@ -4612,34 +4687,34 @@ def tool_trip_details(c: dict, a: dict) -> tuple[str, list]:
         info["passengers"], info["bags"] = n, bags or n >= 4  # die genaue Zahl bleibt stehen (Schalter-Check, Gegenvorschlag)
     if isinstance(a.get("project"), str):
         out.append(_trip_answer(c, "project", a["project"])[0])
-    return " ".join(out) or "Nichts festgehalten.", []
+    return " ".join(out) or "Nothing recorded.", []
 
 
 def tool_ask(c: dict, a: dict) -> tuple[str, list]:
     q = next((x for x in c.get("questions") or [] if x["key"] == a.get("key")), None)
     if not q:
-        return "Diese Frage ist nicht offen.", []
+        return "That question isn't open.", []
     c["_chips"], c["asked"] = q["chips"], q["key"]
-    return "Die Antwortknöpfe zu dieser Frage hängen an deiner Nachricht. Stell die Frage in einem Satz.", []
+    return "The reply buttons for this question are attached to your message. Ask the question in one sentence.", []
 
 
 TOOLS.append(
-    {"name": "trip_details", "description": "Festhalten, was die Reisende über genau diese Fahrt sagt: wie viele Personen insgesamt fahren (sie selbst mitgezählt, "
-     "'Thomas kommt mit' heißt people=2, 'zwei Kollegen' heißt people=3), ob viel Gepäck oder Material dabei ist (Messestand, Musterkoffer, Werkzeug) "
-     "und auf welches Projekt oder welchen Kunden die Fahrt läuft. Der Code prüft danach, ob das Auto reicht, und wechselt sonst auf ein passendes "
-     "innerhalb der Firmenregeln: übernimm aus dem Ergebnis, was sich geändert hat. Nutze es sofort, wenn sie so etwas erwähnt, auch mitten in einem "
-     "längeren Satz. Setz nur die Felder, zu denen sie etwas gesagt hat.",
+    {"name": "trip_details", "description": "Record what the traveller says about exactly this trip: how many people travel in total (counting herself, "
+     "'Thomas is coming along' means people=2, 'two colleagues' means people=3), whether there's lots of luggage or equipment (trade fair booth, sample case, tools) "
+     "and which project or client the trip is for. The code then checks whether the car is big enough and otherwise switches to a suitable one "
+     "within the company rules: take from the result what changed. Use it right away when she mentions something like that, even in the middle of a "
+     "longer sentence. Only set the fields she said something about.",
      "parameters": {"type": "object", "properties": {
-         "people": {"type": "integer", "description": "Personen im Auto insgesamt, die Reisende mitgezählt"},
-         "luggage": {"type": "boolean", "description": "true bei viel Gepäck oder Material"},
-         "project": {"type": "string", "description": "Projekt oder Kunde, leer für 'nur Kostenstelle'"}}}})
+         "people": {"type": "integer", "description": "People in the car in total, counting the traveller"},
+         "luggage": {"type": "boolean", "description": "true for lots of luggage or equipment"},
+         "project": {"type": "string", "description": "Project or client, empty for 'cost center only'"}}}})
 TOOLS.append(
-    {"name": "ask_open_question", "description": "Du stellst in deiner Nachricht eine der Fragen aus 'Offene Fragen' in deinen eigenen Worten: "
-     "damit hängt der Code die passenden Antwortknöpfe an (sie wirken sofort, ohne Umweg). Im selben Zug wie dein Text aufrufen, statt quick_replies.",
-     "parameters": {"type": "object", "properties": {"key": {"type": "string", "description": "key der Frage aus 'Offene Fragen'"}}, "required": ["key"]}})
+    {"name": "ask_open_question", "description": "You ask one of the questions from 'Open questions' in your message in your own words: "
+     "the code then attaches the matching reply buttons (they act immediately). Call it in the same turn as your text, instead of quick_replies.",
+     "parameters": {"type": "object", "properties": {"key": {"type": "string", "description": "key of the question from 'Open questions'"}}, "required": ["key"]}})
 MORE_TOOLS["trip_details"] = tool_trip_details
 MORE_TOOLS["ask_open_question"] = tool_ask
-STEP_LABELS["trip_details"] = "Mitfahrende und Gepäck übernehmen"
+STEP_LABELS["trip_details"] = "Taking passengers and luggage"
 
 
 # ----- 4. Ad-hoc-Buchung ("Buchung erstellen") als Gespräch -----
@@ -4683,39 +4758,39 @@ def _json_tail(raw: str, key: str) -> str:
 def _adhoc_talk(c: dict, now: datetime) -> tuple[dict, str]:
     """Ein Gesprächszug mit Claude für eine Buchung ohne Termin. Liefert (erkannte Felder, Antwort an die Reisende). Wirft bei Fehler oder Zeitlimit."""
     known = {k: str(v) for k, v in c["draft"].items() if v not in (None, "")}
-    limit = f"{G['max_price_per_day']:g} € pro Tag" if G.get("max_price_per_day") else "ohne festen Tagessatz"
+    limit = f"€{G['max_price_per_day']:g} per day" if G.get("max_price_per_day") else "no fixed daily rate"
     system = (
-        f"Du bist Orca, der Reiseassistent von SIXT business für {EMP['name']} bei {COMPANY['company']} (Standort {COMPANY['home_city']}). "
-        "Sie hat 'Buchung erstellen' gewählt: es gibt noch keinen Kalendertermin. Du führst das Gespräch, bis feststeht, wohin die Fahrt geht (Stadt), "
-        "an welchem Tag und um wie viel Uhr ihr Termin dort beginnt. Sobald das feststeht, baut der Code den Vorschlag mit echten SIXT-Angeboten.\n\n"
-        "Du antwortest als JSON nach dem Schema. In die Felder kommt nur, was sie gesagt hat oder was aus dem Verlauf feststeht, alles andere ist null:\n"
-        "date YYYY-MM-DD (von heute aus gerechnet), start und end HH:MM (Beginn und Ende ihres Termins; 'morgen früh' oder 'nachmittags' ist keine Uhrzeit: null und nachfragen), "
-        "days (nur bei mehreren Tagen), dest (Zielstadt, kleingeschrieben), pickup (nur wenn sie eine Abholstation nennt, z. B. 'München Flughafen'), "
-        "passengers (Personen im Auto, sie mitgezählt), bags (true bei viel Gepäck oder Material), purpose (kurzer Titel, nur wenn sie einen Anlass nennt, "
-        "z. B. 'Kundentermin bei Bosch'; ein Autowunsch ist kein Anlass), car_wish (Marke, Modell oder Art, die sie sich wünscht, z. B. 'Porsche' oder 'Kombi'), "
-        "electric (true: sie will elektrisch fahren, false: ausdrücklich nicht), complete (true, wenn Ziel, Tag und Uhrzeit des Beginns feststehen).\n\n"
-        "reply ist deine Antwort an sie: höchstens zwei kurze Sätze und dann genau eine Frage nach dem, was noch fehlt (fehlt mehreres, frag es zusammen). "
-        "Geh zuerst auf das ein, was sie gesagt oder gefragt hat, statt es nur zu quittieren. "
-        "Wünscht sie ein Auto, sag, dass du es heraussuchst, sobald Ziel und Zeit stehen. Sagst du etwas zu Regeln, dann nur aus dem Block 'Firmenregeln' unten: "
-        f"Bei einem Wunsch, der erkennbar teuer ist (Porsche, Sportwagen, Oberklasse), sag ehrlich, dass er über dem Firmenbudget ({limit}) liegen dürfte und dann {EMP['approver']} entscheidet. "
-        "Nenne keine Preise und versprich kein bestimmtes Auto: Angebote gibt es erst mit Ziel und Zeit. "
-        "Ist complete true, bestätige in einem Satz, was du verstanden hast, und sag, dass du jetzt den Vorschlag baust: dann keine Frage. "
-        "Deutsch, per Du, freundlich und direkt. Keine Listen, keine Gedankenstriche, keine Pfeile, keine Emojis.\n\n"
-        f"Heute ist {WEEKDAYS[now.weekday()].title()}, {now:%Y-%m-%d}, {now:%H:%M} Uhr.\n"
-        f"Firmenregeln: {G['text']} Jede Buchung gibt {EMP['approver']} frei. Kostenstelle {EMP['cost_center']}.\n"
+        f"You are Orca, the SIXT business travel assistant for {EMP['name']} at {COMPANY['company']} (based in {COMPANY['home_city']}). "
+        "She chose 'Create booking': there's no calendar event yet. You lead the conversation until it's clear where the trip goes (city), "
+        "on which day and at what time her meeting there starts. As soon as that's clear, the code builds the suggestion with real SIXT offers.\n\n"
+        "You answer as JSON following the schema. The fields only get what she said or what is clear from the conversation, everything else is null:\n"
+        "date YYYY-MM-DD (counted from today), start and end HH:MM (start and end of her meeting; 'tomorrow morning' or 'in the afternoon' is not a time: null and ask), "
+        "days (only for several days), dest (destination city, lowercase, German spelling as in the list below, e.g. 'münchen'), pickup (only if she names a pickup station, e.g. 'München Flughafen'), "
+        "passengers (people in the car, counting her), bags (true for lots of luggage or equipment), purpose (short English title, only if she names an occasion, "
+        "e.g. 'Client meeting at Bosch'; a car wish is not an occasion), car_wish (brand, model or type she wants, e.g. 'Porsche' or 'estate'), "
+        "electric (true: she wants to drive electric, false: explicitly not), complete (true when destination, day and start time are clear).\n\n"
+        "reply is your answer to her: at most two short sentences and then exactly one question about what's still missing (if several things are missing, ask them together). "
+        "First respond to what she said or asked instead of just acknowledging it. "
+        "If she wants a particular car, say you'll find it as soon as destination and time are clear. If you say anything about rules, only from the 'Company rules' block below: "
+        f"For a wish that is clearly expensive (Porsche, sports car, luxury class), say honestly that it will probably be over the company budget ({limit}) and then {EMP['approver']} decides. "
+        "Don't name prices and don't promise a specific car: offers only exist once destination and time are set. "
+        "If complete is true, confirm in one sentence what you understood and say you're building the suggestion now: then no question. "
+        "Always write reply in English, informal, friendly and direct. Write times like '10:00'. No lists, no dashes as punctuation, no arrows, no emojis.\n\n"
+        f"Today is {WEEKDAYS_EN[now.weekday()].title()}, {now:%Y-%m-%d}, {now:%H:%M}.\n"
+        f"Company rules: {G['text']} {EMP['approver']} approves every booking. Cost center {EMP['cost_center']}.\n"
         f"{_prefs_line(c)}"
-        f"Bisher bekannt: {json.dumps(known, ensure_ascii=False) if known else 'noch nichts'}.\n"
-        f"Städte, die der Code als Ziel kennt: {', '.join(sorted(PLACES))}.")
+        f"Known so far: {json.dumps(known, ensure_ascii=False) if known else 'nothing yet'}.\n"
+        f"Cities the code knows as destinations: {', '.join(sorted(PLACES))}.")
     msgs = [{"role": "assistant" if m["role"] == "agent" else "user", "content": m["text"]} for m in c["messages"][-12:] if m["text"]]
     if not msgs or msgs[0]["role"] != "user":
-        msgs.insert(0, {"role": "user", "content": "(Sie hat „Buchung erstellen“ gewählt.)"})
+        msgs.insert(0, {"role": "user", "content": "(She chose \"Create booking\".)"})
     t0, raw = time.time(), ""
     with _claude.with_options(timeout=ADHOC_LIMIT, max_retries=0).messages.stream(
             model=CLAUDE_MODEL, max_tokens=2000, system=system, messages=msgs,
             output_config={"effort": CLAUDE_EFFORT, "format": {"type": "json_schema", "schema": ADHOC_SCHEMA}}) as stream:
         for ev in stream:
             if time.time() - t0 > ADHOC_LIMIT:
-                raise TimeoutError("Zeitlimit für das Modell überschritten")
+                raise TimeoutError("model time limit exceeded")
             if ev.type == "text":
                 raw += ev.text
                 live = _json_tail(raw, "reply")
@@ -4724,7 +4799,7 @@ def _adhoc_talk(c: dict, now: datetime) -> tuple[dict, str]:
         r = stream.get_final_message()
     c["saying"] = False
     if r.stop_reason != "end_turn":
-        raise RuntimeError(f"Modell hat nicht fertig geantwortet ({r.stop_reason})")
+        raise RuntimeError(f"model didn't finish ({r.stop_reason})")
     data = json.loads(next(blk.text for blk in r.content if blk.type == "text"))
     _mind_trouble["fails"] = 0
     out: dict = {}
@@ -4762,8 +4837,8 @@ def _adhoc_found(c: dict, text: str) -> tuple[dict, str]:
     now = datetime.now(TZ)
     found = _extract_rules(text, now)
     if _mind_on():
-        _begin(c, "Nachricht gelesen")
-        _step("Orca überlegt")
+        _begin(c, "Read your message")
+        _step("Orca is thinking")
         try:
             fields, reply = _adhoc_talk(c, now)
             if found.get("date"):
@@ -4800,4 +4875,4 @@ def _apply_wish(c: dict):
 
 def _wish_text(c: dict) -> str:
     w = c.get("wish") or {}
-    return " und ".join(x for x in (w.get("car"), "elektrisch" if w.get("electric") else "nicht elektrisch" if w.get("electric") is False else "") if x)
+    return " and ".join(x for x in (w.get("car"), "electric" if w.get("electric") else "not electric" if w.get("electric") is False else "") if x)

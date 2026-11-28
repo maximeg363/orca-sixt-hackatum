@@ -21,7 +21,7 @@ import httpx
 
 TZ = ZoneInfo("Europe/Berlin")
 DEMO = Path(__file__).with_name("demo")
-WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
 class Source:
@@ -37,14 +37,14 @@ class Source:
 # ---------- Demo: aufgezeichnete Signale aus verschiedenen Quellen, auf Knopfdruck ----------
 
 def _fill(text: str) -> str:
-    """Platzhalter relativ zu heute: {date+3} 03.12.2026, {dow+3} Donnerstag, {iso+3 09:40} 2026-12-03T09:40, {day+3} 2026-12-03."""
+    """Platzhalter relativ zu heute: {date+3} December 3, 2026, {dow+3} Thursday, {iso+3 09:40} 2026-12-03T09:40, {day+3} 2026-12-03."""
     today = datetime.now(TZ).date()
 
     def rep(m):
         kind, n, rest = m.group(1), int(m.group(2)), (m.group(3) or "").strip()
         d = today + timedelta(days=n)
         if kind == "date":
-            return f"{d:%d.%m.%Y}"
+            return f"{d:%B} {d.day}, {d.year}"
         if kind == "dow":
             return WEEKDAYS[d.weekday()]
         if kind == "day":
@@ -108,7 +108,7 @@ class GmailSource(Source):
     def _get(self, path: str, **params) -> dict:
         tok = self.token_fn()
         if not tok:
-            raise PermissionError("Gmail nicht verbunden")
+            raise PermissionError("Gmail is not connected")
         r = httpx.get(f"{GMAIL}/{path}", params=params, headers={"Authorization": f"Bearer {tok}"}, timeout=15)
         r.raise_for_status()
         return r.json()
@@ -117,7 +117,7 @@ class GmailSource(Source):
         m = self._get(f"messages/{mid}", format="metadata", metadataHeaders=["From", "Subject", "Date", "List-Unsubscribe"])
         h = {x["name"].lower(): x["value"] for x in m.get("payload", {}).get("headers", [])}
         return {"id": f"gmail:{m['id']}", "source": "gmail", "ref": m["id"], "ts": h.get("date"), "author": h.get("from"),
-                "title": h.get("subject") or "(ohne Betreff)", "snippet": html.unescape(m.get("snippet", "")),
+                "title": h.get("subject") or "(no subject)", "snippet": html.unescape(m.get("snippet", "")),
                 "link": f"https://mail.google.com/mail/u/0/#all/{m['id']}", "bulk": "list-unsubscribe" in h,
                 "labels": m.get("labelIds", [])}
 
@@ -204,11 +204,11 @@ class CalendarSource(Source):
 
     def _sig(self, e: dict, change: str, trip: dict, old: dict | None = None) -> dict:
         where = f" in {e['location']}" if e.get("location") else ""
-        text = f"Kalendertermin {e['title']}{where}, {e['start']} bis {e['end']}."
+        text = f"Calendar event {e['title']}{where}, {e['start']} to {e['end']}."
         if old:
-            text += f" Vorher: {old['start']} bis {old['end']}{', ' + old['location'] if old.get('location') else ''}."
+            text += f" Before: {old['start']} to {old['end']}{', ' + old['location'] if old.get('location') else ''}."
         return {"id": f"calendar:{e['id']}:{change}:{int(time.time())}", "source": "calendar", "ts": datetime.now(TZ).isoformat(timespec="seconds"),
-                "author": None, "title": {"created": "Neuer Termin", "updated": "Termin geändert", "deleted": "Termin abgesagt"}[change] + f": {e['title']}",
+                "author": None, "title": {"created": "New event", "updated": "Event changed", "deleted": "Event cancelled"}[change] + f": {e['title']}",
                 "snippet": text, "text": text, "link": e.get("link"),
                 "structured": {"calendar": {"change": change, "event_id": e["id"], "needs_car": trip.get("needs_car"), "kind": trip.get("kind"),
                                             "start": e["start"], "end": e["end"], "old_start": old and old["start"]}}}

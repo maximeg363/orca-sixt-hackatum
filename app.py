@@ -117,7 +117,7 @@ def auth_callback(request: Request, code: str = "", state: str = "", error: str 
     if error:
         return RedirectResponse(f"{nxt}{'&' if '?' in nxt else '?'}error={error}")
     if not state or state != request.cookies.get("oauth_state"):
-        raise HTTPException(400, "Ungültiger OAuth-State")
+        raise HTTPException(400, "Invalid OAuth state")
     r = httpx.post("https://oauth2.googleapis.com/token", data={
         "code": code,
         "client_id": CLIENT_ID,
@@ -126,7 +126,7 @@ def auth_callback(request: Request, code: str = "", state: str = "", error: str 
         "grant_type": "authorization_code",
     })
     if r.status_code != 200:
-        raise HTTPException(502, f"Token-Tausch fehlgeschlagen: {r.text}")
+        raise HTTPException(502, f"Token exchange failed: {r.text}")
     tok = r.json()
     sid = session_id(request) or secrets.token_urlsafe(24)  # vorhandene Verbindung erweitern statt ersetzen
     SESSIONS[sid] = {
@@ -180,7 +180,7 @@ def simplify(e: dict) -> dict:
     start, end = e.get("start", {}), e.get("end", {})
     return {
         "id": e["id"],
-        "title": e.get("summary") or "(ohne Titel)",
+        "title": e.get("summary") or "(no title)",
         "start": start.get("dateTime") or start.get("date"),
         "end": end.get("dateTime") or end.get("date"),
         "all_day": "date" in start,
@@ -226,7 +226,7 @@ def fetch_events(request: Request) -> tuple[str, list[dict]]:
         return "demo", evs
     sid = session_id(request)
     if not sid:
-        raise HTTPException(401, "Nicht verbunden")
+        raise HTTPException(401, "Not connected")
     now = datetime.now(timezone.utc)
     r = httpx.get(
         "https://www.googleapis.com/calendar/v3/calendars/primary/events",
@@ -241,7 +241,7 @@ def fetch_events(request: Request) -> tuple[str, list[dict]]:
     )
     if r.status_code == 401:
         SESSIONS.pop(sid, None)
-        raise HTTPException(401, "Verbindung abgelaufen")
+        raise HTTPException(401, "Connection expired")
     r.raise_for_status()
     evs = [simplify(e) for e in r.json().get("items", []) if e.get("status") != "cancelled"]
     trips.annotate(evs)  # Ort aus dem Titel ("Dienstreise Paris"), Termine innerhalb einer Dienstreise gehören zu ihr
@@ -289,9 +289,9 @@ def event_offer(event_id: str, request: Request):
     _, evs = fetch_events(request)
     e = next((x for x in evs if x["id"] == event_id), None)
     if not e:
-        raise HTTPException(404, "Termin nicht gefunden")
+        raise HTTPException(404, "Event not found")
     if not trips.classify(e, COMPANY)["needs_car"]:
-        raise HTTPException(400, "Für diesen Termin ist kein Mietwagen nötig")
+        raise HTTPException(400, "This event does not need a rental car")
     key = f"{event_id}|{e['start']}"
     if key in OFFER_CACHE and time.time() - OFFER_CACHE[key][0] < 600:
         return OFFER_CACHE[key][1]
@@ -299,18 +299,18 @@ def event_offer(event_id: str, request: Request):
     try:
         branch = sixt.find_branch(p["pickup_query"])
         if not branch:
-            raise HTTPException(502, f"Keine SIXT-Station gefunden für {p['pickup_query']}")
+            raise HTTPException(502, f"No SIXT branch found for {p['pickup_query']}")
         hours = opening_hours(branch)
         p = trips.fit_hours(p, *(hours or (None, None)))
         raw = sixt.offers(branch["location_id"], p["pickup"], p["return"])
     except (httpx.HTTPError, RuntimeError) as err:
-        raise HTTPException(502, f"SIXT nicht erreichbar: {err}")
+        raise HTTPException(502, f"SIXT is not reachable: {err}")
     g = rules.guidelines(COMPANY["employee"]["id"])
     all_offers = [{**o, **trips.check(o, g)} for o in map(simplify_offer, raw)]
     compliant = sorted((o for o in all_offers if o["compliant"]), key=lambda o: o["price_day"])
     result = {
         "event_id": event_id,
-        "station": {"id": branch["location_id"], "title": branch["title"], "type": branch.get("type"), "hours": f"{hours[0]} bis {hours[1]} Uhr" if hours else None},
+        "station": {"id": branch["location_id"], "title": branch["title"], "type": branch.get("type"), "hours": f"{hours[0]} to {hours[1]}" if hours else None},
         "pickup": p["pickup"],
         "return": p["return"],
         "note": p["note"],
@@ -365,7 +365,7 @@ def post_signal(body: dict = Body(...)):
     """Signal von außen, z. B. Slack-Bot: { source, text, author?, title?, ts?, link? }"""
     text = str(body.get("text") or "").strip()
     if not text:
-        raise HTTPException(400, "text fehlt")
+        raise HTTPException(400, "text is missing")
     sig = {"id": f"{body.get('source') or 'api'}:{secrets.token_hex(4)}", "source": str(body.get("source") or "api")[:20],
            "author": body.get("author"), "title": body.get("title") or text[:80], "ts": body.get("ts"), "link": body.get("link"),
            "snippet": text[:200], "text": text[:6000]}
@@ -401,14 +401,14 @@ def demo_play(key: str = ""):
     """Demo-Auslöser (Strg+Umschalt+M): das nächste oder das genannte aufgezeichnete Signal kommt herein."""
     s = DEMO_SIGNALS.play(key or None)
     if not s:
-        raise HTTPException(404, "Keine weiteren Demo-Signale")
+        raise HTTPException(404, "No more demo signals")
     return {"key": s["key"], "source": s["source"], "title": s["title"]}
 
 
 def get_case(case_id: str) -> dict:
     c = cases.CASES.get(case_id)
     if not c:
-        raise HTTPException(404, "Fahrt nicht gefunden")
+        raise HTTPException(404, "Trip not found")
     return c
 
 
@@ -450,13 +450,13 @@ def post_message(case_id: str, body: dict = Body(...)):
     if c["status"] == "draft":  # Ad-hoc-Buchung: erst Ziel, Tag und Uhrzeit im Chat sammeln
         text = (body.get("text") or (body.get("action") or {}).get("text") or body.get("label") or "").strip()
         if not text:
-            raise HTTPException(400, "Leere Nachricht")
+            raise HTTPException(400, "Empty message")
         return cases.detail(cases.adhoc_chat(c, text[:1000]))
     if not c["booking"] or c["status"] == "preparing":  # preparing mit Buchung: das Modell schaut gerade noch auf den Vorschlag
-        raise HTTPException(409, "Der Vorschlag wird noch vorbereitet")
+        raise HTTPException(409, "The proposal is still being prepared")
     action = body.get("action")
     if action is not None and not isinstance(action, dict):
-        raise HTTPException(400, "Ungültige Aktion")
+        raise HTTPException(400, "Invalid action")
     label = body.get("label") if isinstance(body.get("label"), str) else ""
     try:
         if action and action.get("type") == "checkout":
@@ -464,7 +464,7 @@ def post_message(case_id: str, body: dict = Body(...)):
         elif action and action.get("type") == "say":  # Antwortvorschlag des Agenten: wie eine getippte Nachricht
             said = str(action.get("text") or label or "").strip()[:1000]
             if not said:
-                raise HTTPException(400, "Leere Nachricht")
+                raise HTTPException(400, "Empty message")
             cases.chat(c, said)
         elif action:
             if label:
@@ -473,13 +473,13 @@ def post_message(case_id: str, body: dict = Body(...)):
         elif str(body.get("text") or "").strip():
             cases.chat(c, str(body["text"]).strip()[:1000])
         else:
-            raise HTTPException(400, "Leere Nachricht")
+            raise HTTPException(400, "Empty message")
     except ValueError as err:
         raise HTTPException(400, str(err))
     except (httpx.HTTPError, RuntimeError) as err:
-        raise HTTPException(502, f"SIXT nicht erreichbar: {err}")
+        raise HTTPException(502, f"SIXT is not reachable: {err}")
     except (TypeError, AttributeError, KeyError) as err:
-        raise HTTPException(400, f"Ungültige Eingabe: {err}")
+        raise HTTPException(400, f"Invalid input: {err}")
     return cases.detail(c)
 
 
@@ -533,18 +533,18 @@ def connector_list(request: Request) -> list[dict]:
     ready = bool(CLIENT_ID and CLIENT_SECRET)
     cal = "demo" if MOCK_CALENDAR else "connected" if google else "available" if ready else "setup"
     return [
-        {"id": "calendar", "name": "Google Kalender", "kind": "Kalender", "status": cal, "account": sess.get("email") if google else None,
-         "text": "Orca liest deine Termine der nächsten zwölf Wochen und erkennt, wann du ein Auto brauchst.",
-         "note": "Demo-Kalender aktiv (MOCK_CALENDAR=1)." if MOCK_CALENDAR else None, "connect": "/auth/google?scope=calendar"},
-        {"id": "mail", "name": "Gmail", "kind": "E-Mail", "status": "connected" if mail else "available" if ready else "setup", "account": sess.get("email") if mail else None,
-         "text": "Buchungsbestätigungen, Einladungen und Absprachen aus deinem Postfach fließen als Kontext in deine Fahrten ein.",
-         "note": "Nur Lesezugriff.", "connect": "/auth/google?scope=mail"},
-        {"id": "sixt", "name": "SIXT", "kind": "Mietwagen", "status": "connected", "account": "Stage-Server (Hackathon)",
-         "text": "Stationen, Öffnungszeiten, Fahrzeuge und Preise kommen live über den SIXT MCP-Server.", "note": None, "connect": None},
+        {"id": "calendar", "name": "Google Calendar", "kind": "Calendar", "status": cal, "account": sess.get("email") if google else None,
+         "text": "Orca reads your events for the next twelve weeks and spots when you need a car.",
+         "note": "Demo calendar active (MOCK_CALENDAR=1)." if MOCK_CALENDAR else None, "connect": "/auth/google?scope=calendar"},
+        {"id": "mail", "name": "Gmail", "kind": "Email", "status": "connected" if mail else "available" if ready else "setup", "account": sess.get("email") if mail else None,
+         "text": "Booking confirmations, invitations and plans from your inbox flow into your trips as context.",
+         "note": "Read-only access.", "connect": "/auth/google?scope=mail"},
+        {"id": "sixt", "name": "SIXT", "kind": "Rental cars", "status": "connected", "account": "Stage server (hackathon)",
+         "text": "Branches, opening hours, cars and prices come live from the SIXT MCP server.", "note": None, "connect": None},
         {"id": "slack", "name": "Slack", "kind": "Chat", "status": "soon", "account": None,
-         "text": "Absprachen aus Channels wie „Thomas kommt mit“ landen direkt in der passenden Buchung.", "note": None, "connect": None},
-        {"id": "microsoft", "name": "Microsoft 365", "kind": "Kalender und E-Mail", "status": "soon", "account": None,
-         "text": "Outlook-Kalender und -Postfach für Firmen, die nicht mit Google arbeiten.", "note": None, "connect": None},
+         "text": "Plans from channels like \"Thomas is coming along\" go straight into the right booking.", "note": None, "connect": None},
+        {"id": "microsoft", "name": "Microsoft 365", "kind": "Calendar and email", "status": "soon", "account": None,
+         "text": "Outlook calendar and inbox for companies that do not use Google.", "note": None, "connect": None},
     ]
 
 
@@ -572,12 +572,12 @@ def llm_status():
     if cases.MOCK_LLM:
         chat = "Regel-Agent (MOCK_LLM=1)"
     elif cases._claude:
-        chat = f"Claude über die Anthropic API ({cases.CLAUDE_MODEL}), Schlüssel aus {'ORCA_ANTHROPIC_API_KEY' if keys['ORCA_ANTHROPIC_API_KEY'] else 'ANTHROPIC_API_KEY'}"
+        chat = f"Claude via the Anthropic API ({cases.CLAUDE_MODEL}), key from {'ORCA_ANTHROPIC_API_KEY' if keys['ORCA_ANTHROPIC_API_KEY'] else 'ANTHROPIC_API_KEY'}"
     elif cases.LLM_KEY:
-        chat = f"SIXT-Gateway ({cases.LLM_MODEL})"
+        chat = f"SIXT gateway ({cases.LLM_MODEL})"
     else:
-        chat = "Regel-Agent, kein Schlüssel gefunden"
-    return {"chat": chat, **llm_mode(), "regeln_aus_text_und_pdf": {"claude": "Claude über die Anthropic API", "gateway": "SIXT-Gateway"}.get(rules.engine(), "Regel-Parser ohne Modell"),
+        chat = "Rule agent, no key found"
+    return {"chat": chat, **llm_mode(), "regeln_aus_text_und_pdf": {"claude": "Claude via the Anthropic API", "gateway": "SIXT gateway"}.get(rules.engine(), "Rule parser without a model"),
             "schluessel": {n: (o or "nicht gesetzt") for n, o in keys.items()},
             "modell_seit_start": cases.STATS}  # wie oft das Modell Eröffnungen und Antworttexte geschrieben hat, aus dem Cache kam oder die Vorlage galt
 
@@ -590,14 +590,14 @@ def disconnect(cid: str, request: Request):
     elif cid == "calendar" and sid:
         SESSIONS.pop(sid, None)
     elif cid not in ("mail", "calendar"):
-        raise HTTPException(400, "Diese Quelle lässt sich hier nicht trennen")
+        raise HTTPException(400, "This source cannot be disconnected here")
     return {"connectors": connector_list(request)}
 
 
 # ---------- Firmenregeln (Chef): firmenweit oder pro Person, einzeln, als Satz oder per PDF ----------
 
 def rules_state() -> dict:
-    people = [{"id": "company", "name": "Ganze Firma", "role": "Gilt für alle"}] + COMPANY["team"]
+    people = [{"id": "company", "name": "Whole company", "role": "Applies to everyone"}] + COMPANY["team"]
     for p in people:
         p["count"] = sum(1 for r in rules.RULES if r["scope"] == p["id"])
     return {"company": COMPANY["company"], "approver": COMPANY["employee"]["approver"], "people": people, "rules": rules.RULES,
@@ -628,19 +628,19 @@ def add_rule(body: dict = Body(...)):
 
 
 @app.post("/api/rules/pdf")
-async def add_rules_pdf(request: Request, scope: str = "company", name: str = "Richtlinie.pdf"):
+async def add_rules_pdf(request: Request, scope: str = "company", name: str = "Policy.pdf"):
     """Body: die PDF-Datei als Rohdaten (kein Multipart). Regeln werden extrahiert und sofort übernommen."""
     data = await request.body()
     if not data.startswith(b"%PDF"):
-        raise HTTPException(400, "Das ist keine PDF-Datei")
+        raise HTTPException(400, "That is not a PDF file")
     if len(data) > 10_000_000:
-        raise HTTPException(400, "PDF ist größer als 10 MB")
+        raise HTTPException(400, "The PDF is larger than 10 MB")
     try:
         text = rules.pdf_text(data)
     except Exception:
-        raise HTTPException(400, "Die PDF konnte nicht gelesen werden")
+        raise HTTPException(400, "The PDF could not be read")
     if len(text.strip()) < 20:
-        raise HTTPException(400, "In der PDF steht kein lesbarer Text (eingescannt?)")
+        raise HTTPException(400, "The PDF has no readable text (scanned?)")
     items, how = rules.parse(text)
     try:
         added = rules.add_many(scope, items, "pdf")
@@ -674,7 +674,7 @@ def list_preferences():
 def delete_preference(pref_id: str):
     """Vergisst eine Vorliebe. Offene Fahrten, die sie angepasst hat, gehen auf ihren Vorschlag davor zurück."""
     if not cases.forget(pref_id):
-        raise HTTPException(404, "Diese Vorliebe gibt es nicht mehr")
+        raise HTTPException(404, "This preference no longer exists")
     return {"preferences": cases.preferences()}
 
 
@@ -684,9 +684,9 @@ def demo_flight_cancelled():
     try:
         c = cases.flight_cancelled()
     except (httpx.HTTPError, RuntimeError) as err:
-        raise HTTPException(502, f"SIXT nicht erreichbar: {err}")
+        raise HTTPException(502, f"SIXT is not reachable: {err}")
     if not c:
-        raise HTTPException(404, "Keine Fahrt mit Flug gefunden")
+        raise HTTPException(404, "No trip with a flight found")
     return cases.summary(c)
 
 
@@ -696,7 +696,7 @@ def demo_returned(body: dict = Body(default={})):
     Body (optional): { case_id }. Ohne Angabe die reservierte Fahrt mit der frühesten Abholung, die noch keinen Beleg hat."""
     c = cases.returned(str(body.get("case_id") or ""))
     if not c:
-        raise HTTPException(404, "Keine reservierte Fahrt ohne Beleg gefunden")
+        raise HTTPException(404, "No reserved trip without a receipt found")
     return cases.summary(c)
 
 
@@ -735,11 +735,11 @@ def limit_preview(request: Request, scope: str = "company"):
     try:
         mx = float(request.query_params.get("max", ""))
     except ValueError:
-        raise HTTPException(400, "Bitte ein Budget pro Tag als Zahl angeben")
+        raise HTTPException(400, "Please enter a daily budget as a number")
     if not 10 <= mx <= 2000:
-        raise HTTPException(400, "Budget pro Tag bitte zwischen 10 und 2000 €")
+        raise HTTPException(400, "Daily budget must be between 10 and 2000 €")
     if scope != "company" and scope not in rules.TEAM:
-        raise HTTPException(400, "Unbekannte Person")
+        raise HTTPException(400, "Unknown person")
     return cases.limit_preview(mx, scope)
 
 
@@ -801,14 +801,14 @@ def image(u: str):
     from fastapi.responses import Response
     parts = urlparse(u)
     if parts.scheme != "https" or parts.hostname != "www.sixt.com" or not parts.path.startswith("/fileadmin"):
-        raise HTTPException(400, "Nur Fahrzeugbilder von sixt.com")
+        raise HTTPException(400, "Only car images from sixt.com")
     if u not in IMAGE_CACHE:
         try:
             r = httpx.get(u, timeout=6, follow_redirects=False)
         except httpx.HTTPError:
-            raise HTTPException(502, "Bild nicht verfügbar")
+            raise HTTPException(502, "Image not available")
         if r.status_code != 200 or not r.headers.get("content-type", "").startswith("image/"):
-            raise HTTPException(502, "Bild nicht verfügbar")
+            raise HTTPException(502, "Image not available")
         IMAGE_CACHE[u] = (r.content, r.headers["content-type"])
     body, ctype = IMAGE_CACHE[u]
     return Response(body, media_type=ctype, headers={"Cache-Control": "public, max-age=86400"})
@@ -822,14 +822,16 @@ TILE_CACHE: dict[str, bytes] = {}
 def tile(z: int, x: int, y: int):
     from fastapi.responses import Response
     if not (0 <= z <= 14 and 0 <= x < 2 ** z and 0 <= y < 2 ** z):
-        raise HTTPException(400, "Ungültige Kachel")
+        raise HTTPException(400, "Invalid tile")
     key = f"{z}/{x}/{y}"
     if key not in TILE_CACHE:
         try:
             r = httpx.get(f"https://tile.openstreetmap.org/{key}.png", timeout=6, headers={"User-Agent": "orca-hackathon-demo"})
         except httpx.HTTPError:
-            raise HTTPException(502, "Karte nicht verfügbar")
+            raise HTTPException(502, "Map not available"
+)
         if r.status_code != 200:
-            raise HTTPException(502, "Karte nicht verfügbar")
+            raise HTTPException(502, "Map not available"
+)
         TILE_CACHE[key] = r.content
     return Response(TILE_CACHE[key], media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})

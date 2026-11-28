@@ -115,12 +115,12 @@ def plan(line: list, total_km: float, nominal_km: float, winter: bool, marks: li
             late = [c for c in window if c[0] >= pos + (reach - pos) * 0.66] or window[-3:]
             pick = max(late, key=_score)
             km, off, ch = pick
-            stop = {"lat": ch[0], "lon": ch[1], "name": ch[2] or ch[3] or "Schnelllader", "operator": ch[3], "kw": ch[4],
+            stop = {"lat": ch[0], "lon": ch[1], "name": ch[2] or ch[3] or "Fast charger", "operator": ch[3], "kw": ch[4],
                     "points": ch[5], "detour_km": round(off, 1), "estimate": False}
         else:  # keine eingetragene Säule im Abschnitt: geschätzter Punkt auf der Linie, ehrlich als Schätzung markiert
             km, off = pos + (reach - pos) * 0.85, 0.0
             p = _point(line, km / total_km)
-            stop = {"lat": p[0], "lon": p[1], "name": "Schnelllader", "operator": "", "kw": 0, "points": 0, "detour_km": 0, "estimate": True}
+            stop = {"lat": p[0], "lon": p[1], "name": "Fast charger", "operator": "", "kw": 0, "points": 0, "detour_km": 0, "estimate": True}
         arrive = soc - (km - pos) - off
         rest = total_km - km
         # nur so viel laden wie nötig (Rest plus Reserve plus kleiner Puffer), höchstens bis 80 Prozent

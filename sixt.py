@@ -5,6 +5,8 @@ import os
 import httpx
 
 MCP_URL = os.environ.get("SIXT_MCP_URL", "https://hackatum26-mcp-stage.goorange.sixt.com/customer/mcp")
+# Sprache der SIXT-Texte (Stationen, Pakete, Extras). cases.py sucht in manchen davon nach deutschen Wörtern, darum noch "de".
+LANGUAGE = os.environ.get("SIXT_LANGUAGE", "en")
 
 
 def call(tool: str, args: dict) -> dict:
@@ -12,7 +14,7 @@ def call(tool: str, args: dict) -> dict:
     r = httpx.post(
         MCP_URL,
         headers={"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18"},
-        json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": {"language": "de", **args}}},
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": {"language": LANGUAGE, **args}}},
         timeout=12,  # kurz halten: ein hängender Aufruf darf die Demo nicht einfrieren
     )
     r.raise_for_status()
@@ -50,4 +52,4 @@ if __name__ == "__main__":
     assert b and b["location_id"].startswith("BRANCH:"), b
     o = offers(b["location_id"], "2026-12-07T09:00", "2026-12-07T18:00")
     assert o and o[0]["price_per_day"]["display_amount"]["value"] > 0
-    print("ok:", b["title"], len(o), "Angebote, günstigstes:", o[0]["title"])
+    print("ok:", b["title"], len(o), "offers, cheapest:", o[0]["title"])

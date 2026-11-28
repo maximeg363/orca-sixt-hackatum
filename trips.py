@@ -10,24 +10,39 @@ IATA = {"MUC": "München", "PAR": "Paris", "CDG": "Paris", "ORY": "Paris", "HAM"
         "STR": "Stuttgart", "FRA": "Frankfurt", "CGN": "Köln", "NUE": "Nürnberg", "HAJ": "Hannover", "LEJ": "Leipzig", "DRS": "Dresden",
         "BRE": "Bremen", "FDH": "Friedrichshafen", "FMM": "Memmingen", "VIE": "Wien", "ZRH": "Zürich", "LHR": "London", "LON": "London",
         "AMS": "Amsterdam", "MAD": "Madrid", "BCN": "Barcelona", "MXP": "Mailand", "MIL": "Mailand", "FCO": "Rom", "ROM": "Rom"}
-TRIP_WORDS = r"(?:Dienstreise|Geschäftsreise|Reise|Kundenbesuch|Messe)"
+TRIP_WORDS = r"(?i:Dienstreise|Geschäftsreise|Reise|Kundenbesuch|Messe|Business trip|Trip|Customer visit|Trade fair)"
+# Englische Städtenamen in Titeln: auf die deutschen Namen bringen, die auch im Ort-Feld und bei SIXT stehen
+CITY_EN = {"munich": "München", "cologne": "Köln", "nuremberg": "Nürnberg", "hanover": "Hannover", "dusseldorf": "Düsseldorf",
+           "vienna": "Wien", "zurich": "Zürich", "milan": "Mailand", "rome": "Rom"}
+
+
+def is_flight(title: str) -> bool:
+    """Flug-Termin am Titel erkennen: "Flug LH 2140 ..." oder "Flight LH 2140 ..."."""
+    return (title or "").lower().startswith(("flug", "flight"))
 
 
 def title_city(title: str) -> str | None:
-    """Stadt aus Titeln wie "Dienstreise Paris" oder "Dienstreise Hamburg: Nordhafen Reederei" (Ort-Feld oft leer)."""
-    m = re.match(rf"\s*{TRIP_WORDS}\s+(?:nach\s+|in\s+)?([A-ZÄÖÜ][\wäöüß.-]*)", title or "")
-    return m.group(1).rstrip(".-") if m else None
+    """Stadt aus Titeln wie "Dienstreise Paris", "Business trip to Paris" oder "Dienstreise Hamburg: Nordhafen Reederei" (Ort-Feld oft leer)."""
+    m = re.match(rf"\s*{TRIP_WORDS}\s+(?:(?i:nach|in|to)\s+)?([A-ZÄÖÜ][\wäöüß.-]*)", title or "")
+    if not m:
+        return None
+    c = m.group(1).rstrip(".-")
+    return CITY_EN.get(c.lower(), c)
 
 
 def flight_route(title: str) -> tuple[str | None, str] | None:
-    """(von, nach) aus "Flug LH 2072 München - Hamburg", "Flug MUC-PAR" oder "Flug LH 2140 München nach Stuttgart"."""
-    if not (title or "").lower().startswith("flug"):
+    """(von, nach) aus "Flug LH 2072 München - Hamburg", "Flug MUC-PAR", "Flug LH 2140 München nach Stuttgart"
+    oder "Flight LH 2140 Munich to Stuttgart". Städte kommen mit deutschem Namen zurück."""
+    if not is_flight(title):
         return None
-    t = re.sub(r"^\s*Flug\s+", "", title, flags=re.I)
+    t = re.sub(r"^\s*(?:Flug|Flight)\s+", "", title, flags=re.I)
     t = re.sub(r"^[A-Z0-9]{2}\s?\d{2,4}\s+", "", t).strip()  # Flugnummer
-    city = lambda x: IATA.get(x.strip().upper(), x.strip().split()[0] if x.strip() else x)
-    if m := re.search(r"nach\s+([A-ZÄÖÜ][\wäöüß-]+)", t):
-        frm = re.search(r"(?:von\s+)?([A-ZÄÖÜ][\wäöüß-]+)\s+nach", t)
+
+    def city(x):
+        w = x.strip().split()[0] if x.strip() else x
+        return IATA.get(x.strip().upper()) or CITY_EN.get(w.lower(), w)
+    if m := re.search(r"(?:nach|to)\s+([A-ZÄÖÜ][\wäöüß-]+)", t):
+        frm = re.search(r"(?:(?:von|from)\s+)?([A-ZÄÖÜ][\wäöüß-]+)\s+(?:nach|to)\b", t)
         return (city(frm.group(1)) if frm else None), city(m.group(1))
     parts = [x for x in re.split(r"\s*[-–>/]\s*", t) if x]
     return (city(parts[0]), city(parts[-1])) if len(parts) >= 2 else None
@@ -41,7 +56,7 @@ def annotate(events: list[dict]) -> list[dict]:
             e["location"], e["location_from"] = c, "title"
     umbrellas = [t for t in events if t.get("all_day") and t.get("location")]
     for e in events:
-        if e.get("all_day") or not e.get("location") or e["title"].lower().startswith("flug"):
+        if e.get("all_day") or not e.get("location") or is_flight(e["title"]):
             continue
         t = next((t for t in umbrellas if t["start"] <= e["start"][:10] < t["end"] and t["location"].lower() in e["location"].lower()), None)
         if t:
@@ -53,16 +68,16 @@ def classify(e: dict, company: dict) -> dict:
     """Ergänzt pro Termin, ob ein Mietwagen nötig ist und warum."""
     loc = e.get("location") or ""
     if e.get("part_of"):
-        return {"kind": "part", "needs_car": False, "reason": f"Teil von {e.get('part_title') or 'einer Dienstreise'}"}
+        return {"kind": "part", "needs_car": False, "reason": f"Part of {e.get('part_title') or 'a business trip'}"}
     if e.get("online") and not loc:
-        return {"kind": "online", "needs_car": False, "reason": "Videocall"}
+        return {"kind": "online", "needs_car": False, "reason": "Video call"}
     if not loc:
-        return {"kind": "none", "needs_car": False, "reason": "Kein Ort"}
-    if e["title"].lower().startswith("flug"):
-        return {"kind": "flight", "needs_car": False, "reason": "Anreise per Flug"}
+        return {"kind": "none", "needs_car": False, "reason": "No location"}
+    if is_flight(e["title"]):
+        return {"kind": "flight", "needs_car": False, "reason": "Travel by plane"}
     if company["home_city"].lower() in loc.lower():
-        return {"kind": "local", "needs_car": False, "reason": f"Am Firmenstandort {company['home_city']}"}
-    return {"kind": "trip", "needs_car": True, "reason": "Auswärtstermin"}
+        return {"kind": "local", "needs_car": False, "reason": f"At the office in {company['home_city']}"}
+    return {"kind": "trip", "needs_car": True, "reason": "Off-site meeting"}
 
 
 def _dt(s: str) -> datetime:
@@ -92,29 +107,29 @@ def plan(e: dict, events: list[dict], company: dict) -> dict:
             back = next((f for f, r in flights if _dt(f["start"]).date() == end and r[0] and r[0].lower() == city.lower()), None)
             pickup = _clamp(_dt(out["end"]) + timedelta(minutes=30), 6, 22)
             ret = _clamp(_dt(back["start"]) - timedelta(minutes=90), 6, 22) if back else None
-            note = f"Du landest am {start:%d.%m.} um {_dt(out['end']):%H:%M} in {city}, Abholung direkt am Flughafen."
+            note = f"You land in {city} on {start:%d %b} at {_dt(out['end']):%H:%M}, pickup right at the airport."
             if back:
-                note += f" Rückgabe vor deinem Rückflug um {_dt(back['start']):%H:%M}."
+                note += f" Return before your flight home at {_dt(back['start']):%H:%M}."
             return {"pickup_query": f"{city} Flughafen", "pickup": f"{pickup:%Y-%m-%dT%H:%M}",
                     "return": f"{ret:%Y-%m-%dT%H:%M}" if ret else f"{end}T18:00", "note": note}
         return {
             "pickup_query": company["home_branch_query"],
             "pickup": f"{start}T08:00",
             "return": f"{end}T18:00",
-            "note": f"Abholung am Firmenstandort {company['home_city']}, mehrtägiger Termin.",
+            "note": f"Pickup at the office in {company['home_city']}, multi-day event.",
         }
     start, end = _dt(e["start"]), _dt(e["end"])
     flight = next((f for f in events
-                   if f["title"].lower().startswith("flug") and not f.get("all_day")
+                   if is_flight(f["title"]) and not f.get("all_day")
                    and _dt(f["start"]).date() == start.date() and _dt(f["end"]) <= start), None)
-    m = flight and re.search(r"nach\s+([A-ZÄÖÜ][\wäöüß-]+)", flight["title"])
-    if m:
-        city = m.group(1)
+    route = flight and flight_route(flight["title"])
+    if route:
+        city = route[1]
         pickup = _clamp(_dt(flight["end"]) + timedelta(minutes=30), 6, 22)
-        query, note = f"{city} Flughafen", f"Du landest um {_dt(flight['end']):%H:%M} in {city}, Abholung direkt am Flughafen."
+        query, note = f"{city} Flughafen", f"You land in {city} at {_dt(flight['end']):%H:%M}, pickup right at the airport."
     else:
         pickup = _clamp(start - timedelta(hours=2), 6, 22)
-        query, note = company["home_branch_query"], f"Abholung am Firmenstandort {company['home_city']}, rund 2 Stunden Fahrt eingeplant."
+        query, note = company["home_branch_query"], f"Pickup at the office in {company['home_city']}, about 2 hours of driving planned."
     ret = _clamp(end + timedelta(hours=2), 6, 22)
     return {"pickup_query": query, "pickup": f"{pickup:%Y-%m-%dT%H:%M}", "return": f"{ret:%Y-%m-%dT%H:%M}", "note": note}
 
@@ -126,28 +141,28 @@ def fit_hours(p: dict, opens: str | None, closes: str | None) -> dict:
     p = dict(p)
     if p["pickup"][11:16] < opens:
         p["pickup"] = p["pickup"][:11] + opens
-        p["note"] += f" Die Station öffnet erst um {opens} Uhr."
+        p["note"] += f" The branch only opens at {opens}."
     if p["return"][11:16] > closes:
         p["return"] = p["return"][:11] + closes
-        p["note"] += f" Rückgabe bis {closes} Uhr, dann schließt die Station."
+        p["note"] += f" Return by {closes}, when the branch closes."
     return p
 
 
-GROUPS = {"SUV": "SUVs", "CONVERTIBLE": "Cabrios", "COUPE": "Coupés", "VAN": "Transporter", "STATION_WAGON": "Kombis", "SEDAN": "Limousinen"}
+GROUPS = {"SUV": "SUVs", "CONVERTIBLE": "convertibles", "COUPE": "coupes", "VAN": "vans", "STATION_WAGON": "estate cars", "SEDAN": "sedans"}
 
 
 def check(offer: dict, guidelines: dict) -> dict:
     """Richtlinien-Check: deterministisch, nicht das LLM."""
     mx = guidelines.get("max_price_per_day")
     if mx and offer["price_day"] > mx:
-        return {"compliant": False, "reason": f"Über dem Budget von {mx:g} € pro Tag"}
+        return {"compliant": False, "reason": f"Over the budget of €{mx:g} per day"}
     if offer["electric"] and not guidelines.get("allow_electric", True):
-        return {"compliant": False, "reason": "E-Autos sind laut Firmenregel ausgeschlossen"}
+        return {"compliant": False, "reason": "Company rules exclude electric cars"}
     if guidelines.get("electric_only") and not offer["electric"]:
-        return {"compliant": False, "reason": "Laut Firmenregel nur E-Autos"}
+        return {"compliant": False, "reason": "Company rules allow electric cars only"}
     if offer.get("group") in guidelines.get("exclude_groups", []):
-        return {"compliant": False, "reason": f"{GROUPS.get(offer['group'], offer['group'])} sind laut Firmenregel ausgeschlossen"}
-    return {"compliant": True, "reason": "Im Budget" if mx else "Passt zu den Firmenregeln"}
+        return {"compliant": False, "reason": f"Company rules exclude {GROUPS.get(offer['group'], offer['group'])}"}
+    return {"compliant": True, "reason": "Within budget" if mx else "Fits the company rules"}
 
 
 if __name__ == "__main__":
@@ -171,6 +186,10 @@ if __name__ == "__main__":
     assert title_city("Dienstreise Paris") == "Paris" and title_city("Dienstreise Hamburg: Nordhafen Reederei") == "Hamburg"
     assert flight_route("Flug MUC-PAR") == ("München", "Paris") and flight_route("Flug LH 2072 München - Hamburg") == ("München", "Hamburg")
     assert flight_route("Flug LH 2140 München nach Stuttgart") == ("München", "Stuttgart")
+    assert flight_route("Flight LH 2140 Munich to Stuttgart") == ("München", "Stuttgart") and flight_route("Flight MUC-PAR") == ("München", "Paris")
+    assert title_city("Business trip Paris") == "Paris" and title_city("Business trip to Munich") == "München" and title_city("Trade fair all about automation") is None
+    en_flight = {**flight, "title": "Flight LH 2140 Munich to Stuttgart"}
+    assert classify(en_flight, co)["kind"] == "flight" and plan(audi, [en_flight, audi], co)["pickup_query"] == "Stuttgart Flughafen"
     paris = {"id": "p", "title": "Dienstreise Paris", "start": "2027-01-28", "end": "2027-01-31", "all_day": True, "location": None}
     hin = {"id": "h", "title": "Flug MUC-PAR", "start": "2027-01-28T08:00:00+01:00", "end": "2027-01-28T09:45:00+01:00", "location": None}
     rueck = {"id": "r", "title": "Flug PAR-MUC", "start": "2027-01-30T12:45:00+01:00", "end": "2027-01-30T15:00:00+01:00", "location": None}

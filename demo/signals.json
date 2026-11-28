@@ -3,17 +3,17 @@
     "key": "slack-thomas",
     "source": "slack",
     "demo": true,
-    "author": "Lena Hoffmann in #vertrieb-sued",
-    "title": "Nachricht in #vertrieb-sued",
-    "text": "Kurzes Update zu Siemens Healthineers in Erlangen am {dow+17}: Thomas kommt mit, wir haben zwei Musterkoffer dabei."
+    "author": "Lena Hoffmann in #sales-south",
+    "title": "Message in #sales-south",
+    "text": "Quick update on Siemens Healthineers in Erlangen on {dow+17}: Thomas is coming along, we have two sample cases with us."
   },
   {
     "key": "lh-change",
     "source": "gmail",
     "demo": true,
     "author": "Lufthansa <noreply@lufthansa.com>",
-    "title": "Flugplanänderung: LH 2140 am {date+3}",
-    "text": "Guten Tag Frau Hoffmann, für Ihren Flug LH 2140 von München nach Stuttgart am {date+3} hat sich die Flugzeit geändert. Neue Abflugzeit 07:45, neue Ankunft in Stuttgart 08:50. Ihre Sitzplatzreservierung bleibt bestehen. Buchungscode K7XQ2M.",
+    "title": "Schedule change: LH 2140 on {date+3}",
+    "text": "Dear Ms Hoffmann, the time of your flight LH 2140 from Munich to Stuttgart on {date+3} has changed. New departure 07:45, new arrival in Stuttgart 08:50. Your seat reservation stays in place. Booking code K7XQ2M.",
     "structured": {
       "@context": "http://schema.org",
       "@type": "FlightReservation",
@@ -22,7 +22,7 @@
         "@type": "Flight",
         "flightNumber": "2140",
         "airline": {"@type": "Airline", "name": "Lufthansa", "iataCode": "LH"},
-        "departureAirport": {"@type": "Airport", "name": "München", "iataCode": "MUC"},
+        "departureAirport": {"@type": "Airport", "name": "Munich", "iataCode": "MUC"},
         "departureTime": "{iso+3 07:45}",
         "arrivalAirport": {"@type": "Airport", "name": "Stuttgart", "iataCode": "STR"},
         "arrivalTime": "{iso+3 08:50}"
@@ -34,8 +34,8 @@
     "source": "gmail",
     "demo": true,
     "author": "Ringhotel Krone Friedrichshafen <reservierung@krone-fn.de>",
-    "title": "Ihre Reservierungsbestätigung, Anreise {date+13}",
-    "text": "Sehr geehrte Frau Hoffmann, vielen Dank für Ihre Buchung im Ringhotel Krone Friedrichshafen. Anreise {dow+13}, {date+13} ab 15 Uhr, Abreise {date+16} bis 11 Uhr, 3 Nächte, Einzelzimmer Business. Wir freuen uns auf Sie zur Messe.",
+    "title": "Your reservation confirmation, arrival {date+13}",
+    "text": "Dear Ms Hoffmann, thank you for booking with Ringhotel Krone Friedrichshafen. Arrival {dow+13}, {date+13} from 3 pm, departure {date+16} by 11 am, 3 nights, single room business. We look forward to welcoming you for the trade fair.",
     "structured": {
       "@context": "http://schema.org",
       "@type": "LodgingReservation",
@@ -50,8 +50,8 @@
     "source": "gmail",
     "demo": true,
     "author": "Andreas Vogt (BMW Group) <andreas.vogt@bmw.example>",
-    "title": "Agenda Werksbesichtigung Dingolfing am {date+8}",
-    "text": "Hallo Frau Hoffmann, anbei die Agenda für die Werksbesichtigung in Dingolfing am {date+8}. Wir laufen das unter dem Projekt P-2291 Linie 4. Treffpunkt ist Tor 3, bitte Sicherheitsschuhe mitbringen."
+    "title": "Agenda plant tour Dingolfing on {date+8}",
+    "text": "Hello Ms Hoffmann, attached is the agenda for the plant tour in Dingolfing on {date+8}. We are running this under project P-2291 Line 4. We meet at gate 3, please bring safety shoes."
   },
   {
     "key": "newsletter",
@@ -59,15 +59,15 @@
     "demo": true,
     "bulk": true,
     "author": "Möbelhaus Nord <news@moebel-nord.example>",
-    "title": "Black Week: bis zu 40 % auf Bürostühle",
-    "text": "Nur bis Sonntag: bis zu 40 % Rabatt auf Bürostühle und Schreibtische. Jetzt entdecken."
+    "title": "Black Week: up to 40 % off office chairs",
+    "text": "Only until Sunday: up to 40 % off office chairs and desks. Discover now."
   },
   {
     "key": "conti-invite",
     "source": "gmail",
     "demo": true,
     "author": "Julia Brandt (Continental) <julia.brandt@continental.example>",
-    "title": "Einladung: Kundentermin Continental Regensburg am {date+20}",
-    "text": "Hallo Frau Hoffmann, wie besprochen bestätige ich unseren Termin bei Continental in Regensburg am {dow+20}, {date+20} um 13 Uhr, Siemensstraße 12. Ich freue mich auf Sie."
+    "title": "Invitation: Customer meeting Continental Regensburg on {date+20}",
+    "text": "Hello Ms Hoffmann, as discussed I am confirming our meeting at Continental in Regensburg on {dow+20}, {date+20} at 1 pm, Siemensstraße 12. Looking forward to seeing you."
   }
 ]

@@ -272,10 +272,15 @@ button { font: inherit; color: inherit; }
 .widget .timeline > li:last-child { padding-bottom: 0; }
 .t-time { display: grid; align-content: start; justify-items: end; padding-top: 2px; text-align: right; font-variant-numeric: tabular-nums; line-height: 1.3; }
 .t-time b { font-size: 15px; font-weight: 700; }
-.widget .timeline > li.t-day { display: block; padding: 0 0 10px; color: var(--ink-3); font-size: 13px; font-weight: 700; }
-.widget .timeline > li.t-day + li { padding-top: 0; }
+/* Tag steht direkt über der Uhrzeit, gleiche Schrift. Punkt und Text rücken um diese Zeile nach unten, die Linie läuft ohne Lücke durch. */
+.widget .timeline > li.has-day { --pad: 20px; }
+.t-date { white-space: nowrap; }
+.timeline > li.has-day .t-rail, .timeline > li.has-day .t-main { padding-top: calc(var(--pad) + 2px); }
+.timeline > li.has-day .t-rail { padding-top: var(--pad); }
+.timeline > li:has(+ li.has-day) .t-rail::after { bottom: -16px; }
+.timeline > li.has-day:not(:first-child) .t-rail::before { content: ""; position: absolute; top: 0; height: calc(var(--pad) - 4px); left: 50%; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--line); }
 .t-rail { position: relative; display: grid; justify-items: center; align-content: start; }
-.t-rail::after { content: ""; position: absolute; top: 28px; bottom: -12px; left: 50%; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--line); }
+.t-rail::after { content: ""; position: absolute; top: calc(var(--pad, 0px) + 28px); bottom: -12px; left: 50%; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--line); }
 .timeline > li:last-child .t-rail::after { display: none; }
 .t-dot { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--black); color: var(--on-black); }
 .t-dot.is-stop { background: var(--surface); color: var(--ink); box-shadow: inset 0 0 0 2px var(--black); }
@@ -520,8 +525,7 @@ button { font: inherit; color: inherit; }
   [data-at="9"] { --at: .66; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .msg.is-live:not(.is-done) .msg-body { animation: fade .2s ease-out both !important; animation-duration: .2s !important; }
-  /* Der Ring steht still, deshalb sagt der Text sofort, dass gearbeitet wird */
+  .msg.is-live:not(.is-done) .msg-body { animation: fade .6s ease-out both !important; animation-duration: .6s !important; }
   .typing-label span:first-child { animation-delay: 0s, 7s !important; }
 }
 @keyframes fade { from { opacity: 0; } }
@@ -1292,6 +1296,8 @@ button { font: inherit; color: inherit; }
   /* Ohne Bewegung bleibt die Auskunft: die geänderte Zeile ist kurz getönt, die Preisdifferenz bleibt stehen */
   .fact.is-changed::after { animation: tint 1.8s step-end both !important; animation-duration: 1.8s !important; }
   .total-delta { animation: none !important; }
+  /* Ladeanzeigen sind Status, keine Deko: sie drehen weiter, nur ruhiger */
+  .typing, .spinner, .chat.is-busy .send::after { animation-duration: 1.4s !important; animation-iteration-count: infinite !important; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .chat-head { background: var(--ground); backdrop-filter: none; -webkit-backdrop-filter: none; }

@@ -2,16 +2,16 @@
   "company": "Brenner Maschinenbau GmbH",
   "home_city": "Ingolstadt",
   "home_branch_query": "Ingolstadt Hauptbahnhof",
-  "employee": {"id": "lena", "name": "Lena Hoffmann", "cost_center": "KST-4100 Vertrieb Süd", "approver": "Markus Brenner"},
+  "employee": {"id": "lena", "name": "Lena Hoffmann", "cost_center": "KST-4100 Sales South", "approver": "Markus Brenner"},
   "team": [
-    {"id": "lena", "name": "Lena Hoffmann", "role": "Vertrieb Süd"},
-    {"id": "tobias", "name": "Tobias Weber", "role": "Servicetechnik"},
-    {"id": "aylin", "name": "Aylin Demir", "role": "Einkauf"},
-    {"id": "jonas", "name": "Jonas Keller", "role": "Werkstudent Marketing"}
+    {"id": "lena", "name": "Lena Hoffmann", "role": "Sales South"},
+    {"id": "tobias", "name": "Tobias Weber", "role": "Field service"},
+    {"id": "aylin", "name": "Aylin Demir", "role": "Purchasing"},
+    {"id": "jonas", "name": "Jonas Keller", "role": "Working student, marketing"}
   ],
   "guidelines": {
     "max_price_per_day": 100,
     "allow_electric": true,
-    "text": "Mietwagen bis maximal 100 € pro Tag. Darüber nur mit Freigabe der Führungskraft."
+    "text": "Rental cars up to 100 € per day. Above that only with manager approval."
   }
 }

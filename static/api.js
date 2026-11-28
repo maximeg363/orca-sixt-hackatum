@@ -9,7 +9,7 @@ async function json(url, options) {
   const r = await fetch(url, { ...options, signal: AbortSignal.timeout(60000) });
   const body = await r.json().catch(() => ({}));
   if (!r.ok) {
-    const err = new Error(body.detail || `Anfrage fehlgeschlagen (${r.status})`);
+    const err = new Error(body.detail || `Request failed (${r.status})`);
     err.status = r.status;
     throw err;
   }
@@ -21,7 +21,7 @@ const post = (url, data) => json(url, { method: 'POST', headers: { 'Content-Type
 export async function loadEvents() {
   const r = await fetch('/api/events');
   if (r.status === 401) return { connected: false };
-  if (!r.ok) throw new Error(`Termine konnten nicht geladen werden (${r.status})`);
+  if (!r.ok) throw new Error(`Could not load calendar (${r.status})`);
   const { source, events } = await r.json();
   return { connected: true, source, events };
 }

@@ -4,14 +4,14 @@ import { loadCases, loadCase, createCase, deleteCase, devVersion, loadConnectors
   loadRules, addRule, addRuleText, deleteRule, uploadRulesPdf } from './api.js';
 
 const $ = (id) => document.getElementById(id);
-const fmtDay = new Intl.DateTimeFormat('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
-const fmtShort = new Intl.DateTimeFormat('de-DE', { weekday: 'short', day: 'numeric', month: 'short' });
-const fmtDow = new Intl.DateTimeFormat('de-DE', { weekday: 'short' });
-const fmtTime = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
-const eur = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' });
+const fmtDay = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+const fmtShort = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+const fmtDow = new Intl.DateTimeFormat('en-GB', { weekday: 'short' });
+const fmtTime = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
+const eur = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'EUR' });
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const date = (s) => new Date(s.length === 10 ? `${s}T00:00:00` : s);
-const when = (s) => `${fmtShort.format(date(s))}, ${fmtTime.format(date(s))} Uhr`;
+const when = (s) => `${fmtShort.format(date(s))}, ${fmtTime.format(date(s))}`;
 const city = (loc) => (loc || '').split(',').pop().replace(/\d{5}/, '').trim() || loc || '';
 const act = (action, label) => `data-act="${esc(JSON.stringify(action))}" data-label="${esc(label)}"`;
 const rich = (t) => esc(t).split(/\n{2,}/).map((p) => `<p>${p.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '<br>')}</p>`).join('');
@@ -37,7 +37,7 @@ const I = {
 };
 const stationIcon = (type) => (type === 'airport' ? I.plane(15) : type === 'train_station' ? I.train(15) : I.car(15));
 const errorText = {
-  setup: 'Google ist noch nicht eingerichtet: GOOGLE_CLIENT_ID und GOOGLE_CLIENT_SECRET fehlen in der .env. Anleitung im README, danach den Server neu starten.',
+  setup: 'Google is not set up yet: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are missing from .env. See the README, then restart the server.',
 };
 
 const state = {
@@ -75,9 +75,9 @@ const fx = {
     const b = now.split(/(\d+)/);
     // Gleicher Aufbau (gleiche Wörter, gleich viele Zahlen): jede Zahl für sich, rechtsbündig. Sonst nur, wenn sich allein Ziffern geändert haben.
     const same = a.length === b.length && b.every((t, i) => i % 2 || t === a[i]);
-    const bare = (s) => s.replace(/[\d.]/g, '');
+    const bare = (s) => s.replace(/[\d.,]/g, '');
     if (!same && bare(was) !== bare(now)) return;
-    const amount = (s) => parseFloat(s.replace(/\./g, '').replace(',', '.').replace(/[^\d.-]/g, ''));
+    const amount = (s) => parseFloat(s.replace(/,/g, '').replace(/[^\d.-]/g, '')); // en-GB: Komma trennt Tausender
     const dir = amount(now) < amount(was) ? -1 : 1; // mehr rollt nach oben, weniger nach unten
     const cells = [];
     const frag = document.createDocumentFragment();
@@ -250,7 +250,7 @@ const fx = {
 
 // ---------- Schiene: Fahrten ----------
 
-const fmtMonth = new Intl.DateTimeFormat('de-DE', { month: 'short' });
+const fmtMonth = new Intl.DateTimeFormat('en-GB', { month: 'short' });
 const SPIN = '<span class="spinner" aria-hidden="true"></span>';
 const rail = { html: '', shown: null }; // zuletzt gezeichnete Liste und zuletzt in Sicht gerollte Fahrt
 // Entscheidungs-Stapel (Logik weiter unten): offene Grundfragen aller Fahrten, je eine Karte in der Mitte anstelle des Chats.
@@ -259,20 +259,20 @@ const stack = { open: false, data: null, items: [], done: 0, sending: 0, queue: 
 // Statuszeile einer Fahrt: immer Zeichen plus Text, rechts der Preis.
 function caseLine(c) {
   const price = c.price_total != null ? `<span class="case-price">${eur.format(c.price_total)}</span>` : '';
-  if (c.done) return c.alert ? `<span class="tag tag-alert"><i></i>Beleg liegt bereit</span>${price}` : `<span class="tag tag-closed">${RECEIPT}Zurück, Beleg im Chat</span>${price}`; // Auto zurück, Buchungsbeleg im Chat (keine Abrechnung: die kommt von SIXT)
-  if (c.updates?.action) return `<span class="tag tag-alert"><i></i>Neue Info</span>${price}`; // Quelle hat etwas gemeldet, das eine Entscheidung braucht
-  if (c.alert) return `<span class="tag tag-alert"><i></i>Neue Meldung</span>${price}`; // Orca hat sich von selbst gemeldet
-  if (c.updates?.unseen && c.id !== state.selected) return `<span class="tag tag-info"><i></i>Neue Info</span>${price}`; // schon übernommen, nur noch nicht gesehen
-  if (c.status === 'draft') return '<span class="tag tag-ask"><i></i>Im Chat klären</span>';
-  if (c.status === 'preparing') return `<span class="tag tag-prep">${SPIN}Vorschlag wird gebaut</span>`;
-  if (c.status === 'error') return `<span class="tag tag-no">${I.x(13)}Kein Angebot</span>`;
-  if (c.status === 'pending') return `<span class="tag tag-wait">${SPIN}Freigabe läuft</span>${price}`;
-  if (c.status === 'approved') return `<span class="tag tag-done">${I.check(13, 3)}Reserviert</span>${price}`;
-  if (c.status === 'declined') return `<span class="tag tag-no">${I.x(13)}Abgelehnt</span>${price}`;
-  if (c.open_questions) return `<span class="tag tag-ask"><i></i>${c.open_questions === 1 ? 'Eine Frage offen' : `${c.open_questions} Fragen offen`}</span>${price}`;
-  if (stackReady(c)) return `<span class="tag tag-ready${stackFresh(c.id) ? ' is-new' : ''}" title="${esc(c.car)}">${I.check(13, 3)}Fertig</span>${price}`; // im Stapel geklärt
+  if (c.done) return c.alert ? `<span class="tag tag-alert"><i></i>Receipt ready</span>${price}` : `<span class="tag tag-closed">${RECEIPT}Returned, receipt in chat</span>${price}`; // Auto zurück, Buchungsbeleg im Chat (keine Abrechnung: die kommt von SIXT)
+  if (c.updates?.action) return `<span class="tag tag-alert"><i></i>New info</span>${price}`; // Quelle hat etwas gemeldet, das eine Entscheidung braucht
+  if (c.alert) return `<span class="tag tag-alert"><i></i>New update</span>${price}`; // Orca hat sich von selbst gemeldet
+  if (c.updates?.unseen && c.id !== state.selected) return `<span class="tag tag-info"><i></i>New info</span>${price}`; // schon übernommen, nur noch nicht gesehen
+  if (c.status === 'draft') return '<span class="tag tag-ask"><i></i>Sort out in chat</span>';
+  if (c.status === 'preparing') return `<span class="tag tag-prep">${SPIN}Building proposal</span>`;
+  if (c.status === 'error') return `<span class="tag tag-no">${I.x(13)}No offer</span>`;
+  if (c.status === 'pending') return `<span class="tag tag-wait">${SPIN}Awaiting approval</span>${price}`;
+  if (c.status === 'approved') return `<span class="tag tag-done">${I.check(13, 3)}Reserved</span>${price}`;
+  if (c.status === 'declined') return `<span class="tag tag-no">${I.x(13)}Declined</span>${price}`;
+  if (c.open_questions) return `<span class="tag tag-ask"><i></i>${c.open_questions === 1 ? '1 open question' : `${c.open_questions} open questions`}</span>${price}`;
+  if (stackReady(c)) return `<span class="tag tag-ready${stackFresh(c.id) ? ' is-new' : ''}" title="${esc(c.car)}">${I.check(13, 3)}Done</span>${price}`; // im Stapel geklärt
   // Vorschlag steht und nichts ist offen: die Liste nennt den nächsten Schritt, das Auto steht rechts in der Buchung (und hier im Tooltip).
-  if (c.status === 'open' && c.car) return `<span class="tag tag-ready" title="${esc(c.car)}">${I.check(13, 3)}Bereit zum Buchen</span>${price}`;
+  if (c.status === 'open' && c.car) return `<span class="tag tag-ready" title="${esc(c.car)}">${I.check(13, 3)}Ready to book</span>${price}`;
   return `<span class="case-car">${I.car(14)}<span>${esc(c.car || '')}</span></span>${price}`;
 }
 
@@ -281,17 +281,17 @@ const TRASH = svg('<path d="M4.500 7h15M10 11v6M14 11v6M6.500 7l.800 11.200A2 2 
 
 function caseRow(c) {
   const d = date(c.start);
-  const head = c.status === 'draft' ? `<span class="case-date case-new">${svg('<path d="M12 5v14M5 12h14"/>', 20, 2.6)}<span class="case-month">Neu</span></span>` : `<span class="case-date"><span class="case-dow">${esc(fmtDow.format(d).replace('.', ''))}</span><span class="case-day num">${d.getDate()}</span><span class="case-month">${esc(fmtMonth.format(d).replace('.', ''))}</span></span>`;
-  const del = `<button type="button" class="case-del" data-del="${esc(c.id)}" aria-label="Eintrag löschen: ${esc(c.title)}" title="Aus Orca löschen, dein Kalender bleibt unverändert">${TRASH}<span>Löschen</span></button>`;
+  const head = c.status === 'draft' ? `<span class="case-date case-new">${svg('<path d="M12 5v14M5 12h14"/>', 20, 2.6)}<span class="case-month">New</span></span>` : `<span class="case-date"><span class="case-dow">${esc(fmtDow.format(d).replace('.', ''))}</span><span class="case-day num">${d.getDate()}</span><span class="case-month">${esc(fmtMonth.format(d).replace('.', ''))}</span></span>`;
+  const del = `<button type="button" class="case-del" data-del="${esc(c.id)}" aria-label="Delete entry: ${esc(c.title)}" title="Remove from Orca, your calendar stays unchanged">${TRASH}<span>Delete</span></button>`;
   if (c.status === 'linked') {
-    return `<div class="case-item"><div class="case case-linked">${head}<span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place">Läuft über die Fahrt davor</span></span></div>${del}</div>`;
+    return `<div class="case-item"><div class="case case-linked">${head}<span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place">Covered by the trip before</span></span></div>${del}</div>`;
   }
   // Termine, die über diese Fahrt mitlaufen (zweiter Termin am Tag, durchgemietet), haben keinen eigenen Eintrag: ihr Ort steht als weiteres Ziel in der Ortszeile.
   const also = state.cases.filter((x) => x.status === 'linked' && x.linked_to === c.id);
-  const place = c.status === 'draft' ? 'Ohne Kalendertermin' : [city(c.location), ...also.map((x) => city(x.location))].filter(Boolean).join(', dann ');
+  const place = c.status === 'draft' ? 'No calendar event' : [city(c.location), ...also.map((x) => city(x.location))].filter(Boolean).join(', then ');
   return `<div class="case-item"><button type="button" class="case" data-id="${esc(c.id)}">
     ${head}
-    <span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place"${also.length ? ` title="${esc(`Mit: ${also.map((x) => x.title).join(', ')}`)}"` : ''}>${esc(place)}</span><span class="case-line">${caseLine(c)}</span></span>
+    <span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place"${also.length ? ` title="${esc(`With: ${also.map((x) => x.title).join(', ')}`)}"` : ''}>${esc(place)}</span><span class="case-line">${caseLine(c)}</span></span>
   </button>${del}</div>`;
 }
 
@@ -302,8 +302,8 @@ function renderRail() {
   const ids = new Set(state.cases.map((c) => c.id));
   const rows = state.cases.filter((c) => c.status !== 'linked' || !ids.has(c.linked_to));
   const n = state.cases.filter((c) => c.status !== 'linked').length;
-  fx.say($('count'), n === 1 ? '1 anstehend' : `${n} anstehend`);
-  const html = rows.length ? rows.map(caseRow).join('') : '<p class="rail-loading">In den nächsten zwölf Wochen steht kein Auswärtstermin an.</p>';
+  fx.say($('count'), n === 1 ? '1 upcoming' : `${n} upcoming`);
+  const html = rows.length ? rows.map(caseRow).join('') : '<p class="rail-loading">No off-site meetings in the next twelve weeks.</p>';
   if (html !== rail.html) {
     const focus = list.contains(document.activeElement) ? document.activeElement.dataset.id : null;
     fx.railWas = { was: fx.railBefore(list), first: !rail.html };
@@ -332,22 +332,22 @@ const AVATAR = '<img class="avatar" src="/static/orca.svg" alt="" width="32" hei
 const agentMsg = (body, cls = '', mid = '') => `<div class="msg msg-agent ${cls}"${mid ? ` data-mid="${esc(mid)}"` : ''}>${AVATAR}<div class="msg-body">${body}</div></div>`;
 // Wartezustand: drei Punkte, daneben der aktuelle Schritt aus dem Live-Protokoll, darüber die erledigten (siehe watchActivity).
 // Vorschlag wird gebaut (status preparing): dasselbe Protokoll wie beim Warten auf eine Antwort, die Schritte kommen aus loadActivity (watchBuild).
-const BUILDING = '<div class="live" role="status" aria-label="Orca baut deinen Vorschlag"><ol class="live-done"></ol><div class="live-now"><span class="typing" aria-hidden="true"></span><span class="live-text"><span class="live-step">Ich baue deinen Vorschlag</span></span></div></div>';
-const TYPING = '<div class="msg-text say" aria-live="off" hidden></div><div class="live" role="status" aria-label="Orca arbeitet"><ol class="live-done"></ol><div class="live-now"><span class="typing" aria-hidden="true"></span><span class="live-text"><span class="typing-label"><span>Orca arbeitet daran</span><span>Dauert noch einen Moment</span></span></span></div></div>';
+const BUILDING = '<div class="live" role="status" aria-label="Orca is building your proposal"><ol class="live-done"></ol><div class="live-now"><span class="typing" aria-hidden="true"></span><span class="live-text"><span class="live-step">Building your proposal</span></span></div></div>';
+const TYPING = '<div class="msg-text say" aria-live="off" hidden></div><div class="live" role="status" aria-label="Orca is working"><ol class="live-done"></ol><div class="live-now"><span class="typing" aria-hidden="true"></span><span class="live-text"><span class="typing-label"><span>Orca is on it</span><span>Just a moment</span></span></span></div></div>';
 const chevron = { left: svg('<path d="m15 5-7 7 7 7"/>', 18, 2.4), right: svg('<path d="m9 5 7 7-7 7"/>', 18, 2.4), down: svg('<path d="m5 9 7 7 7-7"/>', 18, 2.4) };
-const deltaText = (delta) => (Math.abs(delta) < 0.005 ? 'gleicher Preis' : `${delta > 0 ? '+' : '−'}${eur.format(Math.abs(delta))}`);
-const PICKED = `${I.check(13, 3)}Gewählt`;
+const deltaText = (delta) => (Math.abs(delta) < 0.005 ? 'same price' : `${delta > 0 ? '+' : '−'}${eur.format(Math.abs(delta))}`);
+const PICKED = `${I.check(13, 3)}Selected`;
 
 // Fahrzeugkarte im SIXT-Stil: Name in Versalien oben, Auto auf der dunklen Bühne, Preis unten.
 function offerCard(o, currentId, allElectric = false) {
   const on = o.id === currentId;
   // "Elektro" nur, wenn es etwas unterscheidet: Sind alle Autos der Auswahl elektrisch, sagt es schon der Titel.
-  const flags = [o.electric && !allElectric && '<span class="flag flag-ev">Elektro</span>', !o.compliant && '<span class="flag flag-over">Über Budget</span>'].filter(Boolean).join('');
-  const spec = [o.passengers && `${o.passengers} Sitze`, o.transmission].filter(Boolean).join(' · ');
-  return `<button type="button" class="offer" aria-pressed="${on}" data-offer="${esc(o.id)}" data-total="${Number(o.price_total) || 0}" ${act({ type: 'select_offer', offer_id: o.id }, `${o.title} nehmen`)}>
+  const flags = [o.electric && !allElectric && '<span class="flag flag-ev">Electric</span>', !o.compliant && '<span class="flag flag-over">Over budget</span>'].filter(Boolean).join('');
+  const spec = [o.passengers && `${o.passengers} seats`, o.transmission].filter(Boolean).join(' · ');
+  return `<button type="button" class="offer" aria-pressed="${on}" data-offer="${esc(o.id)}" data-total="${Number(o.price_total) || 0}" ${act({ type: 'select_offer', offer_id: o.id }, `Take ${o.title}`)}>
     <span class="offer-head"><span class="offer-name">${esc(o.title)}</span><span class="offer-spec">${esc(spec)}</span>${flags ? `<span class="offer-flag">${flags}</span>` : ''}</span>
     <span class="offer-stage${o.image ? '' : ' is-noimg'}">${o.image ? `<img src="${esc(o.image)}" alt="" decoding="async">` : I.car(44)}</span>
-    <span class="offer-foot"><span class="offer-price"><b>${eur.format(o.price_day)}</b><small>pro Tag</small></span><span class="offer-delta">${on ? PICKED : esc(deltaText(o.delta))}</span></span>
+    <span class="offer-foot"><span class="offer-price"><b>${eur.format(o.price_day)}</b><small>per day</small></span><span class="offer-delta">${on ? PICKED : esc(deltaText(o.delta))}</span></span>
   </button>`;
 }
 
@@ -359,7 +359,7 @@ function timeline(items) {
     const day = m ? m[1] : '';
     const showDay = day && day !== lastDay;
     lastDay = day || lastDay;
-    return `${showDay ? `<li class="t-day">${esc(day)}</li>` : ''}<li><span class="t-time"><b>${esc(m ? m[2] : s.time)}</b></span><span class="t-rail"><span class="t-dot ${s.cls || ''}">${s.icon || ''}</span></span><span class="t-main"><span class="t-label">${esc(s.label)}</span>${s.sub ? `<span class="t-sub">${esc(s.sub)}</span>` : ''}</span></li>`;
+    return `<li${showDay ? ' class="has-day"' : ''}><span class="t-time">${showDay ? `<b class="t-date">${esc(day)}</b>` : ''}<b>${esc(m ? m[2] : s.time)}</b></span><span class="t-rail"><span class="t-dot ${s.cls || ''}">${s.icon || ''}</span></span><span class="t-main"><span class="t-label">${esc(s.label)}</span>${s.sub ? `<span class="t-sub">${esc(s.sub)}</span>` : ''}</span></li>`;
   }).join('')}</ol>`;
 }
 
@@ -377,13 +377,13 @@ function routeSvg(w) {
     const t = Math.min(1, Math.max(0, s.km / total));
     const at = Math.min(9, Math.max(1, Math.round(t * 10)));
     return `<svg x="${pct(t)}" y="${y(t).toFixed(1)}"><g class="route-stop" data-at="${at}"><circle r="13"/><path d="M1.500-7.500-4.500 1.500h4l-1 6 6-9h-4Z"/></g></svg>
-      <g class="route-label" data-at="${at}"><text class="route-near" x="${pct(t)}" y="104" text-anchor="middle">${esc(s.near)}</text>${dense ? '' : `<text x="${pct(t)}" y="122" text-anchor="middle">km ${s.km}<tspan class="route-min"> · ${s.minutes} Min</tspan></text>`}</g>`;
+      <g class="route-label" data-at="${at}"><text class="route-near" x="${pct(t)}" y="104" text-anchor="middle">${esc(s.near)}</text>${dense ? '' : `<text x="${pct(t)}" y="122" text-anchor="middle">km ${s.km}<tspan class="route-min"> · ${s.minutes} min</tspan></text>`}</g>`;
   }).join('');
-  const label = `Strecke von ${w.from} nach ${w.to}, ${w.distance_km} Kilometer, ${w.stops.length === 1 ? 'ein Ladestopp' : `${w.stops.length} Ladestopps`}`;
+  const label = `Route from ${w.from} to ${w.to}, ${w.distance_km} kilometers, ${w.stops.length === 1 ? 'one charging stop' : `${w.stops.length} charging stops`}`;
   return `<div class="route">${line('route-track')}${line('route-ink')}
     <svg class="route-marks" role="img" aria-label="${esc(label)}">
-      <text class="route-place" x="0" y="14" dx="-7">${esc(w.from)}</text><text x="0" y="33" dx="-7">Start, voll geladen</text>
-      <text class="route-place" x="100%" y="14" dx="7" text-anchor="end">${esc(w.to)}</text><text x="100%" y="33" dx="7" text-anchor="end">Ziel nach ${w.distance_km} km</text>
+      <text class="route-place" x="0" y="14" dx="-7">${esc(w.from)}</text><text x="0" y="33" dx="-7">Start, fully charged</text>
+      <text class="route-place" x="100%" y="14" dx="7" text-anchor="end">${esc(w.to)}</text><text x="100%" y="33" dx="7" text-anchor="end">Arrive after ${w.distance_km} km</text>
       <svg x="0" y="${y(0).toFixed(1)}"><circle class="route-start" r="7"/></svg>
       ${stops}
       <svg x="100%" y="${y(1).toFixed(1)}"><g class="route-end"><circle class="route-ping" r="7"/><circle r="6.500"/></g></svg>
@@ -397,13 +397,13 @@ function kmCheck(w) {
   const incl = base.included_km;
   const over = Math.max(0, w.trip_km - incl);
   const part = Math.round((Math.min(w.trip_km, incl) / Math.max(w.trip_km, incl, 1)) * 1000) / 10;
-  const label = over ? `${incl} Kilometer inklusive, Strecke rund ${w.trip_km} Kilometer, ${over} Kilometer darüber` : `Strecke rund ${w.trip_km} Kilometer, ${incl} Kilometer inklusive`;
+  const label = over ? `${incl} kilometers included, route about ${w.trip_km} kilometers, ${over} kilometers over` : `Route about ${w.trip_km} kilometers, ${incl} kilometers included`;
   return `<div class="kmc${over ? ' is-over' : ''}">
-      <div class="verdict">${esc(w.verdict || `Strecke rund ${w.trip_km} km`)}</div>
+      <div class="verdict">${esc(w.verdict || `Route about ${w.trip_km} km`)}</div>
       <svg class="kmc-bar" viewBox="0 0 100 10" preserveAspectRatio="none" role="img" aria-label="${esc(label)}"><rect class="kmc-in" width="${part}" height="10"/>${over ? `<rect class="kmc-over" x="${part}" width="${100 - part}" height="10"/>` : ''}</svg>
       <div class="kmc-legend">${over
-    ? `<span><i class="kmc-dot"></i><b>${incl} km</b> inklusive</span><span><i class="kmc-dot is-over"></i><b>${over} km</b> darüber, Strecke rund ${w.trip_km} km</span>`
-    : `<span><i class="kmc-dot"></i><b>Rund ${w.trip_km} km</b> Strecke</span><span><i class="kmc-dot is-free"></i><b>${incl - w.trip_km} km</b> Reserve</span>`}</div>
+    ? `<span><i class="kmc-dot"></i><b>${incl} km</b> included</span><span><i class="kmc-dot is-over"></i><b>${over} km</b> over, route about ${w.trip_km} km</span>`
+    : `<span><i class="kmc-dot"></i><b>About ${w.trip_km} km</b> route</span><span><i class="kmc-dot is-free"></i><b>${incl - w.trip_km} km</b> to spare</span>`}</div>
     </div>`;
 }
 
@@ -514,7 +514,7 @@ function mapSvg(m, o = {}) {
   let bottom = MAP.edge;
   let S = 1;
   for (let i = 0; i < 5; i += 1) {
-    S = Math.min(iw / Math.max(box.x1 - box.x0, 1e-9), (Hd - top - bottom) / Math.max(box.y1 - box.y0, 1e-9), 256 * 2 ** 11);
+    S = Math.min(iw / Math.max(box.x1 - box.x0, 1e-9), (Hd - top - bottom) / Math.max(box.y1 - box.y0, 1e-9), 256 * 2 ** 14);
     top = Math.max(MAP.edge, MAP.tag - (Math.min(...markY) - box.y0) * S);
     bottom = Math.max(MAP.edge, MAP.tag - (box.y1 - Math.max(...markY)) * S);
   }
@@ -525,7 +525,7 @@ function mapSvg(m, o = {}) {
   const Y = (lat) => wy(lat) * S - oy;
   // Kacheln: die Zoomstufe, bei der ein Kachelpixel etwa ein Gerätepixel trifft. So bleibt die Karte auf Retina und auf dem Beamer scharf.
   // Höchstens Stufe 10: Darüber zeichnet OpenStreetMap Gipfelzeichen und Straßen mit dunklem Rand, die der Filter nicht sauber trennt.
-  const z = Math.max(3, Math.min(10, Math.round(Math.log2(S / 256) + Math.log2(Math.min(2, window.devicePixelRatio || 1)))));
+  const z = Math.max(3, Math.min(14, Math.round(Math.log2(S / 256) + Math.log2(Math.min(2, window.devicePixelRatio || 1)))));
   const ts = S / 2 ** z;
   let tiles = '';
   for (let tx = Math.max(0, Math.floor(ox / ts)); tx <= Math.min(2 ** z - 1, Math.floor((ox + Wd) / ts)); tx += 1) {
@@ -548,7 +548,7 @@ function mapSvg(m, o = {}) {
   // Marker: Start (Haus), Termine (Nadel), Ladestopps (Blitz). Dieselben Zeichen wie in der Zeitleiste darunter.
   const marks = [
     ...m.points.map((p, i) => ({ kind: p.kind === 'pickup' ? 'a' : 'b', x: X(p.lon), y: Y(p.lat), r: 11, name: p.label, extra: p.time || '', when: i === 0 ? '' : i === 1 ? ' is-end' : ' is-late' })),
-    ...(m.stops || []).map((s) => ({ kind: 'c', x: X(s.lon), y: Y(s.lat), r: 10, name: s.label || (s.near_km <= 25 ? `Laden bei ${s.near}` : 'Laden'), extra: `${s.minutes} min`, at: Math.min(9, Math.max(1, Math.round(s.at * 10))) })),
+    ...(m.stops || []).map((s) => ({ kind: 'c', x: X(s.lon), y: Y(s.lat), r: 10, name: s.label || (s.near_km <= 25 ? `Charge near ${s.near}` : 'Charge'), extra: `${s.minutes} min`, at: Math.min(9, Math.max(1, Math.round(s.at * 10))) })),
   ];
   // Pillen: erste Lage für die übliche Breite, orca-map setzt sie für die echte Breite neu (mapPlace).
   const samples = []; // die Route als Punkte in gleichem Abstand (4 Einheiten), damit jedes Stück Strecke gleich viel zählt
@@ -572,7 +572,7 @@ function mapSvg(m, o = {}) {
   const geo = `viewBox="0 0 ${Wd} ${Hd}" preserveAspectRatio="xMidYMid slice" aria-hidden="true"`;
   const figs = (o.figs || []).map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join('');
   return `<orca-map class="w-map${m.real ? '' : ' is-guess'}${legs.length ? ' is-loop' : ''}">${o.head || ''}
-    <div class="map-view" role="img" aria-label="${esc(o.label || `Karte der Strecke ${m.points.map((p) => p.label).join(' nach ')}`)}">
+    <div class="map-view" role="img" aria-label="${esc(o.label || `Map of the route ${m.points.map((p) => p.label).join(' to ')}`)}">
       <svg class="map-tiles" ${geo}>${MAP.tone()}<g filter="url(#map-tone)">${tiles}</g></svg>
       <svg class="map-geo" ${geo}>${more}${line('is-shadow')}${line('is-glow')}${line('is-ink')}</svg>
       <svg class="map-live" ${geo}>${dot}</svg>
@@ -692,28 +692,28 @@ const W = {
     const many = m?.legs?.length > 0;
     // Kennzahlen auf der Kartenbühne: Strecke, Fahrzeit, ganze Fahrt. Ohne echte Route nur die geschätzte Strecke.
     const ch = m?.charge;
-    const chargeFig = ch?.stops ? ['Laden unterwegs', mapDur(ch.minutes)] : null;
+    const chargeFig = ch?.stops ? ['Charging en route', mapDur(ch.minutes)] : null;
     // Weniger ist mehr: einfache Strecke, Fahrzeit und, nur wenn nötig, die Ladezeit. Hin und zurück steht rechts in der Buchung (booking.trip_km).
     // Bei mehreren Zielen zeigt die Karte die ganze Fahrt: map.total_km ist dieselbe Zahl wie booking.trip_km.
     // Mehrere Ziele: Kilometer und Fahrzeit meinen beide die ganze Runde (Hinweg plus alle Abschnitte), sonst beide die einfache Strecke.
     const mins = !many ? m?.minutes : m.minutes && m.legs.every((g) => g.minutes) ? m.minutes + m.legs.reduce((sum, g) => sum + g.minutes, 0) : null;
     const figs = !m ? [] : m.real
-      ? [[many ? 'Ganze Fahrt' : 'Einfache Strecke', km(many ? m.total_km : m.km)], mins && ['Fahrzeit', mapDur(mins)], chargeFig].filter(Boolean)
-      : [['Einfache Strecke, geschätzt', km(w.distance_km ?? m.km ?? '')], chargeFig].filter(Boolean);
-    const label = m ? `Karte der Fahrt: ${m.points.map((p) => p.label).join(', ')}${m.km ? `. ${m.km} Kilometer einfache Strecke` : ''}` : '';
-    const note = (w.note ? `${w.note} ` : '') + (!m ? (w.distance_km ? 'Strecke geschätzt.' : '')
-      : (m.real ? '' : 'Strecke: Schätzung über die Luftlinie.') + (ch?.stops ? ' Ladestopps geschätzt.' : '')).trim();
-    return `<div class="widget w-trip" role="group" aria-label="Tagesablauf">${m ? mapSvg(m, { label, figs }) : ''}${timeline(w.stops.map((s) => ({ time: s.time, label: s.label, sub: s.sub, cls: s.kind === 'meeting' ? 'is-stop' : s.kind === 'charge' ? 'is-charge' : '', icon: s.kind === 'pickup' ? I.home(13) : s.kind === 'return' ? I.back(13) : s.kind === 'charge' ? I.bolt(13) : I.pin(13) })))}${note ? `<p class="w-note">${esc(note)}</p>` : ''}</div>`;
+      ? [[many ? 'Whole trip' : 'One way', km(many ? m.total_km : m.km)], mins && ['Drive time', mapDur(mins)], chargeFig].filter(Boolean)
+      : [['One way, estimated', km(w.distance_km ?? m.km ?? '')], chargeFig].filter(Boolean);
+    const label = m ? `Trip map: ${m.points.map((p) => p.label).join(', ')}${m.km ? `. ${m.km} kilometers one way` : ''}` : '';
+    const note = (w.note ? `${w.note} ` : '') + (!m ? (w.distance_km ? 'Distance estimated.' : '')
+      : (m.real ? '' : 'Distance: straight-line estimate.') + (ch?.stops ? ' Charging stops estimated.' : '')).trim();
+    return `<div class="widget w-trip" role="group" aria-label="Day plan">${m ? mapSvg(m, { label, figs }) : ''}${timeline(w.stops.map((s) => ({ time: s.time, label: s.label, sub: s.sub, cls: s.kind === 'meeting' ? 'is-stop' : s.kind === 'charge' ? 'is-charge' : '', icon: s.kind === 'pickup' ? I.home(13) : s.kind === 'return' ? I.back(13) : s.kind === 'charge' ? I.bolt(13) : I.pin(13) })))}${note ? `<p class="w-note">${esc(note)}</p>` : ''}</div>`;
   },
   offers: (w, d) => {
-    const n = w.offers.length === 1 ? 'Ein Auto' : `${w.offers.length} Autos`;
+    const n = w.offers.length === 1 ? '1 car' : `${w.offers.length} cars`;
     const allElectric = w.offers.length > 1 && w.offers.every((o) => o.electric);
     return `<div class="w-offers" role="group" aria-label="${esc(w.title)}">
       <div class="w-head"><span class="w-title">${esc(w.title)}</span><span class="w-meta">${n}</span><span class="car-navs">
-        <button type="button" class="car-nav car-prev" data-scroll="-1" tabindex="-1" aria-label="Vorherige Autos">${chevron.left}</button>
-        <button type="button" class="car-nav car-next" data-scroll="1" tabindex="-1" aria-label="Weitere Autos">${chevron.right}</button></span></div>
+        <button type="button" class="car-nav car-prev" data-scroll="-1" tabindex="-1" aria-label="Previous cars">${chevron.left}</button>
+        <button type="button" class="car-nav car-next" data-scroll="1" tabindex="-1" aria-label="More cars">${chevron.right}</button></span></div>
       <div class="carousel"><div class="offer-row">${w.offers.map((o) => offerCard(o, d.booking?.offer?.id, allElectric)).join('')}</div></div>
-      <p class="w-fold">${I.car(15)}${esc(w.title)}: ${n} gezeigt</p>
+      <p class="w-fold">${I.car(15)}${esc(w.title)}: ${n} shown</p>
     </div>`;
   },
   ev: (w) => {
@@ -721,53 +721,53 @@ const W = {
     // Mit Karte: Urteil, echte Strecke mit den Ladestopps und die Kennzahlen stehen zusammen auf der Kartenbühne.
     if (w.map) {
       const n = w.stops.length;
-      const figs = [['Strecke', `${w.map.km}<small>km</small>`], [n ? 'Fahrzeit mit Laden' : 'Fahrzeit', mapDur(w.drive_min)], n ? ['Ladestopps', `${n}<small>${n === 1 ? 'Stopp' : 'Stopps'}</small>`] : ['Akku am Ziel', `${w.arrive_pct}<small>%</small>`], ['Reichweite', `${w.range_km}<small>km</small>`]];
-      const label = `Karte der Strecke von ${w.from} nach ${w.to}, ${w.map.km} Kilometer, ${n === 1 ? 'ein Ladestopp' : `${n} Ladestopps`}`;
-      const src = w.map.real ? '' : 'Strecke: Schätzung über die Luftlinie.';
-      return `<div class="widget w-ev" role="group" aria-label="Elektrisch auf dieser Strecke">
+      const figs = [['Distance', `${w.map.km}<small>km</small>`], [n ? 'Drive time incl. charging' : 'Drive time', mapDur(w.drive_min)], n ? ['Charging stops', `${n}<small>${n === 1 ? 'stop' : 'stops'}</small>`] : ['Battery on arrival', `${w.arrive_pct}<small>%</small>`], ['Range', `${w.range_km}<small>km</small>`]];
+      const label = `Map of the route from ${w.from} to ${w.to}, ${w.map.km} kilometers, ${n === 1 ? 'one charging stop' : `${n} charging stops`}`;
+      const src = w.map.real ? '' : 'Distance: straight-line estimate.';
+      return `<div class="widget w-ev" role="group" aria-label="Electric on this route">
       ${mapSvg(w.map, { label, figs })}
-      <p class="w-note">Schätzung für ${esc(w.car)}. Reichweite geschätzt (Winter, Autobahn), Ladesäulen aus OpenStreetMap, Belegung nicht live. ${src}</p>
+      <p class="w-note">Estimate for ${esc(w.car)}. Range estimated (winter, motorway), chargers from OpenStreetMap, availability not live. ${src}</p>
     </div>`;
     }
-    return `<div class="widget w-ev" role="group" aria-label="Elektrisch auf dieser Strecke">
+    return `<div class="widget w-ev" role="group" aria-label="Electric on this route">
       ${routeSvg(w)}
-      <dl class="stats">${stat('Strecke', `${w.distance_km}<small>km</small>`)}${stat('Reichweite', `${w.range_km}<small>km</small>`)}${stat('Ladestopps', w.stops.length)}${stat('Fahrzeit', `${Math.floor(w.drive_min / 60)}<small>h</small>${String(w.drive_min % 60).padStart(2, '0')}<small>min</small>`)}</dl>
-      <p class="w-note">Schätzung für ${esc(w.car)}. Reichweite geschätzt (Winter, Autobahn), Ladesäulen aus OpenStreetMap, Belegung nicht live.</p>
+      <dl class="stats">${stat('Distance', `${w.distance_km}<small>km</small>`)}${stat('Range', `${w.range_km}<small>km</small>`)}${stat('Charging stops', w.stops.length)}${stat('Drive time', `${Math.floor(w.drive_min / 60)}<small>h</small>${String(w.drive_min % 60).padStart(2, '0')}<small>min</small>`)}</dl>
+      <p class="w-note">Estimate for ${esc(w.car)}. Range estimated (winter, motorway), chargers from OpenStreetMap, availability not live.</p>
     </div>`;
   },
-  stations: (w) => `<div class="widget" role="group" aria-label="Station wählen"><div class="rows">${w.stations.map((s) => `<button type="button" class="row" aria-pressed="${s.id === w.selected}" data-station="${esc(s.id)}" ${act({ type: 'set_station', station_id: s.id }, `Station ${s.title}`)}><span class="row-ico">${stationIcon(s.type)}</span><span class="row-main"><span class="row-title">${esc(s.title)}</span><span class="row-sub">${esc(s.hours_text)}</span></span><span class="row-end"></span><span class="row-pick">${I.check(13, 3)}</span></button>`).join('')}</div></div>`,
-  protection: (w) => `<div class="widget" role="group" aria-label="Schutz wählen"><div class="rows">${w.options.map((p) => {
-    const level = p.stars != null ? `<span class="level" role="img" aria-label="Stufe ${p.stars} von 3">${[1, 2, 3].map((n) => `<i${n <= p.stars ? ' class="on"' : ''}></i>`).join('')}</span>` : '';
+  stations: (w) => `<div class="widget" role="group" aria-label="Choose a station"><div class="rows">${w.stations.map((s) => `<button type="button" class="row" aria-pressed="${s.id === w.selected}" data-station="${esc(s.id)}" ${act({ type: 'set_station', station_id: s.id }, `Station ${s.title}`)}><span class="row-ico">${stationIcon(s.type)}</span><span class="row-main"><span class="row-title">${esc(s.title)}</span><span class="row-sub">${esc(s.hours_text)}</span></span><span class="row-end"></span><span class="row-pick">${I.check(13, 3)}</span></button>`).join('')}</div></div>`,
+  protection: (w) => `<div class="widget" role="group" aria-label="Choose protection"><div class="rows">${w.options.map((p) => {
+    const level = p.stars != null ? `<span class="level" role="img" aria-label="Level ${p.stars} of 3">${[1, 2, 3].map((n) => `<i${n <= p.stars ? ' class="on"' : ''}></i>`).join('')}</span>` : '';
     const feats = p.features?.length ? `<span class="row-feats">${p.features.map((f) => `<span>${I.check(12, 3)}<span>${esc(f)}</span></span>`).join('')}</span>` : '';
-    return `<button type="button" class="row${feats ? ' is-tall' : ''}" aria-pressed="${p.id === w.selected}" data-protection="${esc(p.id)}" ${act({ type: 'set_protection', id: p.id }, p.title)}><span class="row-ico">${I.shield(15)}</span><span class="row-main"><span class="row-title">${esc(p.title)}${level}</span><span class="row-sub">${esc(p.text)}</span>${feats}</span><span class="row-end">${p.per_day ? `+${eur.format(p.per_day)} pro Tag` : 'inklusive'}</span><span class="row-pick">${I.check(13, 3)}</span></button>`;
-  }).join('')}</div>${w.real ? '' : '<p class="w-note">Der Preis für den Vollschutz ist ein Demo-Wert.</p>'}</div>`,
+    return `<button type="button" class="row${feats ? ' is-tall' : ''}" aria-pressed="${p.id === w.selected}" data-protection="${esc(p.id)}" ${act({ type: 'set_protection', id: p.id }, p.title)}><span class="row-ico">${I.shield(15)}</span><span class="row-main"><span class="row-title">${esc(p.title)}${level}</span><span class="row-sub">${esc(p.text)}</span>${feats}</span><span class="row-end">${p.per_day ? `+${eur.format(p.per_day)} per day` : 'included'}</span><span class="row-pick">${I.check(13, 3)}</span></button>`;
+  }).join('')}</div>${w.real ? '' : '<p class="w-note">The full protection price is a demo value.</p>'}</div>`,
   // Kilometerpakete: zeigt je Paket, ob die eigene Strecke hineinpasst.
-  mileage: (w) => `<div class="widget" role="group" aria-label="Kilometerpaket wählen">${kmCheck(w)}<div class="rows">${w.options.map((p) => {
+  mileage: (w) => `<div class="widget" role="group" aria-label="Choose a mileage package">${kmCheck(w)}<div class="rows">${w.options.map((p) => {
     const over = w.trip_km && p.included_km != null ? w.trip_km - p.included_km : null;
     const fit = !w.trip_km ? '' : p.included_km == null
-      ? `<span class="km${w.best === p.id ? ' is-best' : ''}"><span>${w.best === p.id && w.saving > 0 ? `Reicht für jede Strecke, spart rund ${eur.format(w.saving)}` : 'Reicht für jede Strecke'}</span></span>`
-      : `<span class="km${over > 0 ? ' is-over' : ''}"><span>${over > 0 ? `${over} km darüber${p.surcharge ? `, rund ${eur.format(p.surcharge)} Nachzahlung` : ''}` : over === 0 ? 'Reicht genau' : `Reicht, ${-over} km Reserve`}</span></span>`;
-    return `<button type="button" class="row${fit ? ' is-tall' : ''}" aria-pressed="${p.id === w.selected}" data-mileage="${esc(p.id)}" ${act({ type: 'set_mileage', id: p.id }, p.title)}><span class="row-ico">${I.pin(15)}</span><span class="row-main"><span class="row-title">${esc(p.title)}</span><span class="row-sub">${esc(p.text)}</span>${fit}</span><span class="row-end">${p.price_total ? `${p.price_total < 0 ? '−' : '+'}${eur.format(Math.abs(p.price_total))} gesamt` : 'inklusive'}</span><span class="row-pick">${I.check(13, 3)}</span></button>`;
-  }).join('')}</div>${w.trip_km ? '<p class="w-note">Die Strecke ist aus dem Plan geschätzt (alle Ziele und zurück). Pakete und Kilometerpreis kommen von SIXT.</p>' : ''}</div>`,
+      ? `<span class="km${w.best === p.id ? ' is-best' : ''}"><span>${w.best === p.id && w.saving > 0 ? `Covers any distance, saves about ${eur.format(w.saving)}` : 'Covers any distance'}</span></span>`
+      : `<span class="km${over > 0 ? ' is-over' : ''}"><span>${over > 0 ? `${over} km over${p.surcharge ? `, about ${eur.format(p.surcharge)} extra charge` : ''}` : over === 0 ? 'Just enough' : `Enough, ${-over} km to spare`}</span></span>`;
+    return `<button type="button" class="row${fit ? ' is-tall' : ''}" aria-pressed="${p.id === w.selected}" data-mileage="${esc(p.id)}" ${act({ type: 'set_mileage', id: p.id }, p.title)}><span class="row-ico">${I.pin(15)}</span><span class="row-main"><span class="row-title">${esc(p.title)}</span><span class="row-sub">${esc(p.text)}</span>${fit}</span><span class="row-end">${p.price_total ? `${p.price_total < 0 ? '−' : '+'}${eur.format(Math.abs(p.price_total))} total` : 'included'}</span><span class="row-pick">${I.check(13, 3)}</span></button>`;
+  }).join('')}</div>${w.trip_km ? '<p class="w-note">The distance is estimated from the plan (all stops and back). Packages and per-km price come from SIXT.</p>' : ''}</div>`,
   // Extras: Schalter zum An- und Abwählen. Oben stehen die Extras, die zum Termin passen, je mit Grund (w.featured),
   // der Rest liegt hinter "alle zeigen". Ohne Vorschläge zeigen lange Listen erst die ersten fünf.
   extras: (w) => {
     const on = new Set(w.selected || []);
     const why = new Map((w.featured || []).map((f) => [f.id, f.reason]));
     const more = w.options.length - (why.size || 5);
-    const head = why.size ? `<div class="w-head"><span class="w-title">Passend zu diesem Termin</span><span class="w-meta">${why.size} von ${w.options.length} Extras</span></div>` : '';
-    const moreLabel = why.size ? `Alle ${w.options.length} Extras zeigen` : `${more === 1 ? 'Ein weiteres Extra' : `${more} weitere Extras`} zeigen`;
-    return `<div class="widget" role="group" aria-label="Extras wählen">${head}<div class="rows${more > 0 ? ' is-short' : ''}${why.size ? ' is-pick' : ''}">${w.options.map((x) => `<button type="button" class="row is-switch${why.has(x.id) ? ' is-tall' : why.size ? ' is-rest' : ''}" role="switch" aria-checked="${on.has(x.id)}" data-extra="${esc(x.id)}" data-title="${esc(x.title)}" ${act({ type: 'set_extra', id: x.id, on: !on.has(x.id) }, `${x.title} ${on.has(x.id) ? 'entfernen' : 'dazu'}`)}><span class="row-main"><span class="row-title">${esc(x.title)}</span>${why.has(x.id) ? `<span class="row-why">${esc(why.get(x.id))}</span>` : ''}<span class="row-sub">${esc(x.label)}</span></span><span class="switch" aria-hidden="true"></span></button>`).join('')}</div>${more > 0 ? `<button type="button" class="w-more" data-more>${moreLabel}</button>` : ''}${why.size ? '<p class="w-note">Preise von SIXT. Die Auswahl schlägt Orca aus Termin, Ort und Jahreszeit vor.</p>' : ''}</div>`;
+    const head = why.size ? `<div class="w-head"><span class="w-title">A good fit for this meeting</span><span class="w-meta">${why.size} of ${w.options.length} extras</span></div>` : '';
+    const moreLabel = why.size ? `Show all ${w.options.length} extras` : `Show ${more === 1 ? '1 more extra' : `${more} more extras`}`;
+    return `<div class="widget" role="group" aria-label="Choose extras">${head}<div class="rows${more > 0 ? ' is-short' : ''}${why.size ? ' is-pick' : ''}">${w.options.map((x) => `<button type="button" class="row is-switch${why.has(x.id) ? ' is-tall' : why.size ? ' is-rest' : ''}" role="switch" aria-checked="${on.has(x.id)}" data-extra="${esc(x.id)}" data-title="${esc(x.title)}" ${act({ type: 'set_extra', id: x.id, on: !on.has(x.id) }, `${on.has(x.id) ? 'Remove' : 'Add'} ${x.title}`)}><span class="row-main"><span class="row-title">${esc(x.title)}</span>${why.has(x.id) ? `<span class="row-why">${esc(why.get(x.id))}</span>` : ''}<span class="row-sub">${esc(x.label)}</span></span><span class="switch" aria-hidden="true"></span></button>`).join('')}</div>${more > 0 ? `<button type="button" class="w-more" data-more>${moreLabel}</button>` : ''}${why.size ? '<p class="w-note">Prices from SIXT. Orca suggests the picks based on meeting, place and season.</p>' : ''}</div>`;
   },
   // Sparhebel: bis zu drei echte Varianten von SIXT, jede mit Ersparnis und einem Klick zum Übernehmen.
   savings: (w) => {
     const ico = (l) => (l.kind === 'station' ? stationIcon(l.icon) : l.kind === 'time' ? I.clock(15) : I.car(15));
-    const fee = w.fee ? ` Im jetzigen Preis stecken ${eur.format(w.fee)} Standortzuschlag der Station ${esc(w.station)}.` : '';
-    return `<div class="widget" role="group" aria-label="Sparhebel">
+    const fee = w.fee ? ` The current price includes a ${eur.format(w.fee)} location fee for ${esc(w.station)}.` : '';
+    return `<div class="widget" role="group" aria-label="Ways to save">
       <div class="verdict">${esc(w.verdict)}</div>
-      <p class="save-lede">${esc(w.car)} kostet jetzt ${eur.format(w.base)}. Tipp einen Hebel an, dann stelle ich die Buchung um.</p>
+      <p class="save-lede">${esc(w.car)} costs ${eur.format(w.base)} right now. Tap an option and I will update the booking.</p>
       <div class="rows">${w.levers.map((l) => `<button type="button" class="row is-tall" aria-pressed="false" ${act(l.action, l.label)}><span class="row-ico">${ico(l)}</span><span class="row-main"><span class="row-title">${esc(l.title)}</span><span class="row-sub">${esc(l.sub)}</span></span><span class="row-end save">−${eur.format(l.saving)}</span><span class="row-pick">${I.check(13, 3)}</span></button>`).join('')}</div>
-      <p class="w-note">${esc(w.checked)}, echte Preise von SIXT für denselben Zeitraum. Die Ersparnis gilt für den Mietpreis.${fee}</p>
+      <p class="w-note">${esc(w.checked)}, real SIXT prices for the same period. Savings apply to the rental price.${fee}</p>
     </div>`;
   },
   // Rückgabe-Retter: bis zu drei echte Auswege von SIXT, wenn die Rückgabe nicht zu den Öffnungszeiten passt.
@@ -776,25 +776,25 @@ const W = {
     const ico = (o) => (o.kind === 'morning' || o.kind === 'same' ? I.clock(15) : stationIcon(o.icon));
     const flat = (o) => Math.abs(o.delta) < 0.005;
     const cost = (o) => `${o.delta < -0.005 ? '−' : '+'}${eur.format(Math.abs(o.delta))}`;
-    const note = [w.estimate ? 'Die Entfernung ist über die Luftlinie geschätzt.' : w.options.some((o) => o.kind === 'late') ? 'Entfernung als Straßenroute (OpenStreetMap).' : '', w.assumed ? 'Die Rückkehrzeit ist angenommen, nenn mir deine, dann rechne ich neu.' : ''].filter(Boolean).join(' ');
-    return `<div class="widget" role="group" aria-label="Auswege für die Rückgabe">
+    const note = [w.estimate ? 'Distance is a straight-line estimate.' : w.options.some((o) => o.kind === 'late') ? 'Distance by road (OpenStreetMap).' : '', w.assumed ? 'The return time is assumed. Tell me yours and I will recalculate.' : ''].filter(Boolean).join(' ');
+    return `<div class="widget" role="group" aria-label="Return options">
       <div class="verdict">${esc(w.verdict)}</div>
-      <p class="save-lede">${esc(w.car)} kostet jetzt ${eur.format(w.base)}. Rechts steht, was der Ausweg mehr kostet.</p>
+      <p class="save-lede">${esc(w.car)} costs ${eur.format(w.base)} right now. On the right: what each option adds.</p>
       <div class="rows">${w.options.map((o) => `<button type="button" class="row is-tall" aria-pressed="${o.key === w.selected}" data-return="${esc(o.key)}" ${act(o.action, o.label)}><span class="row-ico">${ico(o)}</span><span class="row-main"><span class="row-title">${esc(o.title)}</span><span class="row-why">${esc(o.why)}</span><span class="row-sub">${esc(o.sub)}</span></span><span class="row-end cost${flat(o) ? ' is-flat' : ''}">${cost(o)}</span><span class="row-pick">${I.check(13, 3)}</span></button>`).join('')}</div>
-      <p class="w-note">Echte Preise von SIXT für die ganze Miete mit dieser Rückgabe. Schutz und Extras rechnen je Miettag dazu.${note ? ` ${note}` : ''}</p>
+      <p class="w-note">Real SIXT prices for the whole rental with this return. Protection and extras are added per rental day.${note ? ` ${note}` : ''}</p>
     </div>`;
   },
   // Chef-Brief: so kommt die Anfrage beim Chef an, darunter Begründungen zum Antippen.
   brief: (w) => {
     const cell = (label, value, cls = '') => `<div${cls ? ` class="${cls}"` : ''}><dt>${label}</dt><dd>${value}</dd></div>`;
     const why = w.note
-      ? `<p class="brief-note"><b>Deine Begründung:</b> ${esc(w.note)}</p>`
-      : `<div class="brief-why"><span class="row-sub">Begründung zum Antippen</span><div class="brief-reasons">${(w.reasons || []).map((r) => `<button type="button" class="chip" ${act({ type: 'set_note', text: r }, r)}>${esc(r)}</button>`).join('')}</div></div>`;
-    return `<div class="widget" role="group" aria-label="Anfrage an ${esc(w.approver)}">
-      <div class="w-head"><span class="w-title">So kommt es bei ${esc(w.approver)} an</span><span class="w-meta">Vorschau</span></div>
-      <p class="brief-line"><b>${esc(w.car)}</b> für ${esc(w.event)}<br>${esc(w.reason)} · ${esc(w.cost_center)}</p>
-      <dl class="stats is-fit">${cell('Pro Tag', eur.format(w.price_day))}${w.limit ? cell('Firmenlimit', eur.format(w.limit)) : ''}${w.extra ? cell('Mehrkosten', `+${eur.format(w.extra)}`, 'is-over') : ''}</dl>
-      ${w.extra ? `<p class="brief-alt">Mehrkosten gegenüber ${esc(w.alternative)}, dem passenden Auto im Budget.</p>` : ''}
+      ? `<p class="brief-note"><b>Your reason:</b> ${esc(w.note)}</p>`
+      : `<div class="brief-why"><span class="row-sub">Tap a reason</span><div class="brief-reasons">${(w.reasons || []).map((r) => `<button type="button" class="chip" ${act({ type: 'set_note', text: r }, r)}>${esc(r)}</button>`).join('')}</div></div>`;
+    return `<div class="widget" role="group" aria-label="Request to ${esc(w.approver)}">
+      <div class="w-head"><span class="w-title">What ${esc(w.approver)} will see</span><span class="w-meta">Preview</span></div>
+      <p class="brief-line"><b>${esc(w.car)}</b> for ${esc(w.event)}<br>${esc(w.reason)} · ${esc(w.cost_center)}</p>
+      <dl class="stats is-fit">${cell('Per day', eur.format(w.price_day))}${w.limit ? cell('Company limit', eur.format(w.limit)) : ''}${w.extra ? cell('Extra cost', `+${eur.format(w.extra)}`, 'is-over') : ''}</dl>
+      ${w.extra ? `<p class="brief-alt">Extra cost compared to ${esc(w.alternative)}, the matching car within budget.</p>` : ''}
       ${why}
     </div>`;
   },
@@ -806,8 +806,8 @@ const W = {
     const at = (s) => Math.min(100, Math.max(0, ((date(s).getTime() - t0) / span) * 100));
     const bar = (cls, from, to, y) => `<rect class="${cls}" x="${at(from).toFixed(2)}%" y="${y}" width="${Math.max(at(to) - at(from), 1.5).toFixed(2)}%" height="16" rx="8"/>`;
     const short = (s) => (String(s).length > 34 ? `${String(s).slice(0, 33).trimEnd()}…` : String(s));
-    const dayLabel = (d) => `${fmtDow.format(d).replace('.', '')} ${d.getDate()}.`;
-    const days = (n) => (n === 1 ? '1 Tag' : `${n} Tage`);
+    const dayLabel = (d) => `${fmtDow.format(d).replace('.', '')} ${d.getDate()}`;
+    const days = (n) => (n === 1 ? '1 day' : `${n} days`);
     const mids = [];
     for (let d = new Date(new Date(t0).setHours(24, 0, 0, 0)); d.getTime() < t0 + span; d = new Date(d.getTime() + 864e5)) mids.push(d);
     const ticks = (y1, y2) => mids.map((d) => `<line class="chain-tick" x1="${at(d.toISOString()).toFixed(2)}%" x2="${at(d.toISOString()).toFixed(2)}%" y1="${y1}" y2="${y2}"/>`).join('');
@@ -820,31 +820,31 @@ const W = {
     const gapFrom = at(w.first.return);
     const gapTo = at(w.second.pickup);
     const gap = gapTo - gapFrom > 1.5 ? `<line class="chain-gap" x1="${(gapFrom + 0.9).toFixed(2)}%" x2="${(gapTo - 0.9).toFixed(2)}%" y1="52" y2="52"/>` : '';
-    const label = `Zeitleiste von ${when(w.one.pickup)} bis ${when(w.one.return)}. Zwei Mieten: ${w.first.title} bis ${when(w.first.return)}, dann ${w.second.title} ab ${when(w.second.pickup)}, zusammen ${eur.format(w.two)}. Eine durchgehende Miete: ${eur.format(w.one.price)}.`;
-    return `<div class="widget" role="group" aria-label="Durchmieten statt zwei Mieten">
+    const label = `Timeline from ${when(w.one.pickup)} to ${when(w.one.return)}. Two rentals: ${w.first.title} until ${when(w.first.return)}, then ${w.second.title} from ${when(w.second.pickup)}, together ${eur.format(w.two)}. One continuous rental: ${eur.format(w.one.price)}.`;
+    return `<div class="widget" role="group" aria-label="One rental instead of two">
       <div class="verdict">${esc(w.verdict)}</div>
       <div class="chain" role="img" aria-label="${esc(label)}">
-        <div class="chain-cap"><span>Zwei Mieten, wie jetzt geplant</span><b class="num">${eur.format(w.two)}</b></div>
+        <div class="chain-cap"><span>Two rentals, as planned now</span><b class="num">${eur.format(w.two)}</b></div>
         <svg class="chain-lane" height="64" aria-hidden="true">${ticks(40, 64)}
           <text class="chain-label" x="${at(w.first.pickup).toFixed(2)}%" y="13">${esc(short(w.first.title))}</text>
           <text class="chain-label" x="${at(w.second.return).toFixed(2)}%" y="33" text-anchor="end">${esc(short(w.second.title))}</text>
           ${bar('chain-two', w.first.pickup, w.first.return, 44)}${gap}${bar('chain-two', w.second.pickup, w.second.return, 44)}</svg>
-        <div class="chain-cap is-one"><span>Eine Miete, durchgehend</span><b class="num">${eur.format(w.one.price)}</b></div>
+        <div class="chain-cap is-one"><span>One continuous rental</span><b class="num">${eur.format(w.one.price)}</b></div>
         <svg class="chain-lane is-one" height="24" aria-hidden="true">${ticks(0, 24)}${bar('chain-one', w.one.pickup, w.one.return, 4)}</svg>
         <svg class="chain-axis" height="20" aria-hidden="true">${axis}</svg>
       </div>
       <ul class="rule-list chain-points">${(w.points || []).map((p) => `<li>${I.check(16)}<span>${esc(p)}</span></li>`).join('')}</ul>
-      <p class="w-note">Echte Preise von SIXT für den Mietpreis, ohne Schutz und Extras: ${esc(w.first.car)} für ${days(w.first.days)} plus ${esc(w.second.car)} für ${days(w.second.days)} gegen ${esc(w.one.car)} für ${days(w.one.days)}.</p>
+      <p class="w-note">Real SIXT rental prices, without protection and extras: ${esc(w.first.car)} for ${days(w.first.days)} plus ${esc(w.second.car)} for ${days(w.second.days)} versus ${esc(w.one.car)} for ${days(w.one.days)}.</p>
     </div>`;
   },
-  rules: (w) => `<div class="widget" role="group" aria-label="Firmenregeln"><div class="w-head"><span class="w-title">${esc(w.company)}</span><span class="w-meta">Firmenregeln</span></div><ul class="rule-list">${w.rules.map((r) => `<li>${I.check(16)}<span>${esc(r)}</span></li>`).join('')}</ul></div>`,
-  policy: (w) => `<div class="widget w-policy" role="group" aria-label="Hinweis zu den Firmenregeln">
+  rules: (w) => `<div class="widget" role="group" aria-label="Company rules"><div class="w-head"><span class="w-title">${esc(w.company)}</span><span class="w-meta">Company rules</span></div><ul class="rule-list">${w.rules.map((r) => `<li>${I.check(16)}<span>${esc(r)}</span></li>`).join('')}</ul></div>`,
+  policy: (w) => `<div class="widget w-policy" role="group" aria-label="Company rules notice">
       <div class="policy-top">${I.alert(20)}<span><b>${esc(w.offer.title)}: ${esc(w.reason)}</b>${esc(w.rule)}</span></div>
-      ${w.alternative ? `<div class="policy-alt"><span class="policy-car${w.alternative.image ? '' : ' is-noimg'}">${w.alternative.image ? `<img src="${esc(w.alternative.image)}" alt="">` : I.car(28)}</span><span class="row-main"><span class="row-title">${esc(w.alternative.title)}</span><span class="row-sub">${eur.format(w.alternative.price_total)} gesamt${w.saving > 0 ? `, spart ${eur.format(w.saving)}` : ''}</span></span><button type="button" class="w-action" ${act({ type: 'select_offer', offer_id: w.alternative.id }, `Lieber ${w.alternative.title}`)}>Stattdessen nehmen</button></div>` : ''}
+      ${w.alternative ? `<div class="policy-alt"><span class="policy-car${w.alternative.image ? '' : ' is-noimg'}">${w.alternative.image ? `<img src="${esc(w.alternative.image)}" alt="">` : I.car(28)}</span><span class="row-main"><span class="row-title">${esc(w.alternative.title)}</span><span class="row-sub">${eur.format(w.alternative.price_total)} total${w.saving > 0 ? `, saves ${eur.format(w.saving)}` : ''}</span></span><button type="button" class="w-action" ${act({ type: 'select_offer', offer_id: w.alternative.id }, `${w.alternative.title} instead`)}>Take this instead</button></div>` : ''}
     </div>`,
   status: (w, d) => {
     // "Freigabe läuft" bekommt kein eigenes Widget: Der Satz darüber und der Verlauf unten rechts sagen es schon.
-    const t = { approved: ['Reserviert', `Reservierung ${w.reservation} (${(w.real ?? d?.approval?.real) === true ? 'Testreservierung bei SIXT, Stage' : 'Testbuchung, simuliert'})`, I.check(20)], declined: ['Abgelehnt', `Entschieden von ${w.approver}`, I.x(20)] }[w.state];
+    const t = { approved: ['Reserved', `Reservation ${w.reservation} (${(w.real ?? d?.approval?.real) === true ? 'test reservation at SIXT, stage' : 'test booking, simulated'})`, I.check(20)], declined: ['Declined', `Decided by ${w.approver}`, I.x(20)] }[w.state];
     if (!t) return '';
     return `<div class="widget w-status is-${w.state}"><span class="status-ico">${t[2]}</span><span class="status-main"><b>${t[0]}</b><span>${esc(t[1])}</span></span></div>`;
   },
@@ -852,12 +852,14 @@ const W = {
 
 // Antwortknöpfe zu einer Grundfrage hängen an jeder Antwort, solange die Frage offen ist. Stellt die Nachricht die Frage nicht selbst
 // (kein Fragezeichen im Text), sagt ein leises Etikett über den Knöpfen, worauf sie antworten: sonst steht "Passt so" unter einer Stationsliste.
-const ASKS = { merge: 'Zweiter Termin', pickup_late: 'Abholzeit', return_early: 'Rückgabezeit', passengers: 'Mitfahrer und Gepäck', project: 'Projekt oder Kunde', reason: 'Begründung für die Freigabe', chain: 'Durchmieten oder getrennt' };
+const ASKS = { merge: 'Second meeting', pickup_late: 'Pickup time', return_early: 'Return time', passengers: 'Passengers and luggage', project: 'Project or client', reason: 'Reason for approval', chain: 'One rental or two' };
+// Themenwörter, an denen man erkennt, dass die Nachricht das Thema schon nennt (Englisch und, falls noch alte Texte kommen, Deutsch)
+const ASK_WORDS = { merge: ['second', 'zweiter'], pickup_late: ['pickup', 'pick-up', 'abholzeit'], return_early: ['return', 'rückgabe'], passengers: ['passenger', 'mitfahrer'], project: ['project', 'projekt'], reason: ['reason', 'begründung'], chain: ['rental', 'durchmieten'] };
 function chipsFor(m) {
   const key = m.chips?.find((c) => c.action?.type === 'answer')?.action.key;
   const text = (m.text || m.draft || '').toLowerCase();
-  const said = key && ASKS[key] && (text.includes('?') || text.includes(ASKS[key].toLowerCase().split(' ')[0])); // die Nachricht fragt selbst oder nennt das Thema schon
-  return key && ASKS[key] && !said ? `<span class="chips-for">Noch offen: ${ASKS[key]}</span>` : '';
+  const said = key && ASKS[key] && (text.includes('?') || ASK_WORDS[key].some((w) => text.includes(w))); // die Nachricht fragt selbst oder nennt das Thema schon
+  return key && ASKS[key] && !said ? `<span class="chips-for">Still open: ${ASKS[key]}</span>` : '';
 }
 
 function messageHtml(m, d) {
@@ -880,8 +882,8 @@ function sourceHtml(s) {
   if (!s) return '';
   const icon = (SOURCE_ICON[s.kind] || SOURCE_ICON.gmail)();
   const who = s.author ? `<span class="msg-source-who">${esc(s.author.replace(/\s*<[^>]+>/, ''))}</span>` : '';
-  const demo = s.demo ? '<span class="msg-source-demo">Demo-Daten</span>' : '';
-  const quote = s.quote ? `<blockquote class="msg-quote">„${esc(s.quote)}“</blockquote>` : '';
+  const demo = s.demo ? '<span class="msg-source-demo">Demo data</span>' : '';
+  const quote = s.quote ? `<blockquote class="msg-quote">"${esc(s.quote)}"</blockquote>` : '';
   return `<div class="msg-source">${icon}<b>${esc(s.label)}</b>${who}${demo}</div>${quote}`;
 }
 
@@ -975,7 +977,7 @@ function syncSelection(d = state.detail) {
     if (delta.innerHTML !== label) delta.innerHTML = label;
   });
   // Chef-Brief: steht die Begründung, zeigt jede Vorschau im Verlauf sie statt der Vorschläge zum Antippen
-  if (d.note) thread.querySelectorAll('.brief-why').forEach((n) => { n.outerHTML = `<p class="brief-note"><b>Deine Begründung:</b> ${esc(d.note)}</p>`; });
+  if (d.note) thread.querySelectorAll('.brief-why').forEach((n) => { n.outerHTML = `<p class="brief-note"><b>Your reason:</b> ${esc(d.note)}</p>`; });
   thread.querySelectorAll('.row[data-station]').forEach((n) => n.setAttribute('aria-pressed', n.dataset.station === b.station?.id));
   thread.querySelectorAll('.row[data-protection]').forEach((n) => n.setAttribute('aria-pressed', n.dataset.protection === b.protection));
   thread.querySelectorAll('.row[data-mileage]').forEach((n) => n.setAttribute('aria-pressed', n.dataset.mileage === b.mileage));
@@ -984,7 +986,7 @@ function syncSelection(d = state.detail) {
     const on = (b.extras || []).includes(n.dataset.extra);
     n.setAttribute('aria-checked', on);
     n.dataset.act = JSON.stringify({ type: 'set_extra', id: n.dataset.extra, on: !on });
-    n.dataset.label = `${n.dataset.title} ${on ? 'entfernen' : 'dazu'}`;
+    n.dataset.label = `${on ? 'Remove' : 'Add'} ${n.dataset.title}`;
   });
   thread.querySelectorAll('.w-offers.is-current .offer-row').forEach((row) => {
     if (!row.dataset.ready) {
@@ -1001,9 +1003,9 @@ function renderSuggest(d) {
   const last = d.messages?.[d.messages.length - 1];
   const show = !!d.booking && (d.status === 'open' || d.status === 'declined') && !(last?.role === 'agent' && last.chips?.length);
   const items = !show ? [] : [
-    ['Andere Autos zeigen', { type: 'show', what: 'offers' }],
-    d.booking.offer?.electric ? ['Lieber ein Verbrenner', { type: 'show', what: 'plain' }] : ['Geht das elektrisch?', { type: 'show', what: 'ev' }],
-    ['Firmenregeln zeigen', { type: 'show', what: 'rules' }],
+    ['Show other cars', { type: 'show', what: 'offers' }],
+    d.booking.offer?.electric ? ['Rather a combustion car', { type: 'show', what: 'plain' }] : ['Can it be electric?', { type: 'show', what: 'ev' }],
+    ['Show company rules', { type: 'show', what: 'rules' }],
   ];
   const html = items.map(([label, action]) => `<button type="button" class="chip" ${act(action, label)}>${esc(label)}</button>`).join('');
   if ($('suggest').innerHTML !== html) $('suggest').innerHTML = html;
@@ -1056,7 +1058,7 @@ function renderThread(full) {
     watchBuild(d.id);
     scrollDown(!full);
   }
-  if (d.status === 'error') thread.innerHTML = agentMsg(`<div class="msg-text"><p>Für diesen Termin konnte ich bei SIXT kein Angebot holen: ${esc(d.error || 'unbekannter Fehler')}.</p></div><div class="chips"><button type="button" class="chip" data-retry>Erneut versuchen</button></div>`, 'is-temp');
+  if (d.status === 'error') thread.innerHTML = agentMsg(`<div class="msg-text"><p>I could not get an offer from SIXT for this meeting: ${esc(d.error || 'unknown error')}.</p></div><div class="chips"><button type="button" class="chip" data-retry>Try again</button></div>`, 'is-temp');
   syncSelection(d);
   renderSuggest(d);
   watchWriting(); // eine Nachricht, deren Text das Modell gerade erst schreibt, wächst live weiter
@@ -1073,17 +1075,17 @@ function syncPlaceholder(d) {
   placeholderCtx ??= document.createElement('canvas').getContext('2d');
   placeholderCtx.font = `${cs.fontSize} ${cs.fontFamily}`;
   const pick = (long, short) => (placeholderCtx.measureText(long).width + 12 <= room ? long : short);
-  el.placeholder = d.status === 'preparing' ? 'Gleich kannst du schreiben' : d.status === 'draft' ? pick('Wohin und wann? Zum Beispiel: Donnerstag 10 Uhr nach Stuttgart', 'Wohin und wann?') : d.status === 'pending' || d.status === 'approved' ? 'Noch eine Frage zu dieser Fahrt?' : pick(PLACEHOLDER, 'Was soll anders sein?');
+  el.placeholder = d.status === 'preparing' ? 'You can type in a moment' : d.status === 'draft' ? pick('Where and when? For example: Thursday 10:00 to Stuttgart', 'Where and when?') : d.status === 'pending' || d.status === 'approved' ? 'Another question about this trip?' : pick(PLACEHOLDER, 'What should change?');
 }
 
 function renderChatHead() {
   const d = state.detail;
   const e = d.event;
   if (d.status === 'draft') {
-    $('chat-head').innerHTML = `<h2>${esc(e.title)}</h2><div class="chat-meta"><span>${I.cal(15)}Ohne Kalendertermin: sag Orca, wohin und wann</span></div>`;
+    $('chat-head').innerHTML = `<h2>${esc(e.title)}</h2><div class="chat-meta"><span>${I.cal(15)}No calendar event: tell Orca where and when</span></div>`;
     return;
   }
-  const time = e.all_day ? 'Ganztägig' : `${fmtTime.format(date(e.start))} bis ${fmtTime.format(date(e.end))} Uhr`;
+  const time = e.all_day ? 'All day' : `${fmtTime.format(date(e.start))} to ${fmtTime.format(date(e.end))}`;
   $('chat-head').innerHTML = `<h2>${esc(e.title)}</h2><div class="chat-meta"><span>${I.cal(15)}${esc(fmtDay.format(date(e.start)))}, ${time}</span><span>${I.pin(15)}${esc(e.location || '')}</span></div>`;
 }
 
@@ -1169,12 +1171,12 @@ document.addEventListener('error', (ev) => {
   img.remove();
 }, true);
 
-const whenHtml = (s) => `<span>${esc(fmtShort.format(date(s)))},</span> <span>${esc(fmtTime.format(date(s)))} Uhr</span>`;
+const whenHtml = (s) => `<span>${esc(fmtShort.format(date(s)))},</span> <span>${esc(fmtTime.format(date(s)))}</span>`;
 const specsHtml = (o) => [
-  o.passengers && `<span class="spec" title="${esc(o.passengers)} Sitze">${ICO.seat}${esc(o.passengers)}<span class="sr-only"> Sitze</span></span>`,
-  o.bags && `<span class="spec" title="${esc(o.bags)} Koffer">${ICO.bag}${esc(o.bags)}<span class="sr-only"> Koffer</span></span>`,
+  o.passengers && `<span class="spec" title="${esc(o.passengers)} seats">${ICO.seat}${esc(o.passengers)}<span class="sr-only"> seats</span></span>`,
+  o.bags && `<span class="spec" title="${esc(o.bags)} bags">${ICO.bag}${esc(o.bags)}<span class="sr-only"> bags</span></span>`,
   o.transmission && `<span class="spec">${esc(o.transmission)}</span>`,
-  o.electric && `<span class="spec spec-ev">${I.bolt(13)}Elektro</span>`,
+  o.electric && `<span class="spec spec-ev">${I.bolt(13)}Electric</span>`,
 ].filter(Boolean).join('');
 
 // Fakten der Buchung, zweispaltig. Für die Buchungsspalte und die Freigabe-Karte des Chefs. changed(...) markiert vom Chat geänderte Zeilen.
@@ -1184,18 +1186,17 @@ function factsHtml(b, changed = () => '') {
   const over = km?.included_km != null && b.trip_km != null && km.included_km < b.trip_km ? b.trip_km - km.included_km : 0;
   const extras = b.extras_info || [];
   return `<dl class="facts">
-    <div class="fact${changed('station', 'pickup')}"><dt>${I.key(15)}Abholung</dt><dd>${whenHtml(b.pickup)}<small title="${esc(b.station.address || '')}">${esc(b.station.title)}</small></dd></div>
-    <div class="fact${changed('station', 'return', 'return_station')}"><dt>${I.back(15)}Rückgabe</dt><dd>${whenHtml(b.return)}<small${b.return_station ? ` title="${esc(b.return_station.address || '')}"` : ''}>${esc((b.return_station || b.station).title)}${b.return_station ? ' <b class="fact-tag">Einweg</b>' : ''}</small></dd></div>
-    <div class="fact${changed('protection')}"><dt>${I.shield(15)}Schutz</dt><dd>${esc(b.protection_info.title)}<small>${esc(b.protection_info.text || '')}</small></dd></div>
-    ${km ? `<div class="fact${changed('mileage')}"><dt>${ICO.road}Kilometer</dt><dd>${esc(km.title)}<small>${b.trip_km != null ? `${b.trip_round ? 'Hin und zurück' : 'Ganze Fahrt'} rund ${esc(b.trip_km)} km` : esc(km.text || '')}${over ? ` <b class="fact-warn">${esc(over)} km darüber</b>` : ''}</small></dd></div>` : ''}
+    <div class="fact${changed('station', 'pickup')}"><dt>${I.key(15)}Pickup</dt><dd>${whenHtml(b.pickup)}<small title="${esc(b.station.address || '')}">${esc(b.station.title)}</small></dd></div>
+    <div class="fact${changed('station', 'return', 'return_station')}"><dt>${I.back(15)}Return</dt><dd>${whenHtml(b.return)}<small${b.return_station ? ` title="${esc(b.return_station.address || '')}"` : ''}>${esc((b.return_station || b.station).title)}${b.return_station ? ' <b class="fact-tag">One-way</b>' : ''}</small></dd></div>
+    <div class="fact${changed('protection')}"><dt>${I.shield(15)}Protection</dt><dd>${esc(b.protection_info.title)}<small>${esc(b.protection_info.text || '')}</small></dd></div>
+    ${km ? `<div class="fact${changed('mileage')}"><dt>${ICO.road}Mileage</dt><dd>${esc(km.title)}<small>${b.trip_km != null ? `${b.trip_round ? 'Round trip' : 'Whole trip'} about ${esc(b.trip_km)} km` : esc(km.text || '')}${over ? ` <b class="fact-warn">${esc(over)} km over</b>` : ''}</small></dd></div>` : ''}
     ${extras.length ? `<div class="fact${changed('extras')}"><dt>${ICO.plus}Extras</dt><dd>${extras.map((x) => esc(x.title || x.label)).join(', ')}</dd></div>` : ''}
-    <div class="fact"><dt>${I.tag(15)}Kostenstelle</dt><dd>${esc(kst)}${b.project ? `<small>${esc(b.project)}</small>` : ''}</dd></div>
+    <div class="fact"><dt>${I.tag(15)}Cost center</dt><dd>${esc(kst)}${b.project ? `<small>${esc(b.project)}</small>` : ''}</dd></div>
   </dl>`;
 }
 
-// Karosserie auf Deutsch: SIXT liefert den Untertitel als "oder ähnlich | Sedan".
-const BODY = { sedan: 'Limousine', wagon: 'Kombi', convertible: 'Cabrio', coupe: 'Coupé' };
-const subtitle = (o) => String(o?.subtitle || '').replace(/\b(sedan|wagon|convertible|coupe)\b/gi, (m) => BODY[m.toLowerCase()]);
+// SIXT liefert den Untertitel als "oder ähnlich | Sedan": die Karosserie ist schon Englisch, nur "oder ähnlich" wird übersetzt.
+const subtitle = (o) => String(o?.subtitle || '').replace(/oder ähnlich/gi, 'or similar');
 const GHOST = `<span class="stage-ghost">${I.car(84)}</span>`; // Umriss, falls das Fahrzeugbild fehlt
 
 // Woraus sich der Gesamtpreis zusammensetzt, sobald er vom Tagespreis mal Tage abweicht (Kilometer, Schutz, Extras).
@@ -1203,29 +1204,29 @@ function priceParts(b) {
   const o = b.offer;
   if (!o) return '';
   const extras = (b.extras_info || []).reduce((sum, x) => sum + (x.price || 0) * (x.per_day ? b.days : 1), 0);
-  const parts = [['Auto', o.price_total], ['Kilometer', b.mileage_info?.price_total], ['Schutz', (b.protection_info?.per_day || 0) * b.days], ['Extras', extras]].filter(([, v], i) => i === 0 || v >= 0.005);
+  const parts = [['Car', o.price_total], ['Mileage', b.mileage_info?.price_total], ['Protection', (b.protection_info?.per_day || 0) * b.days], ['Extras', extras]].filter(([, v], i) => i === 0 || v >= 0.005);
   return parts.length > 1 ? parts.map(([k, v]) => `${k} ${eur.format(v)}`).join(' + ') : '';
 }
 
-const checkHtml = (b, text, extra = '') => `<div class="check${b.check.compliant ? '' : ' is-over'}">${b.check.compliant ? I.check(16) : I.alert(16)}<span>${esc(b.check.compliant ? 'Passt zu den Firmenregeln' : text)}</span>${extra}</div>`;
+const checkHtml = (b, text, extra = '') => `<div class="check${b.check.compliant ? '' : ' is-over'}">${b.check.compliant ? I.check(16) : I.alert(16)}<span>${esc(b.check.compliant ? 'Fits the company rules' : text)}</span>${extra}</div>`;
 
 // ---------- Abholpass (rechts, sobald die Fahrt freigegeben ist) ----------
 // Die Spalte wechselt vom Konfigurator zur Karte für den Reisetag: wann, wo, welche Nummer, was gilt.
 // Alle Zeiten kommen aus dem Plan der Buchung und laufen gegen die Uhr des Geräts. Einen Live-Status vom Fahrzeug gibt es nicht.
-const eurFlat = (v) => (Number.isInteger(Number(v)) ? `${Number(v)} €` : eur.format(v));
+const eurFlat = (v) => (Number.isInteger(Number(v)) ? `€${Number(v)}` : eur.format(v));
 function until(iso, now) {
   const t = date(iso);
   const min = Math.round((t - now) / 60000);
-  if (min < 60) return `in ${Math.max(min, 1)} Min`;
-  if (min < 48 * 60) return `in ${Math.round(min / 60)} Std`;
-  return `in ${Math.round((new Date(t).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 864e5)} Tagen`;
+  if (min < 60) return `in ${Math.max(min, 1)} min`;
+  if (min < 48 * 60) { const h = Math.round(min / 60); return `in ${h} ${h === 1 ? 'hour' : 'hours'}`; }
+  return `in ${Math.round((new Date(t).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 864e5)} days`;
 }
 // Vor der Abholung zählt der Pass zur Abholung, unterwegs zur Rückgabe.
 function passClock(b, now = new Date(), done = false) {
-  if (done) return { what: 'Fahrt', rest: 'abgeschlossen', plan: 'Auto zurück. Der Buchungsbeleg liegt im Chat.' }; // zurückgegeben (summary.done): keine Uhr mehr
-  if (now < date(b.pickup)) return { what: 'Abholung', rest: until(b.pickup, now), plan: `Laut Plan: ${when(b.pickup)}` };
-  if (now < date(b.return)) return { what: 'Rückgabe', rest: until(b.return, now), plan: `Laut Plan: ${when(b.return)}` };
-  return { what: 'Fahrt', rest: 'beendet', plan: `Rückgabe laut Plan: ${when(b.return)}` };
+  if (done) return { what: 'Trip', rest: 'completed', plan: 'Car returned. The booking receipt is in the chat.' }; // zurückgegeben (summary.done): keine Uhr mehr
+  if (now < date(b.pickup)) return { what: 'Pickup', rest: until(b.pickup, now), plan: `Planned: ${when(b.pickup)}` };
+  if (now < date(b.return)) return { what: 'Return', rest: until(b.return, now), plan: `Planned: ${when(b.return)}` };
+  return { what: 'Trip', rest: 'ended', plan: `Planned return: ${when(b.return)}` };
 }
 // SIXT liefert die Adresse als "Straße, Ort, PLZ, Land": im Pass steht sie als "Straße, PLZ Ort".
 function postal(address) {
@@ -1233,7 +1234,8 @@ function postal(address) {
   return p.length >= 3 && /^\d{4,5}$/.test(p[2]) ? `${p[0]}, ${p[2]} ${p[1]}` : p.join(', ');
 }
 // Selbstbeteiligung als Antwort auf "Im Schadensfall zahlst du": aus "Selbstbeteiligung: bis 1.100,00 €" wird "bis 1.100,00 €".
-const riskText = (t) => (/keine selbstbeteiligung/i.test(t || '') ? 'nichts' : String(t || '').replace(/^Selbstbeteiligung:?\s*/i, ''));
+// Text kommt vom Backend: deutsche und englische Fassung werden beide erkannt.
+const riskText = (t) => (/keine selbstbeteiligung|no (excess|deductible)/i.test(t || '') ? 'nothing' : String(t || '').replace(/^(Selbstbeteiligung|Excess|Deductible):?\s*/i, ''));
 const ROUTE = svg('<path d="M6 19V9a3.500 3.500 0 0 1 3.500-3.500H18"/><path d="m14.500 2 3.500 3.500-3.500 3.500"/><circle cx="6" cy="20" r="1.600"/>', 15, 2.2);
 const BRING = svg('<rect x="3" y="5.500" width="18" height="13" rx="2.500"/><circle cx="8.500" cy="11" r="2"/><path d="M5.500 16c.500-1.500 1.600-2.200 3-2.200s2.500.700 3 2.200M14.500 10h4M14.500 13.500h3"/>', 16);
 
@@ -1247,14 +1249,14 @@ function passHtml(d, fresh = false, newAdj = 0) {
   const km = b.mileage_info;
   const prot = b.protection_info || {};
   const risk = riskText(prot.text);
-  const days = `${b.days} ${b.days === 1 ? 'Tag' : 'Tage'}`;
+  const days = `${b.days} ${b.days === 1 ? 'day' : 'days'}`;
   const route = Number.isFinite(s.lat) && Number.isFinite(s.lon) ? `https://www.openstreetmap.org/?mlat=${s.lat}&mlon=${s.lon}#map=16/${s.lat}/${s.lon}` : '';
   const row = (icon, label, value) => `<div><dt>${icon}${label}</dt><dd>${value}</dd></div>`;
   const adj = d.adjustments || [];
   // Änderungen nach der Freigabe, die im Spielraum lagen: Text und Betrag, ohne neue Freigabe.
-  const within = d.tolerance != null ? `bis ${esc(eurFlat(d.tolerance))}` : '';
+  const within = d.tolerance != null ? `up to ${esc(eurFlat(d.tolerance))}` : '';
   const changes = adj.length ? `<div class="pass-adj">
-      <p class="pass-adj-head">${I.check(15, 3)}<b>Unterwegs geändert, im Spielraum</b>${within ? `<span class="num">${within}</span>` : ''}</p>
+      <p class="pass-adj-head">${I.check(15, 3)}<b>Changed on the way, within tolerance</b>${within ? `<span class="num">${within}</span>` : ''}</p>
       <ul>${adj.map((x, i) => `<li${i >= adj.length - newAdj ? ' class="is-new"' : ''}><span>${esc(x.text)}</span>${x.delta != null ? `<b class="num">${esc(deltaText(Number(x.delta)))}</b>` : ''}</li>`).join('')}</ul>
     </div>` : '';
   return `<div class="pass${fresh ? ' is-fresh' : ''}">
@@ -1262,18 +1264,18 @@ function passHtml(d, fresh = false, newAdj = 0) {
     <div class="pass-station">
       <span class="row-ico">${stationIcon(s.type)}</span>
       <p><b>${esc(s.title || '')}</b>${s.address ? `<span>${esc(postal(s.address))}</span>` : ''}${s.hours_text ? `<span class="num">${esc(s.hours_text)}</span>` : ''}</p>
-      ${route && !done ? `<a class="pass-route" href="${esc(route)}" target="_blank" rel="noopener" title="Öffnet OpenStreetMap in einem neuen Tab">${ROUTE}Route zur Station</a>` : ''}
+      ${route && !done ? `<a class="pass-route" href="${esc(route)}" target="_blank" rel="noopener" title="Opens OpenStreetMap in a new tab">${ROUTE}Directions to station</a>` : ''}
     </div>
-    <div class="pass-res"><b class="pass-no num">${esc(a.reservation || 'Nummer folgt')}</b><span>${a.real === true ? 'Testreservierung bei SIXT (Stage)' : a.reservation ? 'Simulierte Nummer' : 'Reservierungsnummer wird noch vergeben'}</span></div>
+    <div class="pass-res"><b class="pass-no num">${esc(a.reservation || 'Number to follow')}</b><span>${a.real === true ? 'Test reservation at SIXT (stage)' : a.reservation ? 'Simulated number' : 'Reservation number pending'}</span></div>
     <dl class="pass-rows">
-      ${row(I.tag(15), adj.length ? 'Preis mit Änderung' : 'Vereinbarter Preis', `${eur.format(b.price_total)}<small>${esc(days)}</small>`)}
-      ${km ? row(ICO.road, 'Kilometer', `${esc(km.title)}${km.included_km != null && !km.price_total ? '<small>inklusive</small>' : ''}`) : ''}
-      ${row(I.back(15), done ? 'Rückgabe laut Plan' : 'Rückgabe spätestens', `${whenHtml(b.return)}${b.return_station ? `<small class="pass-at" title="${esc(b.return_station.address || '')}">Einweg, Rückgabe an ${esc(b.return_station.title)}</small>` : ''}`)}
-      ${risk || prot.title ? row(I.shield(15), 'Im Schadensfall zahlst du', esc(risk || prot.title)) : ''}
+      ${row(I.tag(15), adj.length ? 'Price incl. changes' : 'Agreed price', `${eur.format(b.price_total)}<small>${esc(days)}</small>`)}
+      ${km ? row(ICO.road, 'Mileage', `${esc(km.title)}${km.included_km != null && !km.price_total ? '<small>included</small>' : ''}`) : ''}
+      ${row(I.back(15), done ? 'Planned return' : 'Return by', `${whenHtml(b.return)}${b.return_station ? `<small class="pass-at" title="${esc(b.return_station.address || '')}">One-way, return at ${esc(b.return_station.title)}</small>` : ''}`)}
+      ${risk || prot.title ? row(I.shield(15), 'If damaged, you pay', esc(risk || prot.title)) : ''}
     </dl>
     ${changes}
-    ${done ? `<p class="pass-bring">${RECEIPT}<span><b>Buchungsbeleg im Chat.</b> Den Endbetrag bestätigt die Rechnung von SIXT.</span></p>`
-    : `<p class="pass-bring">${BRING}<span><b>Mitbringen:</b> Führerschein, Ausweis, Kreditkarte<small>Allgemeiner Hinweis, gilt für jede Anmietung.</small></span></p>`}
+    ${done ? `<p class="pass-bring">${RECEIPT}<span><b>Booking receipt in the chat.</b> The SIXT invoice confirms the final amount.</span></p>`
+    : `<p class="pass-bring">${BRING}<span><b>Bring:</b> driver's license, ID, credit card<small>General note, applies to every rental.</small></span></p>`}
   </div>`;
 }
 
@@ -1295,40 +1297,40 @@ function bookingFoot(d, prev = null) {
   const b = d.booking;
   const o = b.offer;
   const open = $('booking').classList.contains('is-open');
-  const peek = `<button type="button" class="b-peek" data-peek aria-expanded="${open}" aria-controls="b-detail"><span class="b-peek-car">${o?.image ? `<img src="${esc(o.image)}" alt="">` : ''}</span><span class="b-peek-text"><span class="b-peek-name">${esc(o ? o.title : 'Kein Angebot')}</span><span class="b-peek-more">Details${ICO.more}</span></span></button>`;
+  const peek = `<button type="button" class="b-peek" data-peek aria-expanded="${open}" aria-controls="b-detail"><span class="b-peek-car">${o?.image ? `<img src="${esc(o.image)}" alt="">` : ''}</span><span class="b-peek-text"><span class="b-peek-name">${esc(o ? o.title : 'No offer')}</span><span class="b-peek-more">Details${ICO.more}</span></span></button>`;
   const diff = prev && Math.abs(prev.total - b.price_total) >= 0.005 ? b.price_total - prev.total : 0;
   const delta = diff ? `<span class="total-delta${diff < 0 ? ' is-less' : ''}">${diff < 0 ? '−' : '+'}${eur.format(Math.abs(diff))}</span>` : '';
   const head = `${peek}${checkHtml(b, b.check.reason)}`;
   const parts = priceParts(b);
-  const total = `<div class="total"><span class="total-label">Gesamt für ${b.days} ${b.days === 1 ? 'Tag' : 'Tage'}${delta}</span><span class="total-price num" id="total">${eur.format(b.price_total)}</span>${parts ? `<span class="total-parts">${esc(parts)}</span>` : ''}</div>`;
+  const total = `<div class="total"><span class="total-label">Total for ${b.days} ${b.days === 1 ? 'day' : 'days'}${delta}</span><span class="total-price num" id="total">${eur.format(b.price_total)}</span>${parts ? `<span class="total-parts">${esc(parts)}</span>` : ''}</div>`;
   if (d.status === 'pending' || d.status === 'approved') {
     const ok = d.status === 'approved';
     const fresh = prev && prev.status !== d.status ? (prev.status === 'pending' ? ' is-fresh from-half' : ' is-fresh') : '';
     const isNew = (i) => (fresh && (prev.status === 'pending' ? i > 0 : i === 0) ? ' is-new' : '');
     // Freigegeben: die Spalte ist jetzt der Abholpass (passHtml). Die drei Schritte bleiben als eine kompakte Zeile stehen.
     if (ok) {
-      return `${peek}${passPeek(passClock(b, new Date(), !!d.done))}<ol class="steps is-approved is-compact${fresh}" aria-label="Stand der Buchung">
-      ${['Gebucht', d.approval?.by === 'orca' ? 'Per Vollmacht' : 'Freigegeben', d.done ? 'Zurückgegeben' : 'Reserviert'].map((t, i) => `<li class="is-done${i === 2 ? ' is-goal' : ''}${isNew(i)}"><i>${I.check(11, 3.4)}</i><span>${t}</span></li>`).join('')}
+      return `${peek}${passPeek(passClock(b, new Date(), !!d.done))}<ol class="steps is-approved is-compact${fresh}" aria-label="Booking status">
+      ${['Booked', d.approval?.by === 'orca' ? 'By mandate' : 'Approved', d.done ? 'Returned' : 'Reserved'].map((t, i) => `<li class="is-done${i === 2 ? ' is-goal' : ''}${isNew(i)}"><i>${I.check(11, 3.4)}</i><span>${t}</span></li>`).join('')}
     </ol>`;
     }
     return `${head}${total}<ol class="steps${ok ? ' is-approved' : ''}${fresh}">
-      <li class="is-done${isNew(0)}"><i>${I.check(14, 3)}</i><span>Gebucht</span></li>
-      <li class="${ok ? 'is-done' : 'is-now'}${ok ? isNew(1) : ''}"><i>${ok ? I.check(14, 3) : SPIN}</i><span>${ok ? 'Freigegeben' : 'Freigabe läuft'}</span></li>
-      <li class="is-goal${ok ? ` is-done${isNew(2)}` : ''}"><i>${ok ? I.check(14, 3) : I.key(13)}</i><span>Reserviert</span></li>
+      <li class="is-done${isNew(0)}"><i>${I.check(14, 3)}</i><span>Booked</span></li>
+      <li class="${ok ? 'is-done' : 'is-now'}${ok ? isNew(1) : ''}"><i>${ok ? I.check(14, 3) : SPIN}</i><span>${ok ? 'Approved' : 'Awaiting approval'}</span></li>
+      <li class="is-goal${ok ? ` is-done${isNew(2)}` : ''}"><i>${ok ? I.check(14, 3) : I.key(13)}</i><span>Reserved</span></li>
     </ol>
-    <p class="b-fine">${ok ? `Reservierung ${esc(d.approval.reservation)} · Testbuchung, simuliert` : `Die Anfrage liegt bei ${esc(b.approver)}. Bezahlt wird bei der Abholung.`}</p>`;
+    <p class="b-fine">${ok ? `Reservation ${esc(d.approval.reservation)} · test booking, simulated` : `The request is with ${esc(b.approver)}. You pay at pickup.`}</p>`;
   }
   const n = b.missing.length;
-  const declined = d.status === 'declined' ? `<p class="b-note">${I.x(16)}<span>${esc(b.approver)} hat abgelehnt${d.approval?.comment ? `: ${esc(d.approval.comment)}` : '.'}</span></p>` : '';
+  const declined = d.status === 'declined' ? `<p class="b-note">${I.x(16)}<span>${esc(b.approver)} declined${d.approval?.comment ? `: ${esc(d.approval.comment)}` : '.'}</span></p>` : '';
   // Offene Punkte sperren den Knopf (oranger Punkt). Annahmen (booking.assumed) sperren nichts und stehen leise daneben: so gilt die Buchung gerade.
   // Die Kostenstelle als Annahme steht schon in den Fakten darüber. Ein Klick führt zu den Antwortknöpfen im Chat.
   const soft = (b.assumed || []).filter((m) => m.key !== 'project');
-  const asks = n || soft.length ? `<div class="open-list">${b.missing.map((m) => `<button type="button" class="open-item" data-ask="${esc(m.key)}">${esc(m.label)}</button>`).join('')}${soft.map((m) => `<button type="button" class="open-item is-soft" data-ask="${esc(m.key)}" title="Stimmt das nicht? Ein Klick, und Orca fragt im Chat nach">${esc(m.label)}</button>`).join('')}</div>` : '';
+  const asks = n || soft.length ? `<div class="open-list">${b.missing.map((m) => `<button type="button" class="open-item" data-ask="${esc(m.key)}">${esc(m.label)}</button>`).join('')}${soft.map((m) => `<button type="button" class="open-item is-soft" data-ask="${esc(m.key)}" title="Not right? Click and Orca will ask in the chat">${esc(m.label)}</button>`).join('')}</div>` : '';
   // Der Knopf heißt immer nach der Aktion. Gesperrt trägt er ein Schloss, der Grund steht als offene Punkte direkt darüber.
-  const label = d.status === 'declined' ? 'Erneut buchen' : b.check.compliant ? 'Jetzt buchen' : 'Buchen und Freigabe anfragen';
-  const why = n === 1 ? 'Gesperrt, eine Frage ist noch offen' : `Gesperrt, ${n} Fragen sind noch offen`;
+  const label = d.status === 'declined' ? 'Book again' : b.check.compliant ? 'Book now' : 'Book and request approval';
+  const why = n === 1 ? 'Locked, 1 question is still open' : `Locked, ${n} questions are still open`;
   // Was nach dem Klick passiert, in einem Satz: mit Vollmacht reserviert Orca selbst (booking.self_approve), sonst entscheidet der Chef.
-  const fine = b.can_checkout ? `<p class="b-fine">${b.self_approve ? `Im Rahmen der Vollmacht von ${esc(b.approver)} reserviert Orca sofort.` : `Danach gibt ${esc(b.approver)} frei.`} Bezahlt wird bei Abholung.</p>` : '';
+  const fine = b.can_checkout ? `<p class="b-fine">${b.self_approve ? `Within ${esc(b.approver)}'s booking mandate, Orca reserves right away.` : `${esc(b.approver)} approves next.`} You pay at pickup.</p>` : '';
   const ready = prev && !prev.can && b.can_checkout ? ' is-ready' : '';
   return `${head}${declined}${asks}${total}<button type="button" class="cta${ready}" id="cta" ${b.can_checkout ? '' : `disabled${n ? ` title="${why}"` : ''}`}>${b.can_checkout ? '' : ICO.lock}<span>${esc(label)}</span></button>${fine}`;
 }
@@ -1354,7 +1356,7 @@ function renderBooking(force = false) {
     tween(null);
     el.classList.remove('is-open', 'is-pass');
     $('workspace').classList.add('no-booking'); // rechts nichts zeigen, solange es keine Buchung gibt: der Chat bekommt den Platz
-    el.innerHTML = `<div class="b-detail"><div class="stage"><div class="stage-empty">${failed || draft ? '' : SPIN}<span>${failed ? 'Kein Angebot geladen' : draft ? 'Sobald Ziel, Tag und Uhrzeit stehen, baut Orca hier deine Buchung' : 'Dein Vorschlag wird gebaut'}</span></div></div><div class="b-scroll"><div class="facts">${'<div class="fact"><div class="skeleton"></div><div class="skeleton"></div></div>'.repeat(4)}</div></div></div>`;
+    el.innerHTML = `<div class="b-detail"><div class="stage"><div class="stage-empty">${failed || draft ? '' : SPIN}<span>${failed ? 'No offer loaded' : draft ? 'Once destination, day and time are set, Orca builds your booking here' : 'Building your proposal'}</span></div></div><div class="b-scroll"><div class="facts">${'<div class="fact"><div class="skeleton"></div><div class="skeleton"></div></div>'.repeat(4)}</div></div></div>`;
     state.shown = null;
     return;
   }
@@ -1372,8 +1374,8 @@ function renderBooking(force = false) {
     el.innerHTML = `<div class="b-detail" id="b-detail"><div class="stage" id="stage"><div id="stage-head"></div><div class="stage-carbox">${GHOST}<div class="stage-cars" id="stage-cars"></div></div><div id="stage-foot"></div></div><div class="b-scroll" id="b-body"></div></div><div class="b-foot" id="b-foot"></div>`;
   }
   const fresh = swap ? ' is-in' : '';
-  $('stage-head').outerHTML = `<div class="stage-head${fresh}" id="stage-head"><div class="stage-name">${esc(o ? o.title : 'Kein Angebot')}</div><div class="stage-sub">${esc(subtitle(o))}</div></div>`;
-  $('stage-foot').outerHTML = `<div class="stage-foot${fresh}" id="stage-foot">${o ? `<div class="stage-price"><b>${eur.format(b.price_day)}</b><span>/ Tag</span></div><div class="stage-specs">${specsHtml(o)}</div>` : ''}</div>`;
+  $('stage-head').outerHTML = `<div class="stage-head${fresh}" id="stage-head"><div class="stage-name">${esc(o ? o.title : 'No offer')}</div><div class="stage-sub">${esc(subtitle(o))}</div></div>`;
+  $('stage-foot').outerHTML = `<div class="stage-foot${fresh}" id="stage-foot">${o ? `<div class="stage-price"><b>${eur.format(b.price_day)}</b><span>/ day</span></div><div class="stage-specs">${specsHtml(o)}</div>` : ''}</div>`;
   fitStageName();
   swapCar(o, !prev || swap);
   const pass = d.status === 'approved'; // freigegeben: Abholpass statt Konfigurator
@@ -1646,7 +1648,7 @@ async function run(label, call) {
   } catch (err) {
     failed = { id: state.selected, label, call };
     $('thread').querySelectorAll('.is-temp').forEach((n) => n.remove());
-    $('thread').insertAdjacentHTML('beforeend', agentMsg(`<div class="msg-text"><p>Das hat nicht geklappt: ${esc(err.message)}. Versuch es bitte noch einmal.</p></div><div class="chips"><button type="button" class="chip" data-again>Noch einmal</button></div>`, 'is-temp'));
+    $('thread').insertAdjacentHTML('beforeend', agentMsg(`<div class="msg-text"><p>That did not work: ${esc(err.message)}. Please try again.</p></div><div class="chips"><button type="button" class="chip" data-again>Try again</button></div>`, 'is-temp'));
     scrollDown();
     return false; // der Aufrufer kann den Rückweg anbieten (die getippte Nachricht steht wieder im Feld)
   } finally {
@@ -1720,7 +1722,7 @@ $('booking').addEventListener('click', (ev) => {
   // Sofortige Rückmeldung: der Knopf zeigt, dass gebucht wird, bis die Antwort da ist. Bei einem Fehler kommt er zurück.
   cta.classList.add('is-busy');
   cta.setAttribute('aria-busy', 'true');
-  cta.innerHTML = `${SPIN}<span>Wird gebucht</span>`;
+  cta.innerHTML = `${SPIN}<span>Booking</span>`;
   run('', () => checkout(state.selected)).finally(() => {
     if ($('cta')?.classList.contains('is-busy')) renderBooking(true);
   });
@@ -1734,7 +1736,7 @@ document.addEventListener('keydown', (ev) => {
 const input = $('message');
 const sendBtn = $('composer').querySelector('.send');
 const PLACEHOLDER = input.placeholder;
-$('composer').insertAdjacentHTML('afterbegin', `<div class="suggest" id="suggest" role="group" aria-label="Vorschläge" hidden></div><button type="button" class="to-end" id="to-end" tabindex="-1" aria-label="Zum Ende des Chats">${chevron.down}</button>`);
+$('composer').insertAdjacentHTML('afterbegin', `<div class="suggest" id="suggest" role="group" aria-label="Suggestions" hidden></div><button type="button" class="to-end" id="to-end" tabindex="-1" aria-label="Jump to end of chat">${chevron.down}</button>`);
 $('chat-empty').insertAdjacentHTML('afterbegin', AVATAR);
 
 function grow() {
@@ -1866,12 +1868,12 @@ const knownAdj = new Map(); // je Fahrt: wie viele Änderungen im Spielraum scho
 function adjustLines(d, newAdj = 0) {
   const list = d.adjustments || [];
   const first = esc(d.employee.name.split(' ')[0]);
-  const room = d.tolerance != null ? `im Spielraum von ${esc(eurFlat(d.tolerance))}` : 'im Spielraum';
+  const room = d.tolerance != null ? `within the ${esc(eurFlat(d.tolerance))} tolerance` : 'within tolerance';
   return list.map((x, i) => {
     const v = Number(x.delta) || 0;
-    const cost = Math.abs(v) < 0.005 ? 'ohne Mehrkosten' : `${v > 0 ? 'plus' : 'minus'} ${eur.format(Math.abs(v))}`;
+    const cost = Math.abs(v) < 0.005 ? 'no extra cost' : `${v > 0 ? 'plus' : 'minus'} ${eur.format(Math.abs(v))}`;
     const isNew = i >= list.length - newAdj;
-    return `<p class="approval-adj${isNew ? ' is-new' : ''}">${isNew ? '<i class="adj-live" aria-hidden="true"></i><span class="sr-only">Neu: </span>' : I.clock(16)}<span><b>${first} hat unterwegs geändert:</b> ${esc(x.text)}, <span class="num">${cost}</span>, ${room}. <small>Keine Freigabe nötig.</small></span></p>`;
+    return `<p class="approval-adj${isNew ? ' is-new' : ''}">${isNew ? '<i class="adj-live" aria-hidden="true"></i><span class="sr-only">New: </span>' : I.clock(16)}<span><b>${first} changed on the way:</b> ${esc(x.text)}, <span class="num">${cost}</span>, ${room}. <small>No approval needed.</small></span></p>`;
   }).join('');
 }
 
@@ -1883,37 +1885,37 @@ const approvalNote = new Map(); // je Fahrt: Meldung, wenn eine Entscheidung nic
 
 // Unterschiede zum gewünschten Auto in einer Zeile: Sitze, Koffer, Antrieb, Getriebe.
 function counterDiff(from, to) {
-  const count = (a, b, word) => (b == null ? '' : a == null || a === b ? `${b} ${word}` : `${b} statt ${a} ${word}`);
-  const drive = (x) => (x.electric ? 'Elektro' : 'Verbrenner');
-  const gear = (x) => (x.automatic ? 'Automatik' : 'Schaltung');
-  const word = (a, b) => (a === b ? b : `${b} statt ${a}`);
-  return [count(from.passengers, to.passengers, 'Sitze'), count(from.bags, to.bags, 'Koffer'), word(drive(from), drive(to)), word(gear(from), gear(to))].filter(Boolean).join(' · ');
+  const count = (a, b, word) => (b == null ? '' : a == null || a === b ? `${b} ${word}` : `${b} instead of ${a} ${word}`);
+  const drive = (x) => (x.electric ? 'Electric' : 'Combustion');
+  const gear = (x) => (x.automatic ? 'Automatic' : 'Manual');
+  const word = (a, b) => (a === b ? b : `${b} instead of ${a}`);
+  return [count(from.passengers, to.passengers, 'seats'), count(from.bags, to.bags, 'bags'), word(drive(from), drive(to)), word(gear(from), gear(to))].filter(Boolean).join(' · ');
 }
 
 function counterButton(o, k) {
   if (!k?.offer) return '';
   return `<button type="button" class="btn btn-line approval-go approval-counter" data-decide="counter">
-          <span class="counter-main"><span class="counter-title">Stattdessen ${esc(k.offer.title)} freigeben</span><span class="counter-diff">${esc(counterDiff(o, k.offer))}</span></span>
-          <span class="counter-price"><b class="num">${eur.format(k.price_total)}</b><small class="num">${eur.format(k.saving)} weniger</small></span>
+          <span class="counter-main"><span class="counter-title">Approve ${esc(k.offer.title)} instead</span><span class="counter-diff">${esc(counterDiff(o, k.offer))}</span></span>
+          <span class="counter-price"><b class="num">${eur.format(k.price_total)}</b><small class="num">${eur.format(k.saving)} less</small></span>
         </button>`;
 }
 
 // Was "passend" heißt: die Anforderungen, die Orca aus Fahrt, Vorlieben und Begründung erkannt hat.
 function counterNeeds(k) {
   const n = k?.needs;
-  const parts = n ? [n.seats && `mindestens ${n.seats} Sitze`, n.bags && `${n.bags} Koffer`, n.automatic && 'Automatik'].filter(Boolean) : [];
-  return parts.length ? ` Passend: ${esc(parts.join(', '))}.` : '';
+  const parts = n ? [n.seats && `at least ${n.seats} seats`, n.bags && `${n.bags} ${n.bags === 1 ? 'bag' : 'bags'}`, n.automatic && 'automatic'].filter(Boolean) : [];
+  return parts.length ? ` Needs: ${esc(parts.join(', '))}.` : '';
 }
 // Woher die Anforderungen stammen (Antworten zur Fahrt, gemerkte Vorlieben, Begründung): steht als Hinweis beim Überfahren, damit die Karte kurz bleibt.
-const counterFrom = (k) => (k?.needs?.from?.length ? ` title="Erkannt aus: ${esc(k.needs.from.join(', '))}"` : '');
+const counterFrom = (k) => (k?.needs?.from?.length ? ` title="Detected from: ${esc(k.needs.from.join(', '))}"` : '');
 
 // Entschieden per Gegenvorschlag: was statt des Wunsches freigegeben wurde.
-const counteredLine = (k) => (k ? `<p class="approval-adj">${I.car(16)}<span><b>Dein Gegenvorschlag:</b> ${esc(k.to)} statt ${esc(k.from)}, <span class="num">${eur.format(k.saving)}</span> weniger als angefragt.</span></p>` : '');
+const counteredLine = (k) => (k ? `<p class="approval-adj">${I.car(16)}<span><b>Your counter-offer:</b> ${esc(k.to)} instead of ${esc(k.from)}, <span class="num">${eur.format(k.saving)}</span> less than requested.</span></p>` : '');
 
 // Zeitraum der Buchung in einer Zeile. Abholung und Rückgabe am selben Tag: das Datum nur einmal, dazu die Uhrzeiten.
 const spanText = (b) => (String(b.pickup).slice(0, 10) === String(b.return).slice(0, 10)
-  ? `${fmtShort.format(date(b.pickup))}, ${fmtTime.format(date(b.pickup))} bis ${fmtTime.format(date(b.return))} Uhr`
-  : `${fmtShort.format(date(b.pickup))} bis ${fmtShort.format(date(b.return))}`);
+  ? `${fmtShort.format(date(b.pickup))}, ${fmtTime.format(date(b.pickup))} to ${fmtTime.format(date(b.return))}`
+  : `${fmtShort.format(date(b.pickup))} to ${fmtShort.format(date(b.return))}`);
 
 // Eine Anfrage. Lesereihenfolge: wofür und wer, der Preis als führende Zahl, Regelstatus, Begründung, Fakten, dann die Entscheidung.
 // limit: Tagesbudget aus den Firmenregeln, was: 'new' (eben eingetroffen) oder 'fresh' (eben entschieden).
@@ -1923,18 +1925,18 @@ function approvalCard(d, limit, was = '', newAdj = 0) {
   const a = d.approval;
   const open = d.status === 'pending';
   const first = esc(d.employee.name.split(' ')[0]);
-  const days = `${b.days} ${b.days === 1 ? 'Tag' : 'Tage'}`;
+  const days = `${b.days} ${b.days === 1 ? 'day' : 'days'}`;
   const src = o.image_large || o.image;
   const parts = open ? priceParts(b) : '';
   const stage = `<div class="stage approval-stage${src ? '' : ' is-noimg'}"><div class="stage-head"><div class="stage-name">${esc(o.title)}</div><div class="stage-sub">${esc(subtitle(o))}</div></div><div class="stage-carbox">${GHOST}<div class="stage-cars">${src ? `<img class="stage-car" src="${esc(src)}" alt="${esc(o.title)}">` : ''}</div></div><div class="stage-foot"><div class="stage-specs">${specsHtml(o)}</div></div></div>`;
   const top = `<div class="approval-top">
       <div><h2 class="approval-title">${esc(d.event.title)}</h2><p class="approval-who"><b>${esc(d.employee.name)}</b> · ${esc(spanText(b))} · ${days}</p></div>
-      <div class="approval-price"><span class="approval-total">${eur.format(b.price_total)}</span>${open ? `<span class="approval-day">${eur.format(b.price_day)} pro Tag${limit ? `, Limit ${esc(limit)} €` : ''}</span>` : ''}${parts ? `<span class="approval-day">${esc(parts)}</span>` : ''}</div>
+      <div class="approval-price"><span class="approval-total">${eur.format(b.price_total)}</span>${open ? `<span class="approval-day">${eur.format(b.price_day)} per day${limit ? `, limit €${esc(limit)}` : ''}</span>` : ''}${parts ? `<span class="approval-day">${esc(parts)}</span>` : ''}</div>
     </div>`;
   if (!open) {
     const result = a.decision === 'approved'
-      ? `<div class="approval-result">${I.check(18)}<span>${a.by === 'orca' ? 'Von Orca im Rahmen deiner Vollmacht gebucht' : 'Freigegeben'} · Reservierung ${esc(a.reservation)}</span></div>`
-      : `<div class="approval-result is-no">${I.x(18)}<span>Abgelehnt${a.comment ? `: ${esc(a.comment)}` : ''}</span></div>`;
+      ? `<div class="approval-result">${I.check(18)}<span>${a.by === 'orca' ? 'Booked by Orca under your booking mandate' : 'Approved'} · Reservation ${esc(a.reservation)}</span></div>`
+      : `<div class="approval-result is-no">${I.x(18)}<span>Declined${a.comment ? `: ${esc(a.comment)}` : ''}</span></div>`;
     return `<article class="approval is-done${was === 'fresh' ? ' is-fresh' : ''}" data-id="${esc(d.id)}">${stage}<div class="approval-main">${top}${result}${a.decision === 'approved' ? `${counteredLine(a.countered)}${adjustLines(d, newAdj)}` : ruleAsk(d)}</div></article>`;
   }
   return `<article class="approval${was === 'new' ? ' is-new' : ''}" data-id="${esc(d.id)}">
@@ -1942,17 +1944,17 @@ function approvalCard(d, limit, was = '', newAdj = 0) {
     <div class="approval-main">
       ${top}
       ${checkHtml(b, b.check.notes.join('. ') || b.check.reason)}
-      ${a.alternative ? `<p class="approval-note"${counterFrom(a.counter)}><b>Mehrkosten ${eur.format(a.alternative.extra)}</b> gegenüber dem günstigsten passenden Auto im Budget (${esc(a.alternative.title)}, ${eur.format(a.alternative.price_total)}).${counterNeeds(a.counter)}</p>` : ''}
-      ${d.note ? `<p class="approval-note"><b>Begründung von ${first}:</b> ${esc(d.note)}</p>` : ''}
+      ${a.alternative ? `<p class="approval-note"${counterFrom(a.counter)}><b>${eur.format(a.alternative.extra)} extra</b> compared to the cheapest matching car within budget (${esc(a.alternative.title)}, ${eur.format(a.alternative.price_total)}).${counterNeeds(a.counter)}</p>` : ''}
+      ${d.note ? `<p class="approval-note"><b>${first}'s reason:</b> ${esc(d.note)}</p>` : ''}
       ${factsHtml(b)}
       <div class="approval-actions">
-        <button type="button" class="btn btn-primary approval-go" data-decide="approve">${I.check(18, 3)}<span>Freigeben</span></button>
-        <button type="button" class="btn btn-line approval-go" data-decline>Ablehnen</button>
+        <button type="button" class="btn btn-primary approval-go" data-decide="approve">${I.check(18, 3)}<span>Approve</span></button>
+        <button type="button" class="btn btn-line approval-go" data-decline>Decline</button>
         ${counterButton(o, a.counter)}
         <div class="approval-decline">
-          <input type="text" placeholder="Grund für ${first}, wenn du magst" aria-label="Grund der Ablehnung">
-          <button type="button" class="btn btn-dark" data-decide="decline"><span>Ablehnung senden</span></button>
-          <button type="button" class="btn btn-text" data-decline-back>Zurück</button>
+          <input type="text" placeholder="Reason for ${first}, if you like" aria-label="Reason for declining">
+          <button type="button" class="btn btn-dark" data-decide="decline"><span>Send decline</span></button>
+          <button type="button" class="btn btn-text" data-decline-back>Back</button>
         </div>
       </div>
       ${approvalNote.has(d.id) ? `<p class="approval-error" role="alert">${I.alert(16)}<span>${esc(approvalNote.get(d.id))}</span></p>` : ''}
@@ -1972,7 +1974,7 @@ function renderApprovals(data) {
   state.approvalsKey = key;
   const open = data.approvals.filter((d) => d.status === 'pending');
   const done = data.approvals.filter((d) => d.status !== 'pending');
-  fx.say($('approvals-lede'), open.length ? `${open.length === 1 ? 'Eine Buchung wartet' : `${open.length} Buchungen warten`} auf dich.` : 'Gerade wartet nichts auf dich.');
+  fx.say($('approvals-lede'), open.length ? `${open.length === 1 ? '1 booking is' : `${open.length} bookings are`} waiting for you.` : 'Nothing is waiting for you right now.');
   const first = !known.size;
   const was = (d) => (!known.has(d.id) ? (first ? '' : 'new') : known.get(d.id) !== d.status ? 'fresh' : '');
   const grew = (d) => (knownAdj.has(d.id) ? Math.max(0, (d.adjustments || []).length - knownAdj.get(d.id)) : 0);
@@ -1982,8 +1984,8 @@ function renderApprovals(data) {
   // liegen bei den Firmenregeln, hier steht nur ihr Stand in der Zeile "Deine Vorgaben".
   const moved = fx.places($('approval-list'), '.approval, .approvals-sub');
   $('approval-list').innerHTML = (open.length || done.length)
-    ? `${open.map(card).join('')}${done.length ? `<h2 class="approvals-sub">Entschieden</h2>${done.map(card).join('')}` : ''}`
-    : `<div class="approvals-empty"><span class="approvals-empty-ico">${I.car(20)}</span><p>Sobald jemand aus dem Team bucht, steht die Anfrage hier. Du gibst frei, lehnst ab oder schlägst ein Auto im Budget vor.</p></div>`;
+    ? `${open.map(card).join('')}${done.length ? `<h2 class="approvals-sub">Decided</h2>${done.map(card).join('')}` : ''}`
+    : `<div class="approvals-empty"><span class="approvals-empty-ico">${I.car(20)}</span><p>When someone on the team books, the request shows up here. You approve, decline or suggest a car within budget.</p></div>`;
   fx.glide($('approval-list'), '.approval, .approvals-sub', moved);
   refreshProtect(); // eine Entscheidung ändert, wie viele anstehende Fahrten ohne Schutz sind
   data.approvals.forEach((d) => {
@@ -2011,13 +2013,13 @@ $('approval-list').addEventListener('click', async (ev) => {
   if (!btn || btn.disabled) return;
   card.querySelectorAll('button, input').forEach((n) => { n.disabled = true; });
   btn.classList.add('is-busy');
-  btn.innerHTML = `${SPIN}<span>${btn.dataset.decide === 'approve' ? 'Wird freigegeben' : btn.dataset.decide === 'counter' ? 'Gegenvorschlag wird freigegeben' : 'Wird abgelehnt'}</span>`;
+  btn.innerHTML = `${SPIN}<span>${btn.dataset.decide === 'approve' ? 'Approving' : btn.dataset.decide === 'counter' ? 'Approving counter-offer' : 'Declining'}</span>`;
   try {
     await decide(card.dataset.id, btn.dataset.decide, card.querySelector('input')?.value.trim());
     approvalNote.delete(card.dataset.id);
   } catch (err) {
     console.error(err);
-    approvalNote.set(card.dataset.id, `Das hat nicht geklappt: ${err.message}`);
+    approvalNote.set(card.dataset.id, `That did not work: ${err.message}`);
   }
   state.approvalsKey = '';
   renderApprovals(await loadApprovals());
@@ -2050,20 +2052,20 @@ function ruleAsk(d) {
   const first = esc(d.employee.name.split(' ')[0]);
   const r = ruleAnswers.get(ruleKey(d));
   if (!r) {
-    return `<div class="rule-ask" role="group" aria-label="Ablehnungsgrund als Regel übernehmen"><span class="rule-ask-q">Künftig gelten lassen?</span>
-      <button type="button" class="chip" data-rule-scope="company">Für alle</button>
-      <button type="button" class="chip" data-rule-scope="${esc(d.employee.id)}">Nur für ${first}</button>
-      <button type="button" class="chip" data-rule-scope="once">Nur dieses Mal</button></div>`;
+    return `<div class="rule-ask" role="group" aria-label="Turn decline reason into a rule"><span class="rule-ask-q">Apply this from now on?</span>
+      <button type="button" class="chip" data-rule-scope="company">For everyone</button>
+      <button type="button" class="chip" data-rule-scope="${esc(d.employee.id)}">Only for ${first}</button>
+      <button type="button" class="chip" data-rule-scope="once">Just this once</button></div>`;
   }
-  if (r.state === 'busy') return `<p class="rule-told" role="status">${SPIN}<span>Regel wird angelegt</span></p>`;
-  if (r.state === 'once') return '<p class="rule-told is-quiet"><span>Gilt nur für diese Buchung.</span></p>';
-  const who = r.scope === 'company' ? 'für alle' : `nur für ${first}`;
-  const link = '<button type="button" class="rule-told-link" data-open-rules>Firmenregeln ansehen</button>';
-  if (r.state === 'rule') return `<p class="rule-told is-ok" role="status">${I.check(16)}<span><b>Als Regel ${who} angelegt:</b> ${esc(r.texts.join(', '))}. Offene Fahrten sind neu geprüft. ${link}</span></p>`;
-  if (r.state === 'exists') return `<p class="rule-told" role="status">${I.check(16)}<span><b>Das gilt schon ${who}.</b> Es wurde keine weitere Regel angelegt. ${link}</span></p>`;
-  if (r.state === 'note') return `<p class="rule-told" role="status">${I.alert(16)}<span><b>Das kann ich noch nicht als prüfbare Regel anlegen.</b> Der Satz ist ${who} als Hinweis für Orca gespeichert, automatisch geprüft wird er nicht. ${link}</span></p>`;
-  if (r.state === 'none') return `<p class="rule-told" role="status">${I.alert(16)}<span><b>Das kann ich noch nicht als prüfbare Regel anlegen.</b> Es wurde nichts angelegt. Prüfbar sind bisher ein Budget pro Tag, E-Autos und Fahrzeuggruppen. ${link}</span></p>`;
-  return `<p class="rule-told" role="alert">${I.alert(16)}<span><b>Das hat nicht geklappt:</b> ${esc(r.error || '')} <button type="button" class="rule-told-link" data-rule-retry>Noch einmal fragen</button></span></p>`;
+  if (r.state === 'busy') return `<p class="rule-told" role="status">${SPIN}<span>Creating rule</span></p>`;
+  if (r.state === 'once') return '<p class="rule-told is-quiet"><span>Applies to this booking only.</span></p>';
+  const who = r.scope === 'company' ? 'for everyone' : `only for ${first}`;
+  const link = '<button type="button" class="rule-told-link" data-open-rules>View company rules</button>';
+  if (r.state === 'rule') return `<p class="rule-told is-ok" role="status">${I.check(16)}<span><b>Rule created ${who}:</b> ${esc(r.texts.join(', '))}. Open trips have been rechecked. ${link}</span></p>`;
+  if (r.state === 'exists') return `<p class="rule-told" role="status">${I.check(16)}<span><b>This already applies ${who}.</b> No new rule was created. ${link}</span></p>`;
+  if (r.state === 'note') return `<p class="rule-told" role="status">${I.alert(16)}<span><b>I cannot turn this into a checkable rule yet.</b> The sentence is saved ${who} as a note for Orca, but it is not checked automatically. ${link}</span></p>`;
+  if (r.state === 'none') return `<p class="rule-told" role="status">${I.alert(16)}<span><b>I cannot turn this into a checkable rule yet.</b> Nothing was created. Right now I can check a daily budget, electric cars and vehicle groups. ${link}</span></p>`;
+  return `<p class="rule-told" role="alert">${I.alert(16)}<span><b>That did not work:</b> ${esc(r.error || '')} <button type="button" class="rule-told-link" data-rule-retry>Ask again</button></span></p>`;
 }
 
 $('approval-list').addEventListener('click', async (ev) => {
@@ -2117,10 +2119,10 @@ $('approval-list').addEventListener('click', async (ev) => {
 // ---------- Firmenregeln (Chef) ----------
 
 const KIND_ICON = { max_price_per_day: () => I.tag(16), electric: () => I.bolt(16), exclude_group: () => I.car(16), note: () => I.alert(16) };
-const SOURCE = { pdf: 'Aus PDF', text: 'Aus Satz', manual: 'Einzeln', start: 'Standard' };
+const SOURCE = { pdf: 'From PDF', text: 'From sentence', manual: 'Manual', start: 'Default' };
 const QUICK = [
-  ['electric', 'forbid', 'Keine E-Autos'], ['electric', 'only', 'Nur E-Autos'], ['electric', 'allow', 'E-Autos erlaubt'],
-  ['exclude_group', 'SUV', 'Keine SUVs'], ['exclude_group', 'CONVERTIBLE', 'Keine Cabrios'], ['exclude_group', 'COUPE', 'Keine Coupés'], ['exclude_group', 'VAN', 'Keine Transporter'],
+  ['electric', 'forbid', 'No electric cars'], ['electric', 'only', 'Electric only'], ['electric', 'allow', 'Electric allowed'],
+  ['exclude_group', 'SUV', 'No SUVs'], ['exclude_group', 'CONVERTIBLE', 'No convertibles'], ['exclude_group', 'COUPE', 'No coupes'], ['exclude_group', 'VAN', 'No vans'],
 ];
 const RULE_PDF = svg('<path d="M7 3.500h7l4 4V20.500H7Z"/><path d="M14 3.500v4h4M10 12.500h5M10 16h5"/>', 16);
 // Kopf eines Abschnitts in den Einstellungen: Bereichstitel links, der Stand rechts. Regeln, Schutz-Standard und Vollmacht tragen denselben Kopf,
@@ -2143,35 +2145,35 @@ function renderRulesMain() {
   const isCompany = state.person === 'company';
   const budget = own.find((r) => r.kind === 'max_price_per_day');
   const list = own.length
-    ? `<ul class="rule-rows">${own.map((r) => `<li class="rule-row${state.fresh.has(r.id) ? ' is-changed' : ''}"><span class="row-ico">${KIND_ICON[r.kind]()}</span><span><span class="rule-text">${esc(r.text)}</span>${r.kind === 'note' ? '<br><span class="row-sub">Hinweis für Orca, wird nicht automatisch geprüft</span>' : ''}</span><span class="rule-source">${esc(SOURCE[r.source] || '')}</span><button type="button" class="rule-del" data-del="${esc(r.id)}" aria-label="Regel entfernen: ${esc(r.text)}">${I.x(14)}</button></li>`).join('')}</ul>`
-    : `<p class="rules-empty">${isCompany ? 'Noch keine Firmenregeln. Lade eure Reiserichtlinie hoch oder lege die erste Regel an.' : `Für ${esc(p.name.split(' ')[0])} gelten nur die Firmenregeln. Lege hier fest, was nur für ${esc(p.name.split(' ')[0])} anders ist.`}</p>`;
-  const eff = isCompany ? '' : `<section class="rules-sec" aria-labelledby="h-effective">${secHead('h-effective', 'Gilt insgesamt')}<div class="widget rules-card"><ul class="rule-list">${d.effective[state.person].map((l) => `<li>${I.check(16)}<span>${esc(l)}</span></li>`).join('')}</ul><p class="w-note">Firmenregeln plus persönliche Regeln. Persönliche Regeln gehen vor.</p></div></section>`;
+    ? `<ul class="rule-rows">${own.map((r) => `<li class="rule-row${state.fresh.has(r.id) ? ' is-changed' : ''}"><span class="row-ico">${KIND_ICON[r.kind]()}</span><span><span class="rule-text">${esc(r.text)}</span>${r.kind === 'note' ? '<br><span class="row-sub">Note for Orca, not checked automatically</span>' : ''}</span><span class="rule-source">${esc(SOURCE[r.source] || '')}</span><button type="button" class="rule-del" data-del="${esc(r.id)}" aria-label="Remove rule: ${esc(r.text)}">${I.x(14)}</button></li>`).join('')}</ul>`
+    : `<p class="rules-empty">${isCompany ? 'No company rules yet. Upload your travel policy or add the first rule.' : `Only the company rules apply to ${esc(p.name.split(' ')[0])}. Set here what is different for ${esc(p.name.split(' ')[0])}.`}</p>`;
+  const eff = isCompany ? '' : `<section class="rules-sec" aria-labelledby="h-effective">${secHead('h-effective', 'What applies overall')}<div class="widget rules-card"><ul class="rule-list">${d.effective[state.person].map((l) => `<li>${I.check(16)}<span>${esc(l)}</span></li>`).join('')}</ul><p class="w-note">Company rules plus personal rules. Personal rules take priority.</p></div></section>`;
   // Reihenfolge für die ganze Firma: Regeln (Liste und Hinzufügen in einer Karte), Schutz-Standard, Vollmacht. Für eine Person: ihre Regeln, dann was insgesamt gilt.
   // Jeder Abschnitt hat denselben Kopf (secHead) über genau einer Karte, die Fußnote steht immer als letzte Zeile der Karte.
   $('rules-main').innerHTML = `
-    <header class="rules-head"><h2>${esc(p.name)}</h2><p class="row-sub">${isCompany ? `Gilt für alle bei ${esc(d.company)}` : `${esc(p.role)} · persönliche Regeln`}</p></header>
+    <header class="rules-head"><h2>${esc(p.name)}</h2><p class="row-sub">${isCompany ? `Applies to everyone at ${esc(d.company)}` : `${esc(p.role)} · personal rules`}</p></header>
     <section class="rules-sec" id="rules-list" aria-labelledby="h-rules-list">
-      ${secHead('h-rules-list', isCompany ? 'Regeln' : 'Persönliche Regeln', own.length ? `${own.length} aktiv` : '')}
+      ${secHead('h-rules-list', isCompany ? 'Rules' : 'Personal rules', own.length ? `${own.length} active` : '')}
       <div class="widget rules-card">
         ${list}
         <div class="w-body add-rule">
           <form class="budget-form" id="budget-form">
-            <label for="budget">Budget pro Tag</label>
+            <label for="budget">Budget per day</label>
             <span class="budget-input"><input id="budget" type="number" min="10" max="2000" step="5" inputmode="numeric" placeholder="90" value="${budget ? esc(budget.value) : ''}"><span>€</span></span>
-            <button type="submit" class="btn btn-line">${budget ? 'Ändern' : 'Setzen'}</button>
+            <button type="submit" class="btn btn-line">${budget ? 'Change' : 'Set'}</button>
             ${LIMIT_MIRROR}
           </form>
-          <div class="quick-rules" role="group" aria-labelledby="quick-label"><span class="add-label" id="quick-label">Häufige Regeln</span>
+          <div class="quick-rules" role="group" aria-labelledby="quick-label"><span class="add-label" id="quick-label">Common rules</span>
             <div class="chips">${QUICK.map(([k, v, label]) => `<button type="button" class="chip" data-quick="${k}|${v}">${label}</button>`).join('')}</div></div>
           <form class="rule-text-form" id="rule-text-form">
-            <label for="rule-text">In eigenen Worten</label>
-            <textarea id="rule-text" rows="2" placeholder="Zum Beispiel: Höchstens 70 € pro Tag, keine SUVs, Kombis nur bei Messen"></textarea>
-            <button type="submit" class="btn btn-line">Übernehmen</button>
+            <label for="rule-text">In your own words</label>
+            <textarea id="rule-text" rows="2" placeholder="For example: At most €70 per day, no SUVs, station wagons only for trade fairs"></textarea>
+            <button type="submit" class="btn btn-line">Add</button>
           </form>
         </div>
         <label class="drop" id="drop" for="pdf">
           <span class="row-ico">${RULE_PDF}</span>
-          <span><b>Reiserichtlinie als PDF hochladen</b><br><span class="row-sub">Orca übernimmt die Mietwagen-Regeln daraus. Datei hierher ziehen oder klicken.</span></span>
+          <span><b>Upload travel policy as PDF</b><br><span class="row-sub">Orca picks up the rental car rules from it. Drag the file here or click.</span></span>
           <input id="pdf" type="file" accept="application/pdf,.pdf" class="sr-only">
         </label>
         <p class="rule-feedback" id="rule-feedback" role="status">${esc(state.ruleNote)}</p>
@@ -2193,14 +2195,14 @@ function renderRulesMain() {
 
 function renderRules() {
   if (!state.rules) return;
-  $('rules-lede').textContent = `Orca prüft jede Buchung gegen diese Vorgaben. Abweichungen gehen zur Freigabe an ${state.rules.approver}.`;
+  $('rules-lede').textContent = `Orca checks every booking against these rules. Exceptions go to ${state.rules.approver} for approval.`;
   renderPeople();
   renderRulesMain();
 }
 
 async function ruleAction(call, describe) {
   const fb = $('rule-feedback');
-  if (fb) fb.textContent = 'Wird übernommen …';
+  if (fb) fb.textContent = 'Saving…';
   try {
     const before = new Set(state.rules.rules.map((r) => r.id));
     const res = await call();
@@ -2208,15 +2210,15 @@ async function ruleAction(call, describe) {
     state.fresh = new Set(res.rules.filter((r) => !before.has(r.id)).map((r) => r.id));
     state.ruleNote = describe(res);
   } catch (err) {
-    state.ruleNote = `Das hat nicht geklappt: ${err.message}`;
+    state.ruleNote = `That did not work: ${err.message}`;
   }
   renderRules();
 }
 
 const addedText = (res, from) => {
   const n = res.added?.length || 0;
-  if (!n) return `In ${from} habe ich keine neue Mietwagen-Regel gefunden.`;
-  return `${n === 1 ? 'Eine Regel' : `${n} Regeln`} aus ${from} übernommen${res.how === 'llm' ? ', erkannt von Orca' : ''}. Offene Fahrten werden sofort neu geprüft.`;
+  if (!n) return `I found no new rental car rule in ${from}.`;
+  return `${n === 1 ? '1 rule' : `${n} rules`} added from ${from}${res.how === 'llm' ? ', recognized by Orca' : ''}. Open trips are rechecked right away.`;
 };
 
 $('people').addEventListener('click', (ev) => {
@@ -2230,11 +2232,11 @@ $('people').addEventListener('click', (ev) => {
 
 $('rules-main').addEventListener('click', (ev) => {
   const del = ev.target.closest('[data-del]');
-  if (del) return ruleAction(() => deleteRule(del.dataset.del), () => 'Regel entfernt.');
+  if (del) return ruleAction(() => deleteRule(del.dataset.del), () => 'Rule removed.');
   const q = ev.target.closest('[data-quick]');
   if (q) {
     const [kind, value] = q.dataset.quick.split('|');
-    ruleAction(() => addRule(state.person, kind, value), () => `${q.textContent} gilt jetzt.`);
+    ruleAction(() => addRule(state.person, kind, value), () => `${q.textContent} now applies.`);
   }
 });
 
@@ -2242,11 +2244,11 @@ $('rules-main').addEventListener('submit', (ev) => {
   ev.preventDefault();
   if (ev.target.id === 'budget-form') {
     const v = $('budget').value;
-    if (v) ruleAction(() => addRule(state.person, 'max_price_per_day', Number(v)), () => `Budget auf ${v} € pro Tag gesetzt.`);
+    if (v) ruleAction(() => addRule(state.person, 'max_price_per_day', Number(v)), () => `Budget set to €${v} per day.`);
   }
   if (ev.target.id === 'rule-text-form') {
     const t = $('rule-text').value.trim();
-    if (t) ruleAction(() => addRuleText(state.person, t), (res) => addedText(res, 'deinem Satz'));
+    if (t) ruleAction(() => addRuleText(state.person, t), (res) => addedText(res, 'your sentence'));
   }
 });
 
@@ -2284,39 +2286,40 @@ function protectHtml(p) {
   const n = (v, one, many) => `${v} ${v === 1 ? one : many}`;
   const cur = p.options.find((o) => o.key === p.current);
   const none = p.options.find((o) => o.key === 'none');
-  const scope = `${n(p.trips, 'Fahrt', 'Fahrten')}, ${n(p.days, 'Miettag', 'Miettage')}`;
-  const all = p.trips === 1 ? '' : 'alle ';
-  const claim = !p.trips ? 'Gerade steht keine Fahrt an'
-    : p.uncovered >= p.trips ? `${scope}, ${all}ohne Schutz`
-      : p.uncovered > 0 ? `${scope}, ${p.uncovered} davon ohne Schutz` : `${scope}, ${all}mit Schutz`;
-  const risk = riskText(none?.text).replace(/^bis Fahrzeugwert$/i, 'bis zum Fahrzeugwert');
-  const lede = !p.trips ? 'Der Firmenstandard gilt für jede Fahrt, die neu dazukommt.'
-    : p.uncovered > 0 ? `Bei einem Schaden haftet die Fahrerin${risk && risk !== 'nichts' ? ` ${risk}` : ' selbst'}.`
-      : cur ? `Firmenstandard ist ${cur.title}. ${cur.text || ''}`.trim() : '';
+  const scope = `${n(p.trips, 'trip', 'trips')}, ${n(p.days, 'rental day', 'rental days')}`;
+  const all = p.trips === 1 ? '' : 'all ';
+  const claim = !p.trips ? 'No trips coming up right now'
+    : p.uncovered >= p.trips ? `${scope}, ${all}without protection`
+      : p.uncovered > 0 ? `${scope}, ${p.uncovered} of them without protection` : `${scope}, ${all}with protection`;
+  // Text kommt vom Backend: deutsche und englische Fassung werden beide erkannt.
+  const risk = riskText(none?.text).replace(/^(bis (zum )?Fahrzeugwert|up to (the |full )?vehicle value)$/i, 'up to the vehicle value');
+  const lede = !p.trips ? 'The company default applies to every new trip.'
+    : p.uncovered > 0 ? `If there is damage, the driver is liable${risk && risk !== 'nothing' ? ` ${risk}` : ' personally'}.`
+      : cur ? `Company default is ${cur.title}. ${cur.text || ''}`.trim() : '';
   const opt = (o) => {
     const on = o.key === p.current;
     const busy = o.key === protect.busy;
-    const pick = busy ? `${SPIN}Wird gesetzt` : on ? `${I.check(13, 3)}Firmenstandard` : 'Als Standard wählen';
+    const pick = busy ? `${SPIN}Setting` : on ? `${I.check(13, 3)}Company default` : 'Make default';
     const sum = Number(o.total) > 0.005
-      ? `<b class="num">${eur.format(o.total)}</b><small class="num">${eur.format(o.per_day)} pro Tag</small>`
-      : `<b class="num">${eur.format(0)}</b><small>ohne Aufpreis</small>`;
+      ? `<b class="num">${eur.format(o.total)}</b><small class="num">${eur.format(o.per_day)} per day</small>`
+      : `<b class="num">${eur.format(0)}</b><small>no surcharge</small>`;
     return `<button type="button" class="protect-opt${o.key === protect.set ? ' is-set' : ''}" data-protect="${esc(o.key)}" aria-pressed="${on}"${busy ? ' aria-busy="true"' : ''}>
       <span class="protect-name">${esc(o.title)}</span><span class="protect-text">${esc(o.text || '')}</span><span class="protect-sum">${sum}</span><span class="protect-pick">${pick}</span>
     </button>`;
   };
   const source = p.real === true
-    ? 'Echte Preise vom SIXT-Testserver, keine Marktpreise.'
-    : 'Die Preise sind Demo-Werte, keine SIXT-Preise.';
-  return `${protectHead(cur?.title || 'Kein Standard')}
+    ? 'Real prices from the SIXT test server, not market prices.'
+    : 'Prices are demo values, not SIXT prices.';
+  return `${protectHead(cur?.title || 'No default')}
   <div class="widget rules-card protect">
     <div class="sec-lead"><p class="sec-claim num">${esc(claim)}.</p>${lede ? `<p class="sec-rest">${esc(lede)}</p>` : ''}</div>
-    <div class="protect-opts" role="group" aria-label="Firmenstandard für den Schutz wählen">${p.options.map(opt).join('')}</div>
+    <div class="protect-opts" role="group" aria-label="Choose the company default for protection">${p.options.map(opt).join('')}</div>
     <p class="protect-note" role="status">${esc(protect.note)}</p>
-    <p class="w-note">${source} Gilt sofort für alle offenen Fahrten.</p>
+    <p class="w-note">${source} Applies right away to all open trips.</p>
   </div>`;
 }
 // Kopf des Abschnitts: Titel links, der Stand rechts. Gleich gebaut wie bei Regeln und Vollmacht (secHead).
-const protectHead = (meta) => secHead('h-protect', 'Schutz-Standard', esc(meta));
+const protectHead = (meta) => secHead('h-protect', 'Default protection', esc(meta));
 
 function renderProtect() {
   const slot = $('protect');
@@ -2325,8 +2328,8 @@ function renderProtect() {
   // Ohne Pakete (noch keine Fahrt mit Angebot oder SIXT antwortet nicht) bleibt der Abschnitt stehen und sagt, wann er sich füllt
   slot.innerHTML = protect.data ? protectHtml(protect.data)
     : `${protectHead(PROTECT_NAME[protect.current] || '')}<div class="widget rules-card"><p class="rules-empty">${protect.tried
-      ? 'Sobald eine Fahrt mit Angebot ansteht, stehen hier die Schutzpakete mit echten Preisen.'
-      : 'Schutzpakete werden geladen'}</p></div>`;
+      ? 'Once a trip with an offer comes up, the protection packages with real prices show up here.'
+      : 'Loading protection packages'}</p></div>`;
   if (focus) slot.querySelector(`[data-protect="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
 }
 
@@ -2368,9 +2371,9 @@ $('rules-main').addEventListener('click', async (ev) => {
     if (Array.isArray(p?.options)) protect.data = p;
     const now = protect.data.options.find((o) => o.key === protect.data.current);
     protect.set = protect.current = protect.data.current;
-    protect.note = now ? `${now.title} ist jetzt Firmenstandard und gilt für alle offenen Fahrten.` : '';
+    protect.note = now ? `${now.title} is now the company default and applies to all open trips.` : '';
   } catch (err) {
-    protect.note = `Das hat nicht geklappt: ${err.message}. Der Firmenstandard ist unverändert.`;
+    protect.note = `That did not work: ${err.message}. The company default is unchanged.`;
   }
   protect.busy = '';
   renderProtect();
@@ -2388,14 +2391,14 @@ const LIMIT_MIRROR = '<p class="limit-mirror num" id="limit-mirror" role="status
 function limitText(v) {
   const n = v.trips;
   const ok = n - v.none;
-  const other = v.switch ? `, ${v.switch} davon ${v.switch === 1 ? 'braucht' : 'brauchen'} ein anderes Auto` : '';
-  const lost = v.none ? `, ${v.none} ${v.none === 1 ? 'bleibt' : 'bleiben'} ohne passendes Auto` : '';
+  const other = v.switch ? `, ${v.switch} of them ${v.switch === 1 ? 'needs' : 'need'} a different car` : '';
+  const lost = v.none ? `, ${v.none} ${v.none === 1 ? 'is' : 'are'} left without a matching car` : '';
   let trips;
-  if (!n) trips = 'gerade ist keine anstehende Fahrt betroffen';
-  else if (n === 1) trips = v.none ? 'die anstehende Fahrt bleibt ohne passendes Auto' : `die anstehende Fahrt bleibt buchbar${v.switch ? ', braucht aber ein anderes Auto' : ''}`;
-  else if (!ok) trips = `keine der ${n} Fahrten bleibt buchbar`;
-  else trips = `${ok} von ${n} Fahrten ${ok === 1 ? 'bleibt' : 'bleiben'} buchbar${other}${lost}`;
-  return `${trips}. ${v.top ? `Teuerstes erlaubtes Auto: ${v.top.title} (${eur.format(v.top.price_day)} pro Tag)` : 'Kein geladenes Angebot passt in dieses Limit'}.`;
+  if (!n) trips = 'no upcoming trip is affected right now';
+  else if (n === 1) trips = v.none ? 'the upcoming trip is left without a matching car' : `the upcoming trip stays bookable${v.switch ? ', but needs a different car' : ''}`;
+  else if (!ok) trips = `none of the ${n} trips stays bookable`;
+  else trips = `${ok} of ${n} trips ${ok === 1 ? 'stays' : 'stay'} bookable${other}${lost}`;
+  return `${trips}. ${v.top ? `Most expensive allowed car: ${v.top.title} (${eur.format(v.top.price_day)} per day)` : 'No loaded offer fits this limit'}.`;
 }
 
 function paintLimit() {
@@ -2407,13 +2410,13 @@ function paintLimit() {
     el.textContent = limitMirror.note;
   } else if (v) {
     const isToday = v.today_max != null && Math.abs(v.today_max - v.max) < 0.005;
-    const then = v.today ? `Bei deinem heutigen Limit von ${money(v.today.max)}: ${v.today.top ? `${v.today.top.title} (${eur.format(v.today.top.price_day)})` : 'kein passendes Angebot'}.` : v.today_max == null ? 'Heute gilt kein Limit.' : '';
-    el.innerHTML = `<b>${isToday ? `Bei deinem heutigen Limit von ${esc(money(v.max))} pro Tag` : `Bei ${esc(money(v.max))} pro Tag`}:</b> ${esc(limitText(v))}${then ? `<span class="limit-then">${esc(then)}</span>` : ''}`;
+    const then = v.today ? `With your current limit of ${money(v.today.max)}: ${v.today.top ? `${v.today.top.title} (${eur.format(v.today.top.price_day)})` : 'no matching offer'}.` : v.today_max == null ? 'No limit applies today.' : '';
+    el.innerHTML = `<b>${isToday ? `With your current limit of ${esc(money(v.max))} per day` : `At ${esc(money(v.max))} per day`}:</b> ${esc(limitText(v))}${then ? `<span class="limit-then">${esc(then)}</span>` : ''}`;
   } else {
     el.textContent = '';
   }
   $('limit-foot').textContent = v && !limitMirror.note
-    ? `Echte Preise vom SIXT-Testserver, keine Marktpreise.${v.complete ? '' : ' Für manche Fahrten sind bisher nur die günstigsten Angebote geladen.'}`
+    ? `Real prices from the SIXT test server, not market prices.${v.complete ? '' : ' For some trips only the cheapest offers are loaded so far.'}`
     : '';
 }
 
@@ -2431,8 +2434,8 @@ function askLimit(raw, delay = 250) {
     limitMirror.note = note;
     paintLimit();
   };
-  if (v == null) return stop('Tippe ein Budget, und Orca rechnet mit den echten Angeboten der anstehenden Fahrten, was es erlaubt.');
-  if (!(v >= 10 && v <= 2000)) return stop('Bitte ein Budget zwischen 10 € und 2.000 € pro Tag eintragen.');
+  if (v == null) return stop('Type a budget and Orca uses the real offers for upcoming trips to show what it allows.');
+  if (!(v >= 10 && v <= 2000)) return stop('Please enter a budget between €10 and €2,000 per day.');
   limitMirror.loading = true;
   limitMirror.note = '';
   paintLimit();
@@ -2443,7 +2446,7 @@ function askLimit(raw, delay = 250) {
       limitMirror.view = res;
     } catch (err) {
       if (seq !== limitMirror.seq) return;
-      limitMirror.note = `Das Limit ließ sich gerade nicht rechnen: ${err.message}`;
+      limitMirror.note = `Could not calculate the limit right now: ${err.message}`;
     }
     limitMirror.loading = false;
     paintLimit();
@@ -2461,49 +2464,48 @@ $('rules-main').addEventListener('input', (ev) => {
 import { loadMandate, setMandate } from './api.js';
 const mandate = { data: null, note: '', timer: 0, n: 0 };
 const MANDATE_SLOT = '<div class="mandate-slot" id="mandate-slot"></div>';
-const euro0 = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+const euro0 = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 const money = (v) => (Number.isInteger(Number(v)) ? euro0.format(v) : eur.format(v));
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 // Die Wirkung in zwei Sätzen: wie viele anstehende Fahrten ohne den Chef laufen, und warum die übrigen weiter zu ihm kommen.
 // Solange die Vollmacht aus ist, steht der erste Satz in der Möglichkeitsform.
 function mandateEffect(m) {
-  if (!m.open) return ['Gerade steht keine Fahrt an.', 'Die Vollmacht gilt für jede Fahrt, die neu dazukommt.'];
-  const sum = m.covered ? `, ${m.covered > 1 ? 'zusammen ' : ''}${eur.format(m.covered_total)}` : '';
-  const end = m.on ? '' : ' laufen';
-  const verb = (one) => (m.on ? (one ? 'läuft' : 'laufen') : (one ? 'würde' : 'würden'));
+  if (!m.open) return ['No trips coming up right now.', 'The booking mandate applies to every new trip.'];
+  const sum = m.covered ? `, ${eur.format(m.covered_total)}${m.covered > 1 ? ' in total' : ''}` : '';
+  const verb = (one) => (m.on ? (one ? 'runs' : 'run') : 'would run');
   let lead;
-  if (m.open === 1) lead = m.covered ? `Die anstehende Fahrt ${verb(true)} ohne dich${end}${sum}.` : `Die anstehende Fahrt ${m.on ? 'kommt' : 'käme'} weiter zu dir.`;
-  else if (!m.covered) lead = `Von ${m.open} anstehenden Fahrten ${verb(true)} keine ohne dich${end}.`;
-  else if (m.covered === m.open) lead = `Alle ${m.open} anstehenden Fahrten ${verb(false)} ohne dich${end}${sum}.`;
-  else lead = `Von ${m.open} anstehenden Fahrten ${verb(m.covered === 1)} ${m.covered} ohne dich${end}${sum}.`;
-  const why = [m.exceptions && `${m.exceptions} über den Firmenregeln`, m.over_trip && `${m.over_trip} über ${money(m.per_trip)} pro Fahrt`,
-    m.over_month && `${m.over_month} über dem Rest des Monatsbetrags`].filter(Boolean);
-  const rest = `${why.length ? `Weiter zu dir: ${why.join(', ')}. ` : ''}${m.on ? 'Über jede Buchung von Orca wirst du informiert.' : 'Solange die Vollmacht aus ist, landet jede Buchung bei dir.'}`;
+  if (m.open === 1) lead = m.covered ? `The upcoming trip ${verb(true)} without you${sum}.` : `The upcoming trip ${m.on ? 'still comes' : 'would still come'} to you.`;
+  else if (!m.covered) lead = `None of the ${m.open} upcoming trips ${verb(false)} without you.`;
+  else if (m.covered === m.open) lead = `All ${m.open} upcoming trips ${verb(false)} without you${sum}.`;
+  else lead = `${m.covered} of ${m.open} upcoming trips ${verb(m.covered === 1)} without you${sum}.`;
+  const why = [m.exceptions && `${m.exceptions} over the company rules`, m.over_trip && `${m.over_trip} over ${money(m.per_trip)} per trip`,
+    m.over_month && `${m.over_month} over what is left of the monthly amount`].filter(Boolean);
+  const rest = `${why.length ? `Still coming to you: ${why.join(', ')}. ` : ''}${m.on ? 'You are notified about every booking Orca makes.' : 'While the booking mandate is off, every booking comes to you.'}`;
   return [lead, rest];
 }
 
 function mandateHtml(m) {
   const cap = (id, key, label, max, step) => `<label class="mandate-cap" for="${id}"><span>${label}</span><span class="budget-input"><input id="${id}" type="number" min="1" max="${max}" step="${step}" inputmode="numeric" value="${esc(m[key])}" data-cap="${key}"><span>€</span></span></label>`;
   return `<section class="rules-sec mandate" id="mandate" aria-labelledby="h-mandate">
-    ${secHead('h-mandate', 'Vollmacht', '', 'mandate-state')}
+    ${secHead('h-mandate', 'Booking mandate', '', 'mandate-state')}
     <div class="widget rules-card">
     <button type="button" class="mandate-switch" id="mandate-on" role="switch" aria-checked="${m.on === true}">
-      <span><span class="row-title">Orca darf im Rahmen selbst buchen</span><span class="row-sub">Was zu den Firmenregeln passt und unter beiden Beträgen bleibt, reserviert Orca sofort. Ausnahmen kommen weiter zu dir.</span></span>
+      <span><span class="row-title">Orca may book on its own within limits</span><span class="row-sub">Anything that fits the company rules and stays under both amounts, Orca reserves right away. Exceptions still come to you.</span></span>
       <span class="switch" aria-hidden="true"></span>
     </button>
-    <div class="mandate-caps">${cap('mandate-trip', 'per_trip', 'Pro Fahrt bis', 5000, 10)}${cap('mandate-month', 'per_month', 'Pro Monat bis', 100000, 50)}</div>
+    <div class="mandate-caps">${cap('mandate-trip', 'per_trip', 'Per trip up to', 5000, 10)}${cap('mandate-month', 'per_month', 'Per month up to', 100000, 50)}</div>
     <div class="mandate-live">
       <p class="mandate-effect num" id="mandate-effect"></p>
       <p class="mandate-rest num" id="mandate-rest"></p>
       <div class="mandate-level">
-        <div class="mandate-level-head"><span class="mandate-level-label">Vollmacht diesen Monat</span><span class="mandate-level-num num" id="mandate-num"></span></div>
-        <div class="meter" id="mandate-meter" role="meter" aria-label="Genutzte Vollmacht diesen Monat" aria-valuemin="0"><i></i></div>
+        <div class="mandate-level-head"><span class="mandate-level-label">Mandate this month</span><span class="mandate-level-num num" id="mandate-num"></span></div>
+        <div class="meter" id="mandate-meter" role="meter" aria-label="Mandate used this month" aria-valuemin="0"><i></i></div>
         <p class="mandate-level-sub" id="mandate-sub"></p>
       </div>
       <p class="mandate-note" id="mandate-note" role="status"></p>
     </div>
-    <p class="w-note">Echte Preise vom SIXT-Testserver, keine Marktpreise. Der Pegel zählt ab dem Start, eine Buchungshistorie eurer Firma kennt Orca noch nicht.</p>
+    <p class="w-note">Real prices from the SIXT test server, not market prices. The meter counts from launch. Orca does not know your company's booking history yet.</p>
     </div>
   </section>`;
 }
@@ -2515,18 +2517,18 @@ function paintMandate() {
   const [lead, rest] = mandateEffect(m);
   $('mandate').classList.toggle('is-on', m.on === true);
   $('mandate-on').setAttribute('aria-checked', m.on === true);
-  $('mandate-state').innerHTML = m.on ? '<i class="live-dot" aria-hidden="true"></i>Erteilt' : 'Aus';
+  $('mandate-state').innerHTML = m.on ? '<i class="live-dot" aria-hidden="true"></i>On' : 'Off';
   $('mandate-effect').textContent = lead;
   $('mandate-rest').textContent = rest;
-  $('mandate-num').innerHTML = `<b>${esc(money(m.used))}</b> von ${esc(money(m.per_month))}`;
+  $('mandate-num').innerHTML = `<b>${esc(money(m.used))}</b> of ${esc(money(m.per_month))}`;
   const meter = $('mandate-meter');
   meter.setAttribute('aria-valuemax', m.per_month);
   meter.setAttribute('aria-valuenow', m.used);
-  meter.setAttribute('aria-valuetext', `${money(m.used)} von ${money(m.per_month)}`);
+  meter.setAttribute('aria-valuetext', `${money(m.used)} of ${money(m.per_month)}`);
   meter.style.setProperty('--fill', m.per_month > 0 ? Math.min(1, m.used / m.per_month).toFixed(4) : 0);
   $('mandate-sub').textContent = m.booked_by_orca
-    ? `${plural(m.booked_by_orca, 'Fahrt', 'Fahrten')} hat Orca im Rahmen der Vollmacht gebucht.`
-    : 'Noch keine Fahrt über die Vollmacht gebucht.';
+    ? `Orca booked ${plural(m.booked_by_orca, 'trip', 'trips')} under the booking mandate.`
+    : 'No trips booked under the mandate yet.';
   $('mandate-note').textContent = mandate.note;
   document.querySelectorAll('#mandate [data-cap]').forEach((n) => {
     if (n !== document.activeElement) n.value = m[n.dataset.cap];
@@ -2546,22 +2548,22 @@ function renderMandate() {
 // wenn alle drei Stände da sind, und zeichnet nur bei Änderung neu, damit Hover und Fokus den Zwei-Sekunden-Takt überstehen.
 const standing = { html: '', from: '' };
 const STANDING_GO = svg('<path d="m9 5 7 7-7 7"/>', 12, 2.6);
-const PROTECT_NAME = { none: 'Kein Extra-Schutz', basic: 'Basic-Schutz', smart: 'Smart-Schutz', all: 'All Inclusive-Schutz' }; // nur solange keine Fahrt mit Paketen ansteht
+const PROTECT_NAME = { none: 'No extra protection', basic: 'Basic protection', smart: 'Smart protection', all: 'All Inclusive protection' }; // nur solange keine Fahrt mit Paketen ansteht
 
 function paintStanding() {
   const el = $('standing');
   const g = state.approvalsData?.guidelines;
   if (!el || !g || !mandate.tried || !protect.tried) return;
-  const item = (key, label, value) => `<button type="button" class="standing-item" data-goto="${key}" title="Bei den Firmenregeln ändern"><span class="standing-key">${label}</span>${value}${STANDING_GO}</button>`;
+  const item = (key, label, value) => `<button type="button" class="standing-item" data-goto="${key}" title="Change in company rules"><span class="standing-key">${label}</span>${value}${STANDING_GO}</button>`;
   const p = protect.data;
   const m = mandate.data;
-  const level = p?.options.find((o) => o.key === p.current)?.title || PROTECT_NAME[protect.current] || 'kein Standard';
+  const level = p?.options.find((o) => o.key === p.current)?.title || PROTECT_NAME[protect.current] || 'no default';
   // Leiser Hinweis, kein Alarm: solange anstehende Fahrten ohne Schutz sind, steht die Zahl an der Pille
-  const bare = p?.uncovered > 0 ? `<small class="num">${plural(p.uncovered, 'Fahrt', 'Fahrten')} ohne Schutz</small>` : '';
-  const html = `<h2 id="standing-title">Deine Vorgaben</h2>
-    ${item('budget', 'Budget', `<b class="num">${g.max_price_per_day ? `${esc(money(g.max_price_per_day))} pro Tag` : 'kein Limit'}</b>`)}
-    ${item('protect', 'Schutz', `<b>${esc(level)}</b>${bare}`)}
-    ${m ? item('mandate', 'Vollmacht', m.on ? `<i class="live-dot" aria-hidden="true"></i><b class="num">${esc(money(m.used))} von ${esc(money(m.per_month))}</b>` : '<b>aus</b>') : ''}`;
+  const bare = p?.uncovered > 0 ? `<small class="num">${plural(p.uncovered, 'trip', 'trips')} without protection</small>` : '';
+  const html = `<h2 id="standing-title">Your settings</h2>
+    ${item('budget', 'Budget', `<b class="num">${g.max_price_per_day ? `${esc(money(g.max_price_per_day))} per day` : 'no limit'}</b>`)}
+    ${item('protect', 'Protection', `<b>${esc(level)}</b>${bare}`)}
+    ${m ? item('mandate', 'Mandate', m.on ? `<i class="live-dot" aria-hidden="true"></i><b class="num">${esc(money(m.used))} of ${esc(money(m.per_month))}</b>` : '<b>off</b>') : ''}`;
   if (html === standing.html) return;
   const key = (n) => n.parentElement.dataset.goto;
   const focus = el.contains(document.activeElement) ? document.activeElement.dataset.goto : null;
@@ -2596,7 +2598,7 @@ async function saveMandate(change, note) {
     mandate.data = await setMandate(change);
     mandate.note = note ? note(mandate.data) : '';
   } catch (err) {
-    mandate.note = `Das hat nicht geklappt: ${err.message}`;
+    mandate.note = `That did not work: ${err.message}`;
   }
   paintMandate();
   paintStanding();
@@ -2607,7 +2609,7 @@ $('rules-main').addEventListener('click', (ev) => {
   if (!sw) return;
   const on = sw.getAttribute('aria-checked') !== 'true';
   sw.setAttribute('aria-checked', on); // sofort umlegen, die Zahlen kommen mit der Antwort
-  saveMandate({ on }, (m) => (m.on ? 'Vollmacht erteilt. Ab der nächsten Buchung reserviert Orca im Rahmen selbst.' : 'Vollmacht entzogen. Jede Buchung kommt wieder zu dir.'));
+  saveMandate({ on }, (m) => (m.on ? 'Booking mandate on. From the next booking, Orca reserves on its own within limits.' : 'Booking mandate off. Every booking comes to you again.'));
 });
 // Beträge: beim Tippen neu rechnen, kurz entprellt. Gespeichert wird der Betrag, sobald er gültig ist.
 $('rules-main').addEventListener('input', (ev) => {
@@ -2618,7 +2620,7 @@ $('rules-main').addEventListener('input', (ev) => {
   const max = Number(ev.target.max);
   if (!(v >= 1 && v <= max)) {
     mandate.timer = 0;
-    mandate.note = ev.target.value === '' ? '' : `Bitte einen Betrag zwischen 1 € und ${money(max)} eintragen.`;
+    mandate.note = ev.target.value === '' ? '' : `Please enter an amount between €1 and ${money(max)}.`;
     if ($('mandate-note')) $('mandate-note').textContent = mandate.note;
     return;
   }
@@ -2657,7 +2659,7 @@ function setBossView() {
 // sie bleibt im Umschalter markiert, und der Rückweg führt in ihre Ansicht.
 const SECTIONS = ['connectors', 'habits', 'rules'];
 const SETTINGS_HOME = { markus: 'rules' }; // wo die Einstellungen für eine Rolle aufgehen, alle anderen: Konnektoren
-const BACK_LABEL = { lena: 'Zurück zu den Fahrten', markus: 'Zurück zu den Freigaben' };
+const BACK_LABEL = { lena: 'Back to trips', markus: 'Back to approvals' };
 
 function viewUrl(role, section = '', at = '') {
   const q = new URLSearchParams();
@@ -2735,32 +2737,32 @@ window.addEventListener('popstate', () => {
 // was sie bewirkt, und ein Kreuz zum Vergessen. Gelernt wird im Chat, hier wird gezeigt und vergessen.
 import { loadPreferences } from './api.js';
 const habits = { list: null, key: '', note: '', busy: new Set() };
-const HABIT_EFFECT = { automatic: 'Wirkt auf die Autowahl', min_bags: 'Wirkt auf die Autowahl', min_seats: 'Wirkt auf die Autowahl', no_evening_pickup: 'Wirkt auf die Abholzeit', note: 'Hinweis für Orca' };
-const habitWhen = (sec) => (sec ? `${fmtShort.format(new Date(sec * 1000))}, ${fmtTime.format(new Date(sec * 1000))} Uhr` : '');
+const HABIT_EFFECT = { automatic: 'Affects car choice', min_bags: 'Affects car choice', min_seats: 'Affects car choice', no_evening_pickup: 'Affects pickup time', note: 'Note for Orca' };
+const habitWhen = (sec) => (sec ? `${fmtShort.format(new Date(sec * 1000))}, ${fmtTime.format(new Date(sec * 1000))}` : '');
 
 function renderHabits() {
   const el = $('habits');
   const list = habits.list;
   const note = `<p class="rule-feedback" role="status">${esc(habits.note)}</p>`;
   if (!list) {
-    el.innerHTML = `<div class="widget rules-card"><p class="rules-empty">Gewohnheiten werden geladen</p>${note}</div>`;
+    el.innerHTML = `<div class="widget rules-card"><p class="rules-empty">Loading habits</p>${note}</div>`;
     return;
   }
   if (!list.length) {
     // Leer: ein Satz, wie man Orca etwas beibringt, und der Weg dorthin
     el.innerHTML = `<div class="widget rules-card"><div class="habits-empty"><span class="row-ico">${MEMO}</span>
-        <div><p class="sec-claim">Noch nichts gemerkt.</p>
-        <p class="sec-rest">Sag es einmal im Chat, zum Beispiel „Ich fahre nur Automatik“ oder „Wir haben immer den Messekoffer dabei“. Orca merkt es sich und richtet jede Fahrt danach aus.</p>
-        <button type="button" class="btn btn-line" data-to-chat>Zu meinen Fahrten</button></div></div>${note}</div>`;
+        <div><p class="sec-claim">Nothing remembered yet.</p>
+        <p class="sec-rest">Just say it once in the chat, for example "I only drive automatic" or "We always bring the trade fair case". Orca remembers and plans every trip around it.</p>
+        <button type="button" class="btn btn-line" data-to-chat>Go to my trips</button></div></div>${note}</div>`;
     return;
   }
   const row = (p) => {
-    const from = [p.from && `Gesagt bei „${p.from}“`, habitWhen(p.at), p.why && `Grund: ${p.why}`].filter(Boolean).join(' · ');
+    const from = [p.from && `Said on "${p.from}"`, habitWhen(p.at), p.why && `Reason: ${p.why}`].filter(Boolean).join(' · ');
     const gone = habits.busy.has(p.id);
-    return `<li class="rule-row${gone ? ' is-leaving' : ''}"><span class="row-ico">${MEMO}</span><span><span class="rule-text">${esc(cap(p.text))}</span><br><span class="row-sub num">${esc(from)}</span></span><span class="rule-source">${esc(HABIT_EFFECT[p.kind] || '')}</span><button type="button" class="rule-del" data-forget="${esc(p.id)}" aria-label="Vergessen: ${esc(p.text)}"${gone ? ' disabled' : ''}>${I.x(14)}</button></li>`;
+    return `<li class="rule-row${gone ? ' is-leaving' : ''}"><span class="row-ico">${MEMO}</span><span><span class="rule-text">${esc(cap(p.text))}</span><br><span class="row-sub num">${esc(from)}</span></span><span class="rule-source">${esc(HABIT_EFFECT[p.kind] || '')}</span><button type="button" class="rule-del" data-forget="${esc(p.id)}" aria-label="Forget: ${esc(p.text)}"${gone ? ' disabled' : ''}>${I.x(14)}</button></li>`;
   };
   const focus = el.contains(document.activeElement) ? document.activeElement.dataset.forget : null;
-  el.innerHTML = `<div class="widget rules-card"><ul class="rule-rows">${list.map(row).join('')}</ul>${note}<p class="w-note">Gilt für jede Fahrt. Firmenregeln gehen vor. Vergessen stellt Fahrten, die danach ausgerichtet waren, auf ihren Vorschlag davor zurück.</p></div>`;
+  el.innerHTML = `<div class="widget rules-card"><ul class="rule-rows">${list.map(row).join('')}</ul>${note}<p class="w-note">Applies to every trip. Company rules take priority. Forgetting a habit returns trips that followed it to their earlier proposal.</p></div>`;
   if (focus) el.querySelector(`[data-forget="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
 }
 
@@ -2772,7 +2774,7 @@ async function refreshHabits() {
     list = (await loadPreferences()).preferences;
   } catch (err) {
     if (habits.list) return; // der letzte Stand bleibt stehen
-    habits.note = `Die Gewohnheiten ließen sich nicht laden: ${err.message}`;
+    habits.note = `Could not load habits: ${err.message}`;
     list = [];
   }
   const key = JSON.stringify(list);
@@ -2794,9 +2796,9 @@ $('habits').addEventListener('click', async (ev) => {
   try {
     habits.list = (await deletePreference(id)).preferences;
     habits.key = JSON.stringify(habits.list);
-    habits.note = `„${what}“ ist vergessen.`;
+    habits.note = `"${what}" is forgotten.`;
   } catch (err) {
-    habits.note = `Das hat nicht geklappt: ${err.message}`;
+    habits.note = `That did not work: ${err.message}`;
   }
   habits.busy.delete(id);
   renderHabits();
@@ -2897,7 +2899,7 @@ async function init() {
     data = await loadCases();
   } catch (err) {
     $('workspace').hidden = false;
-    $('loading').textContent = `${err.message}. Seite neu laden oder Kalender neu verbinden.`;
+    $('loading').textContent = `${err.message}. Reload the page or reconnect your calendar.`;
     return;
   }
   if (!data.connected) {
@@ -2905,7 +2907,7 @@ async function init() {
     const code = authError();
     if (code) {
       $('error').hidden = false;
-      $('error').textContent = errorText[code] || `Verbindung abgebrochen (${code}). Bitte erneut verbinden.`;
+      $('error').textContent = errorText[code] || `Connection interrupted (${code}). Please connect again.`;
     }
     return;
   }
@@ -2930,10 +2932,10 @@ const memory = { list: [], key: null, known: null };
 
 W.memory = (w) => {
   const trips = (w.trips || []).map((t) => `<li><button type="button" class="memo-trip" data-open="${esc(t.id)}"><span class="row-main"><span class="row-title">${esc(t.title)}</span><span class="row-sub">${esc(cap(t.text))}</span></span>${chevron.right}</button></li>`).join('');
-  return `<div class="widget w-memo" role="group" aria-label="Gemerkt für alle Fahrten" data-pref="${esc(w.id)}">
-      <div class="memo-main"><span class="row-ico">${MEMO}</span><span class="row-main"><span class="row-title">${esc(cap(w.text))}</span><span class="row-sub"><span class="memo-on">Gemerkt für alle Fahrten</span><span class="memo-off">Gilt nicht mehr für alle Fahrten</span>${w.why ? ` · Grund: ${esc(w.why)}` : ''}</span></span>
-      <button type="button" class="chip memo-once" ${act({ type: 'pref_once', id: w.id }, 'Nur diesmal')}>Nur diesmal</button></div>
-      ${trips ? `<p class="memo-also">${w.trips.length === 1 ? 'Eine weitere Fahrt' : `${w.trips.length} weitere Fahrten`} gleich angepasst</p><ul class="memo-trips">${trips}</ul>` : ''}
+  return `<div class="widget w-memo" role="group" aria-label="Remembered for all trips" data-pref="${esc(w.id)}">
+      <div class="memo-main"><span class="row-ico">${MEMO}</span><span class="row-main"><span class="row-title">${esc(cap(w.text))}</span><span class="row-sub"><span class="memo-on">Remembered for all trips</span><span class="memo-off">No longer applies to all trips</span>${w.why ? ` · Reason: ${esc(w.why)}` : ''}</span></span>
+      <button type="button" class="chip memo-once" ${act({ type: 'pref_once', id: w.id }, 'Just this once')}>Just this once</button></div>
+      ${trips ? `<p class="memo-also">${w.trips.length === 1 ? '1 more trip' : `${w.trips.length} more trips`} updated too</p><ul class="memo-trips">${trips}</ul>` : ''}
     </div>`;
 };
 
@@ -2959,9 +2961,9 @@ function renderPrefs(list) {
     memory.key = key;
     const el = $('prefs');
     const n = list.length;
-    el.innerHTML = `<div class="prefs-head"><h2>Wie immer</h2>${n ? `<span class="rail-count">${n} gemerkt</span>` : ''}</div>${n
-      ? `<ul class="prefs-list">${list.map((p) => `<li class="pref${fresh.has(p.id) ? ' is-new' : ''}" title="${esc([p.from && `Gesagt bei: ${p.from}`, p.why && `Grund: ${p.why}`].filter(Boolean).join('. '))}"><span>${esc(cap(p.text))}</span><button type="button" class="pref-del" data-forget="${esc(p.id)}" aria-label="Vergessen: ${esc(p.text)}">${I.x(12)}</button></li>`).join('')}</ul>`
-      : '<p class="prefs-empty">Sag Orca einmal, was für dich immer gilt. Es steht dann hier und gilt für jede Fahrt.</p>'}`;
+    el.innerHTML = `<div class="prefs-head"><h2>As always</h2>${n ? `<span class="rail-count">${n} remembered</span>` : ''}</div>${n
+      ? `<ul class="prefs-list">${list.map((p) => `<li class="pref${fresh.has(p.id) ? ' is-new' : ''}" title="${esc([p.from && `Said on: ${p.from}`, p.why && `Reason: ${p.why}`].filter(Boolean).join('. '))}"><span>${esc(cap(p.text))}</span><button type="button" class="pref-del" data-forget="${esc(p.id)}" aria-label="Forget: ${esc(p.text)}">${I.x(12)}</button></li>`).join('')}</ul>`
+      : '<p class="prefs-empty">Tell Orca once what always applies to you. It shows up here and applies to every trip.</p>'}`;
     el.hidden = !n;
   }
   syncMemory();
@@ -2975,7 +2977,7 @@ $('prefs')?.addEventListener('click', async (ev) => {
   try {
     renderPrefs((await deletePreference(b.dataset.forget)).preferences);
   } catch (err) {
-    console.warn(`Vorliebe nicht gelöscht: ${err.message}`);
+    console.warn(`Preference not deleted: ${err.message}`);
     memory.key = null; // Liste beim nächsten Takt neu zeichnen
   }
   tick(); // Fahrten, die an der Vorliebe hingen, sind neu gewählt
@@ -2993,13 +2995,13 @@ import { demoReturned } from './api.js';
 
 const RECEIPT = svg('<path d="M6.500 3.500h11v17l-2.200-1.500-1.800 1.500-1.500-1.500-1.500 1.500-1.800-1.500-2.200 1.500Z"/><path d="M9.500 8.500h5M9.500 12.500h5"/>', 14);
 const SAVE = svg('<path d="M12 4v11M7.500 10.500 12 15l4.500-4.500M5 19.500h14"/>', 16, 2.2);
-const fmtYear = new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'short', year: 'numeric' });
-const stamp = (sec) => `${fmtYear.format(new Date(sec * 1000))}, ${fmtTime.format(new Date(sec * 1000))} Uhr`;
+const fmtYear = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const stamp = (sec) => `${fmtYear.format(new Date(sec * 1000))}, ${fmtTime.format(new Date(sec * 1000))}`;
 
 W.receipt = (w) => {
   const [kst, ...kstName] = String(w.cost_center || '').split(' ');
   const oneDay = w.pickup.slice(0, 10) === w.return.slice(0, 10);
-  const period = oneDay ? `${fmtShort.format(date(w.pickup))}, ${fmtTime.format(date(w.pickup))} bis ${fmtTime.format(date(w.return))} Uhr` : `${when(w.pickup)} bis ${when(w.return)}`;
+  const period = oneDay ? `${fmtShort.format(date(w.pickup))}, ${fmtTime.format(date(w.pickup))} to ${fmtTime.format(date(w.return))}` : `${when(w.pickup)} to ${when(w.return)}`;
   let group = '';
   const lines = (w.lines || []).map((l) => {
     const head = l.group && l.group !== group ? `<tr class="rc-group"><th scope="rowgroup" colspan="2">${esc(l.group)}</th></tr>` : '';
@@ -3007,30 +3009,30 @@ W.receipt = (w) => {
     return `${head}<tr><th scope="row">${esc(l.label)}</th><td>${eur.format(l.amount)}</td></tr>`;
   }).join('');
   const a = w.approval || {};
-  const ok = a.by === 'orca' ? `Im Rahmen der Vollmacht von ${esc(a.who)} gebucht` : `Freigegeben von ${esc(a.who)}`;
+  const ok = a.by === 'orca' ? `Booked under ${esc(a.who)}'s booking mandate` : `Approved by ${esc(a.who)}`;
   const adj = w.adjustments || [];
   const changes = adj.length
-    ? `${adj.map((x) => `<span class="rc-adj"><span>${esc(x.text)}</span>${x.delta != null ? `<b>${esc(deltaText(Number(x.delta)))}</b>` : ''}</span>`).join('')}<small>Ohne neue Freigabe, ${esc(a.who)} wurde informiert (Spielraum ${esc(eurFlat(w.tolerance))}).</small>`
-    : 'Nichts geändert seit der Freigabe';
+    ? `${adj.map((x) => `<span class="rc-adj"><span>${esc(x.text)}</span>${x.delta != null ? `<b>${esc(deltaText(Number(x.delta)))}</b>` : ''}</span>`).join('')}<small>No new approval needed, ${esc(a.who)} was notified (tolerance ${esc(eurFlat(w.tolerance))}).</small>`
+    : 'Nothing changed since approval';
   const over = w.trip_km != null && w.included_km != null ? w.trip_km - w.included_km : 0;
-  const route = `${w.trip_km != null ? `Geplant rund ${esc(w.trip_km)} km` : 'Strecke nicht bekannt'}${w.included_km != null ? `, ${esc(w.included_km)} km inklusive` : w.mileage ? `, ${esc(w.mileage)}` : ''}${over > 0 ? ` <b class="fact-warn">${esc(over)} km darüber</b>` : ''}<small>Schätzung aus dem Plan. Die gefahrenen Kilometer stehen auf der Rechnung von SIXT.</small>`;
+  const route = `${w.trip_km != null ? `Planned about ${esc(w.trip_km)} km` : 'Distance unknown'}${w.included_km != null ? `, ${esc(w.included_km)} km included` : w.mileage ? `, ${esc(w.mileage)}` : ''}${over > 0 ? ` <b class="fact-warn">${esc(over)} km over</b>` : ''}<small>Estimate from the plan. The kilometers driven appear on the SIXT invoice.</small>`;
   const row = (icon, label, value) => `<div>${icon}<dt>${label}</dt><dd>${value}</dd></div>`;
-  return `<div class="widget w-receipt" role="group" aria-label="Buchungsbeleg">
-      <div class="w-head"><span class="w-title">Buchungsbeleg, keine SIXT-Rechnung</span><span class="w-meta">Erstellt ${esc(fmtYear.format(new Date(w.issued_at * 1000)))}</span></div>
+  return `<div class="widget w-receipt" role="group" aria-label="Booking receipt">
+      <div class="w-head"><span class="w-title">Booking receipt, not a SIXT invoice</span><span class="w-meta">Issued ${esc(fmtYear.format(new Date(w.issued_at * 1000)))}</span></div>
       <p class="rc-what"><b>${esc(w.event)}</b><span>${esc(w.traveler)} · ${esc(w.company)}</span><span>${esc(w.car)} · ${esc(period)} · ${esc(w.station)}</span></p>
       <dl class="stats is-fit rc-keys">
-        <div><dt>Kostenstelle</dt><dd>${esc(kst)}</dd><dd class="rc-sub">${esc(kstName.join(' '))}${w.project ? ` · ${esc(w.project)}` : ''}</dd></div>
-        <div><dt>Reservierung</dt><dd>${esc(w.reservation || 'offen')}</dd><dd class="rc-sub">${w.real ? 'Echte Testreservierung, SIXT Stage' : 'Simulierte Nummer'}</dd></div>
-        <div><dt>Vereinbart</dt><dd>${eur.format(w.total)}</dd><dd class="rc-sub">${esc(w.days)} ${w.days === 1 ? 'Tag' : 'Tage'}, Zahlung bei Abholung</dd></div>
+        <div><dt>Cost center</dt><dd>${esc(kst)}</dd><dd class="rc-sub">${esc(kstName.join(' '))}${w.project ? ` · ${esc(w.project)}` : ''}</dd></div>
+        <div><dt>Reservation</dt><dd>${esc(w.reservation || 'pending')}</dd><dd class="rc-sub">${w.real ? 'Real test reservation, SIXT stage' : 'Simulated number'}</dd></div>
+        <div><dt>Agreed</dt><dd>${eur.format(w.total)}</dd><dd class="rc-sub">${esc(w.days)} ${w.days === 1 ? 'day' : 'days'}, pay at pickup</dd></div>
       </dl>
-      <table class="rc-lines"><caption class="sr-only">Preiszeilen</caption><tbody>${lines}</tbody><tfoot><tr><th scope="row">Vereinbarter Preis</th><td>${eur.format(w.total)}</td></tr></tfoot></table>
+      <table class="rc-lines"><caption class="sr-only">Price lines</caption><tbody>${lines}</tbody><tfoot><tr><th scope="row">Agreed price</th><td>${eur.format(w.total)}</td></tr></tfoot></table>
       <dl class="rc-trail">
-        ${row(I.check(15, 2.6), 'Freigabe', `${ok}${a.at ? `<small>${esc(stamp(a.at))}</small>` : ''}${a.comment ? `<small>Kommentar: „${esc(a.comment)}“</small>` : ''}${a.note ? `<small>Begründung: ${esc(a.note)}</small>` : ''}${w.approved_total != null ? `<small>Freigegeben waren ${eur.format(w.approved_total)}, SIXT hat ${eur.format(w.total)} bestätigt.</small>` : ''}`)}
-        ${row(I.back(15), 'Nach der Freigabe', changes)}
-        ${row(ICO.road, 'Strecke', route)}
+        ${row(I.check(15, 2.6), 'Approval', `${ok}${a.at ? `<small>${esc(stamp(a.at))}</small>` : ''}${a.comment ? `<small>Comment: "${esc(a.comment)}"</small>` : ''}${a.note ? `<small>Reason: ${esc(a.note)}</small>` : ''}${w.approved_total != null ? `<small>${eur.format(w.approved_total)} was approved, SIXT confirmed ${eur.format(w.total)}.</small>` : ''}`)}
+        ${row(I.back(15), 'After approval', changes)}
+        ${row(ICO.road, 'Distance', route)}
       </dl>
-      <div class="rc-foot"><button type="button" class="chip rc-print" data-print>${SAVE}Als PDF</button></div>
-      <p class="w-note">Endbetrag, gefahrene Kilometer und Rückgabezeit stehen erst auf der Rechnung von SIXT. ${w.lines_real ? 'Die Preiszeilen sind die Preisaufschlüsselung von SIXT für diese Buchung.' : 'Die Preiszeilen sind aus den Positionen der Buchung gerechnet.'}${w.real ? ' Testreservierung: nichts wird berechnet.' : ''}</p>
+      <div class="rc-foot"><button type="button" class="chip rc-print" data-print>${SAVE}Save as PDF</button></div>
+      <p class="w-note">The final amount, kilometers driven and return time only appear on the SIXT invoice. ${w.lines_real ? 'The price lines are the SIXT price breakdown for this booking.' : 'The price lines are calculated from the booking items.'}${w.real ? ' Test reservation: nothing is charged.' : ''}</p>
     </div>`;
 };
 
@@ -3053,7 +3055,7 @@ window.addEventListener('afterprint', () => $('print-root')?.replaceChildren());
 document.addEventListener('keydown', (ev) => {
   if (ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === 'r') {
     ev.preventDefault();
-    demoReturned(state.selected).then(tick).catch((err) => console.warn(`Rückgabe nicht ausgelöst: ${err.message}`));
+    demoReturned(state.selected).then(tick).catch((err) => console.warn(`Return not triggered: ${err.message}`));
   }
 });
 
@@ -3067,16 +3069,16 @@ W.compare = (w) => {
   // Die empfohlene Antwort steht vorn und ist schwarz, die andere bleibt als ruhige Pille daneben.
   const button = (x, lead) => `<button type="button" class="${lead ? 'w-action' : 'chip'}" ${act(x.action, x.label)}>${esc(x.label)}</button>`;
   const acts = w.ok ? `${button(w.take, true)}${button(w.keep, false)}` : `${button(w.keep, true)}${button(w.take, false)}`;
-  return `<div class="widget w-compare is-${w.ok ? 'ok' : 'no'}" role="group" aria-label="Schalter-Check">
+  return `<div class="widget w-compare is-${w.ok ? 'ok' : 'no'}" role="group" aria-label="Counter check">
       <div class="cmp-top"><span class="status-ico">${w.ok ? I.check(20) : I.x(20)}</span><p class="verdict">${esc(w.verdict)}</p></div>
-      <div class="cmp-say"><span class="row-sub">Zum Vorlesen am Schalter</span><p>„${esc(w.say)}“</p></div>
+      <div class="cmp-say"><span class="row-sub">Read this out at the counter</span><p>"${esc(w.say)}"</p></div>
       <div class="cmp-acts">${acts}</div>
       ${(w.notes || []).map((n) => `<p class="cmp-hint">${I.alert(16)}<span>${esc(n)}</span></p>`).join('')}
-      <table class="cmp"><caption class="sr-only">${esc(w.booked_label)} gegen angeboten</caption>
-        <thead><tr><td></td>${head(w.booked, w.booked_label)}${head(w.offered, 'Angeboten')}</tr></thead>
+      <table class="cmp"><caption class="sr-only">${esc(w.booked_label)} versus offered</caption>
+        <thead><tr><td></td>${head(w.booked, w.booked_label)}${head(w.offered, 'Offered')}</tr></thead>
         <tbody>${rows}</tbody>
       </table>
-      <p class="w-note">${w.in_slot === false ? 'Die Daten des angebotenen Autos stammen aus echten SIXT-Angeboten für einen anderen Tag.' : `Die Daten des angebotenen Autos stammen aus den Angeboten von SIXT an der Station ${esc(w.station)} für deinen Zeitraum.`} Der Wagen am Schalter kann in der Ausstattung abweichen. Das Urteil folgt festen Regeln: dein Bedarf, die Firmenregeln, der Preis.</p>
+      <p class="w-note">${w.in_slot === false ? 'The offered car\'s data comes from real SIXT offers for a different day.' : `The offered car's data comes from SIXT offers at ${esc(w.station)} for your period.`} The car at the counter may differ in equipment. The verdict follows fixed rules: your needs, the company rules, the price.</p>
     </div>`;
 };
 
@@ -3086,12 +3088,12 @@ import { demoFlightCancelled, demoNextSignal, markSeen } from './api.js';
 document.addEventListener('keydown', (ev) => {
   if (ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === 'f') {
     ev.preventDefault();
-    demoFlightCancelled().then(tick).catch((err) => console.warn(`Flugausfall nicht ausgelöst: ${err.message}`));
+    demoFlightCancelled().then(tick).catch((err) => console.warn(`Flight cancellation not triggered: ${err.message}`));
   }
   // Strg+Umschalt+M: das nächste Demo-Signal (Mail, Slack) kommt herein, die Engine ordnet es einer Fahrt zu
   if (ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === 'm') {
     ev.preventDefault();
-    demoNextSignal().then((s) => console.info(`Signal: ${s.source} ${s.title}`)).catch((err) => console.warn(`Kein Demo-Signal: ${err.message}`));
+    demoNextSignal().then((s) => console.info(`Signal: ${s.source} ${s.title}`)).catch((err) => console.warn(`No demo signal: ${err.message}`));
   }
 });
 // #case-id in der Adresse öffnet die Fahrt, auch ohne Neuladen
@@ -3124,7 +3126,7 @@ const STACK_ICON = svg('<rect x="4" y="10" width="16" height="10" rx="2.5"/><pat
 const CHAT_ICON = svg('<path d="M5 5.500h14a1.500 1.500 0 0 1 1.500 1.500v8a1.500 1.500 0 0 1-1.500 1.500h-6.500L8 20v-3.500H5A1.500 1.500 0 0 1 3.500 15V7A1.500 1.500 0 0 1 5 5.500Z"/>', 16);
 const AVATAR_SMALL = '<img class="avatar" src="/static/orca.svg" alt="" width="24" height="24">';
 const DECK_SPRING = 'cubic-bezier(.2, .9, .25, 1)';
-const trips = (n, one = 'Eine Fahrt') => (n === 1 ? one : `${n} Fahrten`);
+const trips = (n, one = '1 trip') => (n === 1 ? one : `${n} trips`);
 
 // Im Stapel geklärte Fahrten tragen in der Schiene einen Haken statt des Autonamens. Sonst bleibt die Zeile, wie sie war.
 function stackReady(c) {
@@ -3151,13 +3153,13 @@ function stackRow() {
   if (mode === 'none' || (mode !== 'card' && !stack.open && d.ready.count < 2)) return '';
   const head = (num, word) => `<span class="case-date">${STACK_ICON}<span class="case-day num">${num}</span><span class="case-month">${word}</span></span>`;
   const row = (date, title, place, line) => `<button type="button" class="case case-stack" data-stack>${date}<span class="case-body"><span class="case-title">${title}</span><span class="case-place">${place}</span><span class="case-line">${line}</span></span></button>`;
-  if (mode === 'booked') return row(head(stack.booked.count, 'heute'), stack.booked.count === 1 ? 'Fahrt gebucht' : 'Fahrten gebucht', 'In einem Zug', `<span class="tag tag-ready">${I.check(13, 3)}Erledigt</span><span class="case-price">${eur.format(stack.booked.total)}</span>`);
+  if (mode === 'booked') return row(head(stack.booked.count, 'today'), stack.booked.count === 1 ? 'Trip booked' : 'Trips booked', 'All in one go', `<span class="tag tag-ready">${I.check(13, 3)}Done</span><span class="case-price">${eur.format(stack.booked.total)}</span>`);
   if (mode === 'card' || mode === 'wait') {
-    return row(head(n || stack.sending, 'offen'), (n || stack.sending) === 1 ? 'Entscheidung' : 'Entscheidungen', `Dann ${d.trips === 1 ? 'ist eine Fahrt' : `sind ${d.trips} Fahrten`} fertig`,
-      `${mode === 'wait' ? `<span class="tag tag-wait">${SPIN}Wird übernommen</span>` : '<span class="tag tag-ask"><i></i>Ein Tipp je Frage</span>'}<span class="case-price">${eur.format(d.total)}</span>`);
+    return row(head(n || stack.sending, 'open'), (n || stack.sending) === 1 ? 'Decision' : 'Decisions', `Then ${d.trips === 1 ? '1 trip is' : `${d.trips} trips are`} ready`,
+      `${mode === 'wait' ? `<span class="tag tag-wait">${SPIN}Saving</span>` : '<span class="tag tag-ask"><i></i>One tap per question</span>'}<span class="case-price">${eur.format(d.total)}</span>`);
   }
-  return row(head(d.ready.count, 'fertig'), d.ready.count === 1 ? 'Fahrt fertig' : 'Fahrten fertig', 'Alle auf einmal buchen',
-    `<span class="tag tag-ready">${I.check(13, 3)}Geklärt</span><span class="case-price">${eur.format(d.ready.total)}</span>`);
+  return row(head(d.ready.count, 'ready'), d.ready.count === 1 ? 'Trip ready' : 'Trips ready', 'Book all at once',
+    `<span class="tag tag-ready">${I.check(13, 3)}Sorted</span><span class="case-price">${eur.format(d.ready.total)}</span>`);
 }
 
 // Der Stapel ist gewählt (weiße Karte), die Fahrt der aktuellen Karte ist leise hinterlegt.
@@ -3194,35 +3196,35 @@ function leaveStack() {
 
 function decisionCard(item, step, total) {
   const car = `<span class="dcard-car">${item.image ? `<img src="${esc(item.image)}" alt="">` : I.car(24)}</span>`;
-  const answers = item.options.map((o, i) => `<button type="button" class="answer${i === item.recommended ? ' is-rec' : ''}" data-i="${i}"><span class="key" aria-hidden="true">${i + 1}</span><span>${esc(o.label)}</span>${o.chat ? `<span class="answer-chat" title="Öffnet den Chat der Fahrt">${CHAT_ICON}<span class="sr-only">, öffnet den Chat der Fahrt</span></span>` : ''}${i === item.recommended ? '<span class="key key-enter" aria-hidden="true">Enter</span>' : ''}</button>`).join('');
+  const answers = item.options.map((o, i) => `<button type="button" class="answer${i === item.recommended ? ' is-rec' : ''}" data-i="${i}"><span class="key" aria-hidden="true">${i + 1}</span><span>${esc(o.label)}</span>${o.chat ? `<span class="answer-chat" title="Opens the trip chat">${CHAT_ICON}<span class="sr-only">, opens the trip chat</span></span>` : ''}${i === item.recommended ? '<span class="key key-enter" aria-hidden="true">Enter</span>' : ''}</button>`).join('');
   return `<article class="dcard" data-case="${esc(item.case_id)}" data-rec="${item.recommended}" aria-label="${esc(item.label)}, ${esc(item.title)}">
-    <header class="dcard-head">${car}<span class="dcard-trip"><span class="dcard-title">${esc(item.title)}</span><span class="dcard-meta">${esc(fmtShort.format(date(item.start)))} · ${esc(item.car)}</span></span><span class="dcard-step">${step} von ${total}</span></header>
-    <div class="dcard-body"><h3 class="dcard-q">${esc(item.text)}</h3>${item.advice ? `<p class="dcard-advice">${AVATAR_SMALL}<span>${esc(item.advice)}</span></p>` : ''}<div class="answers" role="group" aria-label="Antwort wählen">${answers}</div></div>
+    <header class="dcard-head">${car}<span class="dcard-trip"><span class="dcard-title">${esc(item.title)}</span><span class="dcard-meta">${esc(fmtShort.format(date(item.start)))} · ${esc(item.car)}</span></span><span class="dcard-step">${step} of ${total}</span></header>
+    <div class="dcard-body"><h3 class="dcard-q">${esc(item.text)}</h3>${item.advice ? `<p class="dcard-advice">${AVATAR_SMALL}<span>${esc(item.advice)}</span></p>` : ''}<div class="answers" role="group" aria-label="Choose an answer">${answers}</div></div>
   </article>`;
 }
 
 // Nach der letzten Karte: Summe und der eine verbindliche Knopf. Nach dem Buchen: was jetzt wo liegt.
 function sumCard() {
-  const who = state.employee?.approver || 'dein Chef';
+  const who = state.employee?.approver || 'your manager';
   if (stack.booked) {
     const rows = stack.booked.booked.map((x) => state.cases.find((c) => c.id === x.id) || x);
     const ok = rows.filter((c) => c.status === 'approved').length;
     const wait = rows.filter((c) => c.status === 'pending').length;
-    const text = !wait && ok ? `${ok === 1 ? 'Der Wagen ist' : 'Alle Wagen sind'} reserviert, bezahlt wird bei der Abholung.`
-      : ok ? `${trips(ok)} ${ok === 1 ? 'ist' : 'sind'} schon reserviert, ${wait === 1 ? 'eine wartet' : `${wait} warten`} auf die Freigabe von ${esc(who)}.`
-        : `Die Freigabe liegt jetzt bei ${esc(who)}. Ich melde mich im Chat jeder Fahrt, sobald entschieden ist. Bezahlt wird bei der Abholung.`;
+    const text = !wait && ok ? `${ok === 1 ? 'The car is' : 'All cars are'} reserved, you pay at pickup.`
+      : ok ? `${trips(ok)} ${ok === 1 ? 'is' : 'are'} already reserved, ${wait === 1 ? '1 is' : `${wait} are`} waiting for approval from ${esc(who)}.`
+        : `Approval is now with ${esc(who)}. I will post in each trip's chat once it is decided. You pay at pickup.`;
     return `<article class="dcard dcard-sum"><div class="dcard-body">
-      <div class="check">${I.check(16)}<span>${trips(rows.length)} gebucht</span></div>
+      <div class="check">${I.check(16)}<span>${trips(rows.length)} booked</span></div>
       <p class="sum-lede">${text}</p>
-      <div class="total"><span class="total-label">Zusammen</span><span class="total-price num">${eur.format(stack.booked.total)}</span></div>
-      ${rows[0] ? `<button type="button" class="btn btn-dark btn-large" data-open="${esc(rows[0].id)}">Erste Fahrt öffnen</button>` : ''}
+      <div class="total"><span class="total-label">Total</span><span class="total-price num">${eur.format(stack.booked.total)}</span></div>
+      ${rows[0] ? `<button type="button" class="btn btn-dark btn-large" data-open="${esc(rows[0].id)}">Open first trip</button>` : ''}
     </div></article>`;
   }
   const r = stack.data.ready;
   return `<article class="dcard dcard-sum"><div class="dcard-body">
-    <div class="total"><span class="total-label">Zusammen für ${trips(r.count, 'eine Fahrt')}</span><span class="total-price num">${eur.format(r.total)}</span></div>
-    <button type="button" class="cta" id="book-all"><span>Alle buchen</span><span class="key" aria-hidden="true">Enter</span></button>
-    <p class="b-fine">Ein Klick bucht ${r.count === 1 ? 'die Fahrt' : `alle ${r.count} Fahrten`}. Danach gibt ${esc(who)} frei, bezahlt wird bei der Abholung.</p>
+    <div class="total"><span class="total-label">Total for ${trips(r.count)}</span><span class="total-price num">${eur.format(r.total)}</span></div>
+    <button type="button" class="cta" id="book-all"><span>Book all</span><span class="key" aria-hidden="true">Enter</span></button>
+    <p class="b-fine">One click books ${r.count === 1 ? 'the trip' : `all ${r.count} trips`}. Then ${esc(who)} approves, and you pay at pickup.</p>
   </div></article>`;
 }
 
@@ -3273,15 +3275,15 @@ function renderStack(how = '') {
   }
   const item = stack.items[0];
   const total = stack.done + stack.items.length;
-  const who = state.employee?.approver || 'dein Chef';
+  const who = state.employee?.approver || 'your manager';
   const asking = mode === 'card' || mode === 'wait';
-  const title = mode === 'booked' ? `${trips(stack.booked.count)} gebucht`
-    : asking ? `${total === 1 ? 'Eine Entscheidung' : `${total} Entscheidungen`}, dann ${d.trips === 1 ? 'ist eine Fahrt' : `sind ${d.trips} Fahrten`} fertig`
-      : `${trips(d.ready.count)} fertig`;
-  const prep = d.preparing ? `<span class="stack-prep">${SPIN}${d.preparing === 1 ? 'Ein Vorschlag wird' : `${d.preparing} Vorschläge werden`} noch gebaut</span>` : '';
-  const sub = (mode === 'booked' ? `<span>Liegt zur Freigabe bei ${esc(who)}.</span>`
-    : asking ? `<span>Den Rest hat Orca vorbereitet.</span>${prep}`
-      : '<span>Alles geklärt.</span>')
+  const title = mode === 'booked' ? `${trips(stack.booked.count)} booked`
+    : asking ? `${total === 1 ? '1 decision' : `${total} decisions`}, then ${d.trips === 1 ? '1 trip is' : `${d.trips} trips are`} ready`
+      : `${trips(d.ready.count)} ready`;
+  const prep = d.preparing ? `<span class="stack-prep">${SPIN}${d.preparing === 1 ? '1 proposal is' : `${d.preparing} proposals are`} still being built</span>` : '';
+  const sub = (mode === 'booked' ? `<span>Waiting for approval from ${esc(who)}.</span>`
+    : asking ? `<span>Orca has prepared the rest.</span>${prep}`
+      : '<span>All sorted.</span>')
     + (stack.error ? `<span class="stack-error" role="alert">${esc(stack.error)}</span>` : '');
   if ($('stack-title').textContent !== title) $('stack-title').textContent = title;
   if ($('stack-sub').innerHTML !== sub) $('stack-sub').innerHTML = sub;
@@ -3296,11 +3298,11 @@ function renderStack(how = '') {
         : sumCard(), how);
   } else if (mode === 'card') {
     const step = $('deck').querySelector('.dcard:not(.is-leaving) .dcard-step');
-    if (step) step.textContent = `${stack.done + 1} von ${total}`;
+    if (step) step.textContent = `${stack.done + 1} of ${total}`;
   }
   if ($('stack-wait')) $('stack-wait').textContent = stackWaitText();
   const foot = mode === 'card'
-    ? `<button type="button" class="btn btn-text stack-chat" data-open="${esc(item.case_id)}">${CHAT_ICON}Fahrt im Chat öffnen</button>`
+    ? `<button type="button" class="btn btn-text stack-chat" data-open="${esc(item.case_id)}">${CHAT_ICON}Open trip in chat</button>`
     : '';
   if ($('stack-foot').innerHTML !== foot) $('stack-foot').innerHTML = foot;
   if (mode === 'card') stackBooking(item.case_id);
@@ -3326,10 +3328,10 @@ async function stackBooking(id) {
 function stackSide() {
   const booked = stack.booked;
   const rows = booked ? booked.booked.map((x) => state.cases.find((c) => c.id === x.id) || x) : stack.data.ready.cases;
-  const tag = (c) => (c.status === 'pending' ? `<span class="sum-tag is-wait">${SPIN}Freigabe läuft</span>`
-    : c.status === 'approved' ? `<span class="sum-tag is-done">${I.check(13, 3)}Reserviert</span>`
-      : c.status === 'declined' ? `<span class="sum-tag is-no">${I.x(13)}Abgelehnt</span>` : `<span class="sum-tag">${I.check(13, 3)}Fertig</span>`);
-  const html = `<div class="sum-panel"><header class="sum-head"><h2>${booked ? 'Gebucht' : 'Fertig zum Buchen'}</h2><p class="num">${trips(rows.length)}</p></header>
+  const tag = (c) => (c.status === 'pending' ? `<span class="sum-tag is-wait">${SPIN}Awaiting approval</span>`
+    : c.status === 'approved' ? `<span class="sum-tag is-done">${I.check(13, 3)}Reserved</span>`
+      : c.status === 'declined' ? `<span class="sum-tag is-no">${I.x(13)}Declined</span>` : `<span class="sum-tag">${I.check(13, 3)}Done</span>`);
+  const html = `<div class="sum-panel"><header class="sum-head"><h2>${booked ? 'Booked' : 'Ready to book'}</h2><p class="num">${trips(rows.length)}</p></header>
     <ul class="sum-list">${rows.map((c) => `<li><button type="button" class="sum-row" data-open="${esc(c.id)}"><span class="dcard-car">${c.image ? `<img src="${esc(c.image)}" alt="">` : I.car(24)}</span><span class="dcard-trip"><span class="dcard-title">${esc(c.title)}</span><span class="dcard-meta">${esc(fmtShort.format(date(c.start)))} · ${esc(c.car || '')}</span>${tag(c)}</span><span class="sum-price">${c.price_total != null ? eur.format(c.price_total) : ''}</span></button></li>`).join('')}</ul></div>`;
   if (html === stack.side && $('booking').querySelector('.sum-panel')) return;
   stack.side = html;
@@ -3362,7 +3364,7 @@ function stackApplied(d) {
   }
 }
 function stackWaitText() {
-  return stack.sending > 1 ? `Orca übernimmt deine Antworten, noch ${stack.sending}` : 'Orca übernimmt deine letzte Antwort';
+  return stack.sending > 1 ? `Orca is saving your answers, ${stack.sending} to go` : 'Orca is saving your last answer';
 }
 
 // Ein Tipp: die Karte gleitet sofort weg und die nächste rückt nach. Gesendet wird der Reihe nach im Hintergrund,
@@ -3400,10 +3402,10 @@ async function bookAll(btn) {
   stack.busy = true;
   btn.classList.add('is-busy');
   btn.setAttribute('aria-busy', 'true');
-  btn.innerHTML = `${SPIN}<span>Wird gebucht</span>`;
+  btn.innerHTML = `${SPIN}<span>Booking</span>`;
   try {
     const res = await checkoutAll();
-    if (!res.count) throw new Error('Gerade ist keine Fahrt fertig zum Buchen');
+    if (!res.count) throw new Error('No trip is ready to book right now');
     res.booked.forEach((s) => {
       const i = state.cases.findIndex((c) => c.id === s.id);
       if (i >= 0) state.cases[i] = { ...state.cases[i], ...s };
@@ -3411,7 +3413,7 @@ async function bookAll(btn) {
     stack.booked = res;
     stack.error = '';
   } catch (err) {
-    stack.error = `Das Buchen hat nicht geklappt: ${err.message}.`;
+    stack.error = `Booking did not work: ${err.message}.`;
     stack.card = '';
   }
   stack.busy = false;
@@ -3440,7 +3442,7 @@ async function loadStack(force = false) {
   stack.failed = [];
   if (back.length) {
     stack.done = Math.max(0, stack.done - back.length);
-    stack.error = `Eine Antwort kam nicht an (${back[0].why}). Die Frage liegt wieder im Stapel.`;
+    stack.error = `An answer did not go through (${back[0].why}). The question is back in the stack.`;
   }
   data.ready.cases.forEach((c) => stack.open && stack.ready.add(c.id));
   const hash = decodeURIComponent(location.hash.slice(1));
@@ -3540,17 +3542,17 @@ const CONN_LOGO = { calendar: 'google-calendar', mail: 'gmail', sixt: 'sixt', sl
 // Das Sprachmodell (id llm) ist kein fremder Anbieter in der Kachel, sondern Orcas eigenes Gehirn: es trägt das Orca-Zeichen.
 const connLogo = (id) => (CONN_LOGO[id] ? `<img src="/static/logos/${CONN_LOGO[id]}.svg" alt="" class="conn-logo conn-logo-${CONN_LOGO[id]}">` : '');
 const CONN_STATE = {
-  connected: ['Verbunden', 'is-on'], demo: ['Demo-Daten', 'is-demo'], available: ['Nicht verbunden', ''],
-  setup: ['Nicht eingerichtet', ''], soon: ['Bald verfügbar', 'is-soon'],
+  connected: ['Connected', 'is-on'], demo: ['Demo data', 'is-demo'], available: ['Not connected', ''],
+  setup: ['Not set up', ''], soon: ['Coming soon', 'is-soon'],
 };
-const settingsErrors = { setup: 'Google ist noch nicht eingerichtet: GOOGLE_CLIENT_ID und GOOGLE_CLIENT_SECRET fehlen in der .env.', access_denied: 'Du hast den Zugriff bei Google abgelehnt. Es wurde nichts verbunden.' };
+const settingsErrors = { setup: 'Google is not set up yet: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are missing from .env.', access_denied: 'You declined access at Google. Nothing was connected.' };
 
 function connectorTile(c) {
   const [label, cls] = CONN_STATE[c.status] || ['', ''];
   let action = '';
-  if (c.status === 'available' && c.connect) action = `<a class="btn btn-line conn-btn" href="${esc(c.connect)}">Verbinden</a>`;
-  else if (c.status === 'connected' && (c.id === 'calendar' || c.id === 'mail')) action = `<button type="button" class="btn btn-quiet-ink conn-btn" data-disconnect="${esc(c.id)}">Trennen</button>`;
-  else if (c.status === 'demo' && c.connect) action = `<a class="btn btn-line conn-btn" href="${esc(c.connect)}">Echten Kalender verbinden</a>`;
+  if (c.status === 'available' && c.connect) action = `<a class="btn btn-line conn-btn" href="${esc(c.connect)}">Connect</a>`;
+  else if (c.status === 'connected' && (c.id === 'calendar' || c.id === 'mail')) action = `<button type="button" class="btn btn-quiet-ink conn-btn" data-disconnect="${esc(c.id)}">Disconnect</button>`;
+  else if (c.status === 'demo' && c.connect) action = `<a class="btn btn-line conn-btn" href="${esc(c.connect)}">Connect real calendar</a>`;
   return `<article class="conn${c.status === 'soon' ? ' is-soon' : ''}">
     <div class="conn-top"><span class="conn-ico">${connLogo(c.id)}</span><span class="conn-state ${cls}">${c.status === 'connected' ? I.check(13, 3) : ''}${esc(c.label || label)}</span></div>
     <h2 class="conn-name">${esc(c.name)}</h2>${c.account ? `<p class="conn-kind">${esc(c.account)}</p>` : ''}
@@ -3574,7 +3576,7 @@ async function openSettings(section = state.settingsSection || SETTINGS_HOME[sta
   moveThumb();
   $('settings').hidden = false;
   $('settings-btn').setAttribute('aria-pressed', 'true');
-  $('settings-back-label').textContent = state.offline ? 'Zurück zum Start' : BACK_LABEL[state.role];
+  $('settings-back-label').textContent = state.offline ? 'Back to start' : BACK_LABEL[state.role];
   go(viewUrl(state.role, section, at), push);
   document.querySelectorAll('#settings-nav button').forEach((b) => (b.dataset.section === section ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   SECTIONS.forEach((s) => { $(`sec-${s}`).hidden = s !== section; });
@@ -3583,13 +3585,13 @@ async function openSettings(section = state.settingsSection || SETTINGS_HOME[sta
     protect.note = mandate.note = ''; // Rückmeldungen vom letzten Besuch stehen nicht mehr da
   }
   if (section === 'rules') {
-    if (!state.rules) $('rules-lede').textContent = 'Firmenregeln werden geladen';
+    if (!state.rules) $('rules-lede').textContent = 'Loading company rules';
     try {
       // Schutz und Vollmacht gleich mit holen: so steht die Seite in voller Länge, bevor ein Sprung an seine Stelle scrollt
       [state.rules] = await Promise.all([loadRules(), mandate.tried ? null : refreshMandate(), protect.tried ? null : refreshProtect()]);
     } catch (err) {
       if (!state.rules) {
-        $('rules-lede').textContent = `Die Firmenregeln ließen sich nicht laden: ${err.message}. Bitte die Seite neu laden.`;
+        $('rules-lede').textContent = `Could not load company rules: ${err.message}. Please reload the page.`;
         return;
       }
     }
@@ -3601,7 +3603,7 @@ async function openSettings(section = state.settingsSection || SETTINGS_HOME[sta
     // Die Einstellungen kennen keine Rolle: aus der Sicht des Chefs oder von SIXT sagt ein Satz, wessen Gewohnheiten hier stehen.
     const lede = $('sec-habits').querySelector('.lede');
     habits.lede ??= lede.textContent;
-    lede.textContent = state.role === 'lena' || !state.employee ? habits.lede : `Das sind die Gewohnheiten von ${state.employee.name}, der Reisenden. Was sie Orca einmal sagt, gilt für jede ihrer Fahrten.`;
+    lede.textContent = state.role === 'lena' || !state.employee ? habits.lede : `These are the habits of ${state.employee.name}, the traveler. Anything she tells Orca once applies to all her trips.`;
     habits.note = '';
     renderHabits(); // sofort aus dem letzten Stand, die Liste kommt frisch nach
     habits.key = '';
@@ -3611,7 +3613,7 @@ async function openSettings(section = state.settingsSection || SETTINGS_HOME[sta
   const err = new URLSearchParams(location.search).get('error') || state.settingsError;
   state.settingsError = null;
   $('settings-error').hidden = !err;
-  $('settings-error').textContent = err ? settingsErrors[err] || `Verbindung abgebrochen (${err}).` : '';
+  $('settings-error').textContent = err ? settingsErrors[err] || `Connection interrupted (${err}).` : '';
   const { connectors } = await loadConnectors();
   $('connectors').innerHTML = connectors.map(connectorTile).join('');
 }
@@ -3659,7 +3661,7 @@ $('list').addEventListener('click', async (ev) => {
   ev.stopPropagation();
   if (!b.classList.contains('is-confirm')) {
     b.classList.add('is-confirm');
-    b.setAttribute('aria-label', 'Zum Löschen noch einmal klicken');
+    b.setAttribute('aria-label', 'Click again to delete');
     clearTimeout(b._undo);
     b._undo = setTimeout(() => b.classList.remove('is-confirm'), 3000);
     return;
@@ -3707,7 +3709,7 @@ $('list').addEventListener('click', async (ev) => {
     const start = () => {
       if (rec || input.disabled) return;
       rec = new SR();
-      rec.lang = 'de-DE';
+      rec.lang = 'en-GB';
       rec.interimResults = true;
       rec.continuous = true;
       base = input.value.trim() ? `${input.value.trim()} ` : '';
@@ -3716,7 +3718,7 @@ $('list').addEventListener('click', async (ev) => {
         input.dispatchEvent(new Event('input')); // Höhe und Senden-Knopf wie beim Tippen aktualisieren
       };
       rec.onerror = (e) => {
-        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') input.placeholder = 'Das Mikrofon ist blockiert. Erlaube es oben in der Adressleiste.';
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') input.placeholder = 'The microphone is blocked. Allow it in the address bar.';
       };
       rec.onend = () => {
         rec = null;
@@ -3773,7 +3775,7 @@ $('list').addEventListener('click', async (ev) => {
   const set = (compact) => {
     ws.classList.toggle('is-compact', compact);
     btn.setAttribute('aria-expanded', String(!compact));
-    const label = compact ? 'Leiste ausklappen' : 'Leiste einklappen';
+    const label = compact ? 'Expand sidebar' : 'Collapse sidebar';
     btn.setAttribute('aria-label', label);
     btn.title = label;
   };

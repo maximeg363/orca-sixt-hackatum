@@ -1,10 +1,10 @@
 {
-  "_hinweis": "Demo-Daten für den Buchungs-Chat (cases.py). Orte: Stadtmitte als Koordinate für grobe Distanzen. Reichweiten: grobe Schätzwerte, keine Herstellerangaben. Schutzpreis: Demo-Wert.",
-  "approver_role": "Vertriebsleiter",
-  "employee_role": "Vertrieb",
+  "_hinweis": "Demo data for the booking chat (cases.py). Places: city centre as coordinate for rough distances. Ranges: rough estimates, not manufacturer figures. Protection price: demo value.",
+  "approver_role": "Head of Sales",
+  "employee_role": "Sales",
   "protection": [
-    {"id": "basis", "title": "Basisschutz", "text": "Haftungsbegrenzung mit Selbstbeteiligung", "per_day": 0},
-    {"id": "voll", "title": "Vollschutz", "text": "Ohne Selbstbeteiligung, inklusive Glas und Reifen", "per_day": 24}
+    {"id": "basis", "title": "Basic protection", "text": "Limited liability with excess", "per_day": 0},
+    {"id": "voll", "title": "Full protection", "text": "No excess, glass and tyres included", "per_day": 24}
   ],
   "ev_range_km": {
     "default": 400, "octavia": 420, "nio": 450, "cla": 600, "e-tron": 400, "lucid": 700,
