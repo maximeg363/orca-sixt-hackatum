@@ -2541,7 +2541,7 @@ function setBossView() {
 // bei den Firmenregeln). Ein Wechsel per Klick legt einen Eintrag im Verlauf an, die Zurück-Taste des Browsers führt also wirklich zurück (popstate).
 // Der Start und alles, was die Seite von selbst nachzieht, ersetzt nur die Adresse. Die Einstellungen gehören zur Rolle, aus der sie geöffnet wurden:
 // sie bleibt im Umschalter markiert, und der Rückweg führt in ihre Ansicht.
-const SECTIONS = ['connectors', 'habits', 'rules'];
+const SECTIONS = ['connectors', 'habits', 'rules', 'demo'];
 const SETTINGS_HOME = { markus: 'rules' }; // wo die Einstellungen für eine Rolle aufgehen, alle anderen: Konnektoren
 const BACK_LABEL = { lena: 'Back to trips', markus: 'Back to approvals' };
 
@@ -3504,6 +3504,7 @@ async function openSettings(section = state.settingsSection || SETTINGS_HOME[sta
     await refreshHabits();
     return;
   }
+  if (section === 'demo') return void renderDemoMode((await loadDemoMode()).on);
   const err = new URLSearchParams(location.search).get('error') || state.settingsError;
   state.settingsError = null;
   $('settings-error').hidden = !err;
@@ -3529,6 +3530,23 @@ $('connectors').addEventListener('click', async (ev) => {
   const { connectors } = await disconnectConnector(b.dataset.disconnect);
   if (b.dataset.disconnect === 'calendar' && !connectors.find((c) => c.id === 'calendar' && c.status === 'demo')) location.href = '/';
   else $('connectors').innerHTML = connectors.map(connectorTile).join('');
+});
+// Demo-Modus: ein Schalter, der Server schreibt danach jede Fahrt neu (Reset), darum gleich neu laden
+import { loadDemoMode, setDemoMode } from './api.js';
+function renderDemoMode(on) {
+  $('demo-mode').setAttribute('aria-checked', on);
+  $('demo-mode-sub').textContent = on ? 'On. Openings and replies to taps are the same every run.' : 'Off. Orca writes every message fresh.';
+}
+$('demo-mode').addEventListener('click', async (ev) => {
+  const b = ev.currentTarget;
+  b.disabled = true;
+  try {
+    renderDemoMode((await setDemoMode(b.getAttribute('aria-checked') !== 'true')).on);
+    tick();
+  } catch (err) {
+    $('demo-mode-sub').textContent = `That did not work: ${err.message}`;
+  }
+  b.disabled = false;
 });
 $('settings-btn').hidden = false;
 {

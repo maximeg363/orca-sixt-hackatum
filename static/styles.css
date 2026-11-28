@@ -1748,7 +1748,7 @@ button { font: inherit; color: inherit; }
 .rule-row.is-leaving { opacity: .45; transition: opacity .15s ease-out; }
 
 /* Meine Gewohnheiten: dieselbe Zeile wie eine Firmenregel (Zeichen, Text, Wirkung, Kreuz) */
-.habits { margin-top: 28px; }
+.habits, #sec-demo .rules-card { margin-top: 28px; }
 .habits-empty { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 12px; padding: 18px 16px 20px; }
 .habits-empty > div { display: grid; gap: 6px; justify-items: start; }
 .habits-empty .btn { min-height: 44px; margin-top: 10px; padding: 0 18px; font-size: 15px; }

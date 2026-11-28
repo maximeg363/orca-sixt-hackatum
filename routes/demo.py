@@ -56,3 +56,16 @@ def demo_reset():
     OFFER_CACHE.clear()
     return {"ok": True}
 
+
+
+@router.get("/api/demo/mode")
+def demo_mode():
+    return cases.DEMO_MODE
+
+
+@router.post("/api/demo/mode")
+def set_demo_mode(body: dict = Body(...)):
+    """Demo-Modus an oder aus: { on }. Danach frischer Start wie beim Reset, damit jede Fahrt ihre Eröffnung neu schreibt."""
+    cases.DEMO_MODE["on"] = bool(body.get("on"))
+    demo_reset()
+    return cases.DEMO_MODE

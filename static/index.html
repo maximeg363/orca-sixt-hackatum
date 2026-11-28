@@ -109,6 +109,8 @@
       <button type="button" data-section="habits">My habits<small>What Orca remembers for every trip</small></button>
       <p class="settings-crumb">For the company</p>
       <button type="button" data-section="rules">Company rules<small>Rules and protection</small></button>
+      <p class="settings-crumb">For the pitch</p>
+      <button type="button" data-section="demo">Demo mode<small>Same chat every run</small></button>
     </nav>
     <div class="settings-body">
       <section id="sec-connectors" aria-labelledby="h-connectors">
@@ -128,6 +130,17 @@
         <div class="rules-view" id="rules-view">
           <nav class="people" id="people" aria-label="Who the rule applies to"></nav>
           <div class="rules-main" id="rules-main"></div>
+        </div>
+      </section>
+      <section id="sec-demo" aria-labelledby="h-demo" hidden>
+        <h1 id="h-demo">Demo mode</h1>
+        <p class="lede">For the live pitch. Orca opens every trip and answers every tap with the same text each run, so the demo plays out exactly as rehearsed.</p>
+        <div class="widget rules-card">
+          <button type="button" class="row is-switch" role="switch" aria-checked="false" id="demo-mode">
+            <span class="row-main"><span class="row-title">Demo mode</span><span class="row-sub" id="demo-mode-sub">Off. Orca writes every message fresh.</span></span>
+            <span class="switch" aria-hidden="true"></span>
+          </button>
+          <p class="w-note">Switching starts all trips fresh and cancels test reservations. Free text in the chat is still read by the language model.</p>
         </div>
       </section>
     </div>

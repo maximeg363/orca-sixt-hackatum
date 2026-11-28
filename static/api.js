@@ -115,6 +115,11 @@ export const loadPreferences = () => json('/api/preferences');
 // Vergisst eine Vorliebe für alle Fahrten. Offene Fahrten, die sie angepasst hat, gehen auf ihren Vorschlag davor zurück. Antwort wie loadPreferences.
 export const deletePreference = (id) => json(`/api/preferences/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
+// ---------- Demo-Modus ----------
+// { on }. An: Eröffnung und Antworten auf Klicks sind jedes Mal gleich (Vorlage statt Modell). Umschalten startet die Fahrten frisch.
+export const loadDemoMode = () => json('/api/demo/mode');
+export const setDemoMode = (on) => post('/api/demo/mode', { on });
+
 // ---------- Fahrtbeleg von selbst ----------
 // Demo-Auslöser: das Auto ist zurück. Orca meldet sich in der reservierten Fahrt mit dem Buchungsbeleg (Widget 'receipt'),
 // summary.done wird true. caseId: die offene Fahrt, sonst nimmt der Server die nächste reservierte ohne Beleg. 404, wenn es keine gibt.

@@ -1,11 +1,14 @@
 """Zustand im Speicher: CASES, LOCK, Thread-Pools, Caches, Register für Zusatz-Tools (MORE_TOOLS, MORE_ACTS), STEP_LABELS."""
 
+import os
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
 
 CASES: dict[str, dict] = {}
+# Demo-Modus (Einstellungen): Eröffnung und Antworten auf Klicks kommen aus der Code-Vorlage, darum jedes Mal gleich. Freitext versteht weiter das Modell.
+DEMO_MODE = {"on": os.environ.get("ORCA_DEMO") == "1"}
 LOCK = threading.RLock()
 _stations: dict[str, tuple[float, dict]] = {}
 _queries: dict[str, list[dict]] = {}

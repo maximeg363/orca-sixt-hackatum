@@ -12,7 +12,7 @@ import copy
 import hashlib
 
 from .config import CLAUDE_EFFORT, CLAUDE_MODEL, DAYS, EMP, _claude
-from .state import LOCK, MORE_TOOLS, STEP_LABELS, _offers
+from .state import DEMO_MODE, LOCK, MORE_TOOLS, STEP_LABELS, _offers
 from .tool_schema import TOOLS
 
 
@@ -241,7 +241,7 @@ def _think_intro(c: dict) -> dict | None:
     Der Code behält das letzte Wort: Beträge und Uhrzeiten müssen in den Fakten stehen (_grounded), und ein Vorschlag, der
     vorher zu den Firmenregeln gepasst hat, darf danach nicht dagegen verstoßen. Sonst wird alles zurückgestellt."""
     b = c["booking"]
-    if not _mind_on() or not b.get("offer"):
+    if not _mind_on() or not b.get("offer") or DEMO_MODE["on"]:  # Demo-Modus: die Vorlage, damit die Eröffnung jedes Mal gleich ist
         return None
     with LOCK:
         draft, state, saved, was_ok = _intro(c)["text"], _state(c), _save(c), b["check"]["compliant"]
@@ -352,7 +352,7 @@ def _voice(c: dict, m: dict, why: str, label: str = "", more: str = ""):
     """Lässt das Modell den Text einer Nachricht schreiben, die der Code schon mit Widgets, Chips und Vorlagentext angehängt hat.
     Die Nachricht geht sofort raus (text leer, draft = Vorlage, writing = true), der Text wächst danach in activity().voices[id].
     Am Ende steht in text der Modelltext oder, bei Zeitlimit, Fehler oder erfundenen Zahlen, die Vorlage."""
-    if not _mind_on() or not (m.get("text") or "").strip():
+    if not _mind_on() or not (m.get("text") or "").strip() or DEMO_MODE["on"]:
         return
     m["draft"], m["text"], m["writing"] = m["text"], "", True
     c.setdefault("voices", {})[m["id"]] = ""
