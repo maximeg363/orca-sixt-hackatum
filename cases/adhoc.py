@@ -246,6 +246,7 @@ def _adhoc_talk(c: dict, now: datetime) -> tuple[dict, str]:
         "reply is your answer to her: at most two short sentences and then exactly one question about what's still missing (if several things are missing, ask them together). "
         "First respond to what she said or asked instead of just acknowledging it. "
         "If she wants a particular car, say you'll find it as soon as destination and time are clear. If you say anything about rules, only from the 'Company rules' block below: "
+        "If she asks for a Transporter or cargo van: SIXT only has people carriers in the van group (Touran, Caddy, Rifter, V-Class), no cargo vans; say so once and that you'll pick the roomiest van. "
         f"For a wish that is clearly expensive (Porsche, sports car, luxury class), say honestly that it will probably be over the company budget ({limit}) and then {EMP['approver']} decides. "
         "Don't name prices and don't promise a specific car: offers only exist once destination and time are set. "
         "If complete is true, confirm in one sentence what you understood and say you're building the suggestion now: then no question. "
@@ -314,7 +315,7 @@ def _adhoc_found(c: dict, text: str) -> tuple[dict | None, str]:
 
 def _apply_wish(c: dict):
     """Löst den ausdrücklichen Autowunsch aus dem Gespräch mit echten Angeboten der Station ein (c['wish'] = {car, query, group, electric},
-    query und group hat das Modell schon getrennt): unter den passenden zuerst eines innerhalb der Firmenregeln, sonst das günstigste.
+    query und group hat das Modell schon getrennt), geordnet vom Modell nach dem Wunsch (_rank_by_need): das erste innerhalb der Firmenregeln, sonst das erste.
     Ob es zu den Regeln passt, sagt danach trips.check über _finish."""
     w, b = c["wish"], c["booking"]
     words, group = w.get("query") or "", w.get("group") or ""
@@ -322,6 +323,8 @@ def _apply_wish(c: dict):
     if not (words or group or isinstance(w.get("electric"), bool)):
         return
     found = _search(c, words, w["electric"] if isinstance(w.get("electric"), bool) else None, 0, group)
+    if found and w.get("car"):  # das Modell ordnet die echten Angebote nach dem Wunsch in ihren Worten ("Transporter": möglichst viel Laderaum)
+        found = _rank_by_need(c, found, w["car"]) or found
     if found:
         b["offer"] = next((o for o in found if o["compliant"]), found[0])
         _finish(c)
@@ -339,7 +342,7 @@ from .util import _day, _msg  # noqa: E402
 from .offers import _safe  # noqa: E402
 from .build import _build  # noqa: E402
 from .finish import _finish  # noqa: E402
-from .tools import _search  # noqa: E402
+from .tools import _rank_by_need, _search  # noqa: E402
 from .questions import TZ, _who  # noqa: E402
 from .prefs import _prefs_line  # noqa: E402
 from .llm import STATS, _grounded, _mind_failed, _mind_on, _mind_trouble, _tidy  # noqa: E402
