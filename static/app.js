@@ -271,6 +271,8 @@ function caseLine(c) {
   if (c.status === 'declined') return `<span class="tag tag-no">${I.x(13)}Abgelehnt</span>${price}`;
   if (c.open_questions) return `<span class="tag tag-ask"><i></i>${c.open_questions === 1 ? 'Eine Frage offen' : `${c.open_questions} Fragen offen`}</span>${price}`;
   if (stackReady(c)) return `<span class="tag tag-ready${stackFresh(c.id) ? ' is-new' : ''}" title="${esc(c.car)}">${I.check(13, 3)}Fertig</span>${price}`; // im Stapel geklärt
+  // Vorschlag steht und nichts ist offen: die Liste nennt den nächsten Schritt, das Auto steht rechts in der Buchung (und hier im Tooltip).
+  if (c.status === 'open' && c.car) return `<span class="tag tag-ready" title="${esc(c.car)}">${I.check(13, 3)}Bereit zum Buchen</span>${price}`;
   return `<span class="case-car">${I.car(14)}<span>${esc(c.car || '')}</span></span>${price}`;
 }
 
@@ -284,9 +286,12 @@ function caseRow(c) {
   if (c.status === 'linked') {
     return `<div class="case-item"><div class="case case-linked">${head}<span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place">Läuft über die Fahrt davor</span></span></div>${del}</div>`;
   }
+  // Termine, die über diese Fahrt mitlaufen (zweiter Termin am Tag, durchgemietet), haben keinen eigenen Eintrag: ihr Ort steht als weiteres Ziel in der Ortszeile.
+  const also = state.cases.filter((x) => x.status === 'linked' && x.linked_to === c.id);
+  const place = c.status === 'draft' ? 'Ohne Kalendertermin' : [city(c.location), ...also.map((x) => city(x.location))].filter(Boolean).join(', dann ');
   return `<div class="case-item"><button type="button" class="case" data-id="${esc(c.id)}">
     ${head}
-    <span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place">${esc(c.status === 'draft' ? 'Ohne Kalendertermin' : city(c.location))}</span><span class="case-line">${caseLine(c)}</span></span>
+    <span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place"${also.length ? ` title="${esc(`Mit: ${also.map((x) => x.title).join(', ')}`)}"` : ''}>${esc(place)}</span><span class="case-line">${caseLine(c)}</span></span>
   </button>${del}</div>`;
 }
 
@@ -849,7 +854,9 @@ const W = {
 const ASKS = { merge: 'Zweiter Termin', pickup_late: 'Abholzeit', return_early: 'Rückgabezeit', passengers: 'Mitfahrer und Gepäck', project: 'Projekt oder Kunde', reason: 'Begründung für die Freigabe', chain: 'Durchmieten oder getrennt' };
 function chipsFor(m) {
   const key = m.chips?.find((c) => c.action?.type === 'answer')?.action.key;
-  return key && ASKS[key] && !(m.text || m.draft || '').includes('?') ? `<span class="chips-for">Noch offen: ${ASKS[key]}</span>` : '';
+  const text = (m.text || m.draft || '').toLowerCase();
+  const said = key && ASKS[key] && (text.includes('?') || text.includes(ASKS[key].toLowerCase().split(' ')[0])); // die Nachricht fragt selbst oder nennt das Thema schon
+  return key && ASKS[key] && !said ? `<span class="chips-for">Noch offen: ${ASKS[key]}</span>` : '';
 }
 
 function messageHtml(m, d) {
@@ -960,6 +967,8 @@ function syncSelection(d = state.detail) {
     n.setAttribute('aria-pressed', on);
     if (delta.innerHTML !== label) delta.innerHTML = label;
   });
+  // Chef-Brief: steht die Begründung, zeigt jede Vorschau im Verlauf sie statt der Vorschläge zum Antippen
+  if (d.note) thread.querySelectorAll('.brief-why').forEach((n) => { n.outerHTML = `<p class="brief-note"><b>Deine Begründung:</b> ${esc(d.note)}</p>`; });
   thread.querySelectorAll('.row[data-station]').forEach((n) => n.setAttribute('aria-pressed', n.dataset.station === b.station?.id));
   thread.querySelectorAll('.row[data-protection]').forEach((n) => n.setAttribute('aria-pressed', n.dataset.protection === b.protection));
   thread.querySelectorAll('.row[data-mileage]').forEach((n) => n.setAttribute('aria-pressed', n.dataset.mileage === b.mileage));
@@ -1600,10 +1609,12 @@ async function run(label, call) {
   pending(label);
   try {
     applyDetail(await call());
+    return true;
   } catch (err) {
     $('thread').querySelectorAll('.is-temp').forEach((n) => n.remove());
     $('thread').insertAdjacentHTML('beforeend', agentMsg(`<div class="msg-text"><p>Das hat nicht geklappt: ${esc(err.message)}. Versuch es bitte noch einmal.</p></div>`, 'is-temp'));
     scrollDown();
+    return false; // der Aufrufer kann den Rückweg anbieten (die getippte Nachricht steht wieder im Feld)
   } finally {
     state.busy = false;
     settle();
@@ -1703,7 +1714,12 @@ $('composer').addEventListener('submit', (ev) => {
   input.value = '';
   grow();
   const id = state.selected;
-  run(text, () => sendMessage(id, text));
+  run(text, () => sendMessage(id, text)).then((ok) => {
+    if (ok !== false || input.value || state.selected !== id) return;
+    input.value = text; // nicht angekommen: die Nachricht steht wieder im Feld, Enter schickt sie noch einmal
+    grow();
+    syncSend();
+  });
 });
 $('suggest').addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-act]');
@@ -3713,6 +3729,10 @@ async function openSettings(section = state.settingsSection || SETTINGS_HOME[sta
     return;
   }
   if (section === 'habits') {
+    // Die Einstellungen kennen keine Rolle: aus der Sicht des Chefs oder von SIXT sagt ein Satz, wessen Gewohnheiten hier stehen.
+    const lede = $('sec-habits').querySelector('.lede');
+    habits.lede ??= lede.textContent;
+    lede.textContent = state.role === 'lena' || !state.employee ? habits.lede : `Das sind die Gewohnheiten von ${state.employee.name}, der Reisenden. Was sie Orca einmal sagt, gilt für jede ihrer Fahrten.`;
     habits.note = '';
     renderHabits(); // sofort aus dem letzten Stand, die Liste kommt frisch nach
     habits.key = '';
@@ -3791,6 +3811,8 @@ $('list').addEventListener('click', async (ev) => {
     $('chat-empty').hidden = false;
     ['chat-head', 'thread-scroll', 'composer'].forEach((x) => { $(x).hidden = true; });
     $('booking').innerHTML = '';
+    $('workspace').classList.add('no-booking'); // ohne gewählte Fahrt gibt es rechts nichts zu zeigen
+    state.shown = null;
     history.replaceState(null, '', `${location.pathname}${location.search}`);
   }
   renderRail();

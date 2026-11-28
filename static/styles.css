@@ -1933,7 +1933,7 @@ button.d-trip:focus-visible { outline-offset: -3px; border-radius: var(--radius-
 /* Sprung vom offenen Punkt in der Buchung zu den Antwortknöpfen im Chat: sie melden sich einmal, nacheinander */
 @keyframes nudge { 40% { transform: scale(1.05); border-color: var(--ink); } }
 @media (prefers-reduced-motion: no-preference) {
-  .chips.is-nudge .chip { animation: nudge .5s var(--spring) both; }
+  .chips.is-nudge .chip { animation: nudge .5s var(--out) both; }
   .chips.is-nudge .chip:nth-of-type(2) { animation-delay: 50ms; }
   .chips.is-nudge .chip:nth-of-type(3) { animation-delay: 100ms; }
   .chips.is-nudge .chip:nth-of-type(n + 4) { animation-delay: 150ms; }

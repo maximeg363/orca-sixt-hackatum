@@ -317,6 +317,8 @@ Sonderformen: Eingabefeld 28px (eine volle Zeile als Pille, bleibt beim Wachsen 
 Der eine Knopf, immer unten in der Buchung.
 - **Bereit:** Orange, schwarze Schrift 19px fett, 58px hoch, Radius 12px, `--cta-shadow`.
 - **Gesperrt:** `line` mit `ink-2`, ohne Schatten. Der Grund steht als offene Punkte direkt darüber.
+- **Offene Punkte und Annahmen:** Was den Knopf sperrt, ist eine Pille in `ground` mit orangem Punkt (15px fett). Eine Annahme ("Annahme: allein, normales Gepäck") steht leise daneben: Pille mit Haarlinie, 13px halbfett in `ink-2`, ohne Punkt, sie sperrt nichts. Ein Klick auf beide rollt im Chat zu den Antwortknöpfen, die sich einmal kurz melden (5 % größer, Rand in Tinte, gestaffelt um 50ms).
+- **Satz darunter (13px, `ink-3`):** sagt, was nach dem Klick passiert. "Danach gibt Markus Brenner frei. Bezahlt wird bei Abholung.", mit Vollmacht "Im Rahmen der Vollmacht von Markus Brenner reserviert Orca sofort."
 - **Wird frei:** Farbe läuft von Grau nach Orange (0.55s), ein Lichtstreif zieht einmal durch.
 - **Gedrückt:** sofort 97.5 % und `orange-press`. **Lädt:** Kreisel statt Text.
 - **Danach:** drei Schritte als Strecke (Gebucht, Freigabe, Reserviert). Erledigt ist schwarz, laufend orange umrandet mit Kreisel, das Ziel wird grün.
@@ -339,6 +341,7 @@ Dieselbe Bühne tragen die Fahrzeugkarte im Chat (240 x 252px), die Miniatur im 
 - **Buchen (`chip-go`):** Orange mit schwarzer Schrift. Nur der Chip, der die Buchung auslöst.
 - **Vorschläge über der Eingabe:** leiser (36px, `ink-2`, Rand `line`), verschwinden beim Tippen.
 - Chips stehen nur an der letzten Nachricht.
+- **Etikett über Antwortknöpfen:** Hängen die Knöpfe einer offenen Grundfrage an einer Antwort, die die Frage nicht selbst stellt, steht darüber in 13px `ink-3` "Noch offen: Rückgabezeit". Sonst kein Etikett.
 
 ### Widgets im Chat
 - **Karte:** weiß, Haarlinie, 12px, `--shadow-1`, höchstens 640px. Kopf nur, wenn er etwas sagt. Fußnote mit Haarlinie für ehrliche Hinweise (Schätzung, Demo-Wert).
@@ -357,6 +360,7 @@ Dieselbe Bühne tragen die Fahrzeugkarte im Chat (240 x 252px), die Miniatur im 
 - **Agent:** ohne Blase, Orca-Zeichen im schwarzen Kreis (32px), Text 17px, darunter Widgets und Chips.
 - **Nutzer:** schwarze Blase rechts, höchstens 520px.
 - **Wartet:** drehender Ring, daneben der aktuelle Schritt aus dem Live-Protokoll, erledigte Schritte klein darüber.
+- **Vorschlag wird gebaut:** dasselbe Protokoll, mit bis zu sechs erledigten Schritten (Station, Strecke, Angebote, Regeln). Das Gespräch davor bleibt stehen, der Kopf zeigt schon den Termin, der fertige Vorschlag kommt als nächste Nachricht.
 - **Neue Antwort:** Text Wort für Wort, dann Widgets und Chips gestaffelt (40ms je Stück), alles unter etwa 600ms. Ein Klick oder eine Taste beendet es sofort.
 
 ### Inputs / Fields
@@ -367,7 +371,7 @@ Dieselbe Bühne tragen die Fahrzeugkarte im Chat (240 x 252px), die Miniatur im 
 ### Navigation
 - **Rollenumschalter (Kopfzeile):** Pille in `black-2`, ein weißer Schieber folgt der gewählten Rolle (0.4s, `--spring`). Name fett 15px, Aufgabe 13px daneben, oranger Zähler bei offenen Freigaben. In den Einstellungen bleibt die Rolle markiert, aus der man kommt, nur leiser (Schieber mit 16 % Deckkraft, Schrift weiß): das Zahnrad ist der Ort, die Rolle der Rückweg.
 - **Bereichsumschalter (Chef):** weiße Pille mit Haarlinie, gewählt: schwarz.
-- **Schiene:** Einträge mit Datumsblock (Wochentag, Tag in Display 32px, Monat), Titel, Ort, Auto und Preis. Offen: weiße Karte mit Schatten auf Schwarz. Status immer als Zeichen plus Text ohne Fläche.
+- **Schiene:** Einträge mit Datumsblock (Wochentag, Tag in Display 32px, Monat), Titel, Ort, Auto und Preis. Offen: weiße Karte mit Schatten auf Schwarz. Status immer als Zeichen plus Text ohne Fläche. Die Statuszeile erzählt die Fahrt in einer festen Folge: "Vorschlag wird gebaut", "Eine Frage offen", "Bereit zum Buchen" (Haken, das Auto steht im Tooltip), "Freigabe läuft", "Reserviert", "Zurück, Beleg im Chat". Dazwischen melden sich "Neue Meldung", "Neue Info, bitte prüfen" und "Abgelehnt". Ein Termin, der über eine Fahrt mitläuft, hat keinen eigenen Eintrag: sein Ort steht in der Ortszeile ("Neckarsulm, dann Stuttgart").
 - **Deine Vorgaben (Chef):** ruhige Zeile unter dem Einleitungssatz. Beschriftung 15px fett in `ink-2`, daneben drei weiße Pillen mit Haarlinie (36px): Schlüssel 13px in `ink-2`, Wert 15px fett, ein kleiner Winkel als Zeichen, dass sie woandershin führen. Ein leiser Hinweis ("3 Fahrten ohne Schutz") steht in 13px hinter einem Punkt, nie als Warnton. Jede Pille springt an ihre Stelle bei den Firmenregeln, die Stelle ist dort 2.2s in `orange-soft` getönt.
 - **Navigation der Einstellungen:** oben der Rückweg mit Winkel ("Zurück zu den Freigaben"), darunter Gruppen mit kleiner Versalien-Beschriftung, gewählt: schwarz.
 - **Meine Gewohnheiten (Einstellungen):** dieselbe Zeile wie eine Firmenregel: Zeichen im Kreis, Gewohnheit 15px fett, darunter Herkunft in 13px (Fahrt und Zeitpunkt), rechts die Wirkung in 13px und das Kreuz zum Vergessen. Leer: ein Satz in 17px fett, darunter in 15px, wie man Orca etwas beibringt, und ein Linien-Knopf zu den Fahrten. Die frühere Liste im Fuß der Schiene ist ausgebaut.
@@ -377,7 +381,7 @@ Dieselbe Bühne tragen die Fahrzeugkarte im Chat (240 x 252px), die Miniatur im 
 Zwei Spalten, Beschriftung 13px mit Icon, Wert 15px fett, Haarlinie zwischen den Zeilen. Vom Chat geändert: die Zeile ist 1.8s in `orange-soft` getönt, der neue Wert rückt ein. Der Gesamtpreis zählt um und zeigt die Differenz kurz als Pille.
 
 ### Abholpass
-Sobald eine Fahrt freigegeben ist, wird die Buchungsspalte zur Karte für den Reisetag. Die Bühne bleibt und gibt in der Höhe nach. Darunter: die Zeit bis zur Abholung als Headline (34px, 32px in der schmalen Spalte) mit der Planzeit in 15px, die Station mit Adresse, Öffnungszeiten und der Pille "Route zur Station" (`ground`, 32px), die Reservierungsnummer in Display 28px auf einem Band in `ground` mit ihrer Herkunft in 13px, dann flache Zeilen (Beschriftung 13px links, Wert 15px fett rechts, Haarlinien). Änderungen im Spielraum stehen mit grünem Haken und Betrag darunter, eine neue ist 2.4s in `orange-soft` getönt. Der Hinweis "Mitbringen" ist als allgemeiner Hinweis beschriftet. Die drei Schritte stehen als eine Zeile im Fuß. Kommt die Freigabe live an, baut sich der Pass einmal von oben nach unten auf.
+Sobald eine Fahrt freigegeben ist, wird die Buchungsspalte zur Karte für den Reisetag. Die Bühne bleibt und gibt in der Höhe nach. Darunter: die Zeit bis zur Abholung als Headline (34px, 32px in der schmalen Spalte) mit der Planzeit in 15px, die Station mit Adresse, Öffnungszeiten und der Pille "Route zur Station" (`ground`, 32px), die Reservierungsnummer in Display 28px auf einem Band in `ground` mit ihrer Herkunft in 13px, dann flache Zeilen (Beschriftung 13px links, Wert 15px fett rechts, Haarlinien). Änderungen im Spielraum stehen mit grünem Haken und Betrag darunter, eine neue ist 2.4s in `orange-soft` getönt. Der Hinweis "Mitbringen" ist als allgemeiner Hinweis beschriftet. Die drei Schritte stehen als eine Zeile im Fuß. Kommt die Freigabe live an, baut sich der Pass einmal von oben nach unten auf. Ist das Auto zurück, wird der Pass zum Rückblick: Headline "Fahrt abgeschlossen", darunter "Auto zurück. Der Buchungsbeleg liegt im Chat.", ohne Route und ohne "Mitbringen", die Schritte enden auf "Zurückgegeben".
 
 ### Firmenregeln: Abschnitte (Einstellungen)
 - **Abschnittskopf:** Bereichstitel in Display 20px (Versalien, Laufweite 0.04em) links, der Stand rechts in 13px fett (`ink-2`): "2 aktiv", der Name des Schutz-Standards, "Aus" oder "Erteilt" mit orangem Live-Punkt. Darunter genau eine Karte. Die Aussage einer Karte ist ein Satz in 17px fett, die Erklärung 15px in `ink-2`. Rückmeldung nach einer Aktion: eine Zeile 15px fett über der Fußnote. Die Fußnote ist immer die letzte Zeile der Karte.
