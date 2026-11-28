@@ -718,7 +718,7 @@ const W = {
       : [['One way, estimated', km(w.distance_km ?? m.km ?? '')], chargeFig].filter(Boolean);
     const label = m ? `Trip map: ${m.points.map((p) => p.label).join(', ')}${m.km ? `. ${m.km} kilometers one way` : ''}` : '';
     const note = (w.note ? `${w.note} ` : '') + (!m ? (w.distance_km ? 'Distance estimated.' : '')
-      : (m.real ? '' : 'Distance: straight-line estimate.') + (ch?.stops ? ' Charging stops estimated.' : '')).trim();
+      : (m.real ? '' : 'Distance: straight-line estimate.')).trim();
     return `<div class="widget w-trip" role="group" aria-label="Day plan">${m ? mapSvg(m, { label, figs }) : ''}${timeline(w.stops.map((s) => ({ time: s.time, label: s.label, sub: s.sub, cls: s.kind === 'meeting' ? 'is-stop' : s.kind === 'charge' ? 'is-charge' : '', icon: s.kind === 'pickup' ? I.home(13) : s.kind === 'return' ? I.back(13) : s.kind === 'charge' ? I.bolt(13) : I.pin(13) })))}${note ? `<p class="w-note">${esc(note)}</p>` : ''}</div>`;
   },
   offers: (w, d) => {
@@ -1198,14 +1198,10 @@ const specsHtml = (o) => [
 // Fakten der Buchung, zweispaltig. Für die Buchungsspalte und die Freigabe-Karte des Chefs. changed(...) markiert vom Chat geänderte Zeilen.
 function factsHtml(b, changed = () => '') {
   const [kst] = String(b.cost_center || '').split(' ');
-  const km = b.mileage_info;
-  const over = km?.included_km != null && b.trip_km != null && km.included_km < b.trip_km ? b.trip_km - km.included_km : 0;
   const extras = b.extras_info || [];
   return `<dl class="facts">
     <div class="fact${changed('station', 'pickup')}"><dt>${I.key(15)}Pickup</dt><dd>${whenHtml(b.pickup)}<small title="${esc(b.station.address || '')}">${esc(b.station.title)}</small></dd></div>
     <div class="fact${changed('station', 'return', 'return_station')}"><dt>${I.back(15)}Return</dt><dd>${whenHtml(b.return)}<small${b.return_station ? ` title="${esc(b.return_station.address || '')}"` : ''}>${esc((b.return_station || b.station).title)}${b.return_station ? ' <b class="fact-tag">One-way</b>' : ''}</small></dd></div>
-    <div class="fact${changed('protection')}"><dt>${I.shield(15)}Protection</dt><dd>${esc(b.protection_info.title)}<small>${esc(b.protection_info.text || '')}</small></dd></div>
-    ${km ? `<div class="fact${changed('mileage')}"><dt>${ICO.road}Mileage</dt><dd>${esc(km.title)}${km.included_km != null ? ' included' : ''}<small>${b.trip_km != null ? `Your route: ${b.trip_round ? 'round trip' : 'whole trip'} about ${esc(b.trip_km)} km` : esc(km.text || '')}${over ? ` <b class="fact-warn">${esc(over)} km over</b>` : ''}</small></dd></div>` : ''}
     ${extras.length ? `<div class="fact${changed('extras')}"><dt>${ICO.plus}Extras</dt><dd>${extras.map((x) => esc(x.title || x.label)).join(', ')}</dd></div>` : ''}
     <div class="fact"><dt>${I.tag(15)}Cost center</dt><dd>${esc(kst)}${b.project ? `<small>${esc(b.project)}</small>` : ''}</dd></div>
   </dl>`;
