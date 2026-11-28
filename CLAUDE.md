@@ -155,3 +155,4 @@ Geplante Dateien (erst anlegen, wenn gebraucht):
 - **Alle UI/UX-Komponenten mit Impeccable** (https://github.com/pbakaus/impeccable, im Projekt installiert unter `.claude/skills/impeccable`, Hook in `.claude/settings.json`). Produktkontext steht in `PRODUCT.md`. Vor UI-Arbeit `/impeccable` nutzen (z. B. `critique`, `polish`, `audit`), Slop-Check mit `npx impeccable detect static/`.
 - UI-Änderungen immer mit Playwright öffnen, Screenshot prüfen.
 - Simpel vor vollständig: Was nicht in der Demo vorkommt, wird nicht gebaut.
+- **Git:** Repo `github.com/AlexPtrvs/hackatum26-sixt` (privat). Es wird immer direkt auf `main` committet und gepusht, keine Feature-Branches, keine PRs. Vor dem Push `git pull --rebase`, damit parallele Pushes im Team nicht kollidieren. Niemals `.env` committen.

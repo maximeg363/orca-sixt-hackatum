@@ -173,7 +173,12 @@
     const r = await fetch('/api/events');
     if (r.status === 401) {
       $('disconnected').hidden = false;
-      if (err) { $('error').hidden = false; $('error').textContent = `Verbindung abgebrochen (${err}). Bitte erneut verbinden.`; }
+      if (err) {
+        $('error').hidden = false;
+        $('error').textContent = err === 'setup'
+          ? 'Google ist noch nicht eingerichtet: GOOGLE_CLIENT_ID und GOOGLE_CLIENT_SECRET fehlen in der .env. Anleitung im README, danach den Server neu starten.'
+          : `Verbindung abgebrochen (${err}). Bitte erneut verbinden.`;
+      }
       return;
     }
     $('connected').hidden = false;

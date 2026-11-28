@@ -44,7 +44,7 @@ def index():
 @app.get("/auth/google")
 def auth_google():
     if not CLIENT_ID or not CLIENT_SECRET:
-        raise HTTPException(500, "GOOGLE_CLIENT_ID und GOOGLE_CLIENT_SECRET fehlen in .env")
+        return RedirectResponse("/?error=setup")
     state = secrets.token_urlsafe(24)
     params = {
         "client_id": CLIENT_ID,
