@@ -422,6 +422,9 @@ function kmCheck(w) {
 // und bleiben bei jeder Breite gleich groß (13px Schrift auch auf dem Beamer). Darunter die Kennzahlen in der Display-Schrift.
 // m = { line: [[lat, lon], ...], real, points: [{ kind, label, lat, lon, time }], legs: [{ line, real }], stops: [{ lat, lon, near, near_km, km, at }] }
 // o = { label (Text für Screenreader), figs: [[Beschriftung, Wert als HTML]], head (HTML über der Karte) }
+// Grundlinie der Pillenschrift: Mitte der 26-px-Pille plus halbe Versalhöhe (13 px Helvetica, ca. 0,7 em). dominant-baseline="central"
+// erbt Firefox/Zen nicht in den tspan der Uhrzeit, die Zeit rutschte dort tiefer als der Name.
+const TAG_BASE = 17.5;
 const MAP = {
   w: 640, h: 320, side: 36, edge: 26, tag: 78, // Rand seitlich, Rand oben und unten ohne Pille, Platz für eine Pille über oder unter einem Marker
   // Ton der Kacheln (OpenStreetMap, hell und bunt) als SVG-Filter, in drei Schritten:
@@ -576,7 +579,7 @@ function mapSvg(m, o = {}) {
   const icon = { a: I.home(13), b: I.pin(13), c: '<svg width="13" height="13" viewBox="-7 -8 14 16" aria-hidden="true"><path class="map-bolt" d="M1.500-7.500-4.500 1.500h4l-1 6 6-9h-4Z"/></svg>' };
   const pins = marks.map((k, i) => `<svg class="map-mark is-${k.kind}${k.when || ''}" x="${((k.x / Wd) * 100).toFixed(2)}%" y="${((k.y / Hd) * 100).toFixed(2)}%" data-x="${k.x.toFixed(1)}" data-y="${k.y.toFixed(1)}" data-r="${k.r}"${k.at ? ` data-at="${k.at}"` : ''}>
       ${k.kind === 'b' ? `<circle class="map-ping" r="${k.r}"/>` : ''}<g class="map-pin"><circle r="${k.r}"/><svg x="-6.500" y="-6.500" width="13" height="13">${icon[k.kind]}</svg></g>
-      ${k.kind === 'c' ? `<title>${esc(k.name)}, ${esc(k.extra)}</title>` : `<g class="map-tag"><rect x="${spots[i].dx}" y="${spots[i].dy}" width="${k.lw}" height="26" rx="13"/><text x="${spots[i].dx + 12}" y="${spots[i].dy + 13}" dominant-baseline="central">${esc(k.name)}${k.extra ? `<tspan dx="8">${esc(k.extra)}</tspan>` : ''}</text></g>`}</svg>`).join('');
+      ${k.kind === 'c' ? `<title>${esc(k.name)}, ${esc(k.extra)}</title>` : `<g class="map-tag"><rect x="${spots[i].dx}" y="${spots[i].dy}" width="${k.lw}" height="26" rx="13"/><text x="${spots[i].dx + 12}" y="${spots[i].dy + TAG_BASE}">${esc(k.name)}${k.extra ? `<tspan dx="8">${esc(k.extra)}</tspan>` : ''}</text></g>`}</svg>`).join('');
 
   const geo = `viewBox="0 0 ${Wd} ${Hd}" preserveAspectRatio="xMidYMid slice" aria-hidden="true"`;
   const figs = (o.figs || []).map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join('');
@@ -620,7 +623,7 @@ if (!customElements.get('orca-map')) {
         rect.setAttribute('x', dx);
         rect.setAttribute('y', dy);
         text.setAttribute('x', dx + 12); // links bündig mit festem Rand, die Breite der Pille passt sich dem Text an
-        text.setAttribute('y', dy + 13);
+        text.setAttribute('y', dy + TAG_BASE);
       });
       // Eigene Ortsnamen: höchstens acht, die wichtigsten zuerst. Ein Name steht auf seinem Ort oder knapp darüber oder darunter
       // und erscheint nur, wenn er ganz im Bild ist und weder Route, Marker, Pille noch einen anderen Namen berührt.
