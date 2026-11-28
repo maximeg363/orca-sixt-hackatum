@@ -131,6 +131,14 @@ export const loadProtection = () => json('/api/protection').catch((err) => {
 // Setzt den Firmenstandard und wendet ihn auf alle offenen Fahrten an. Antwort wie loadProtection.
 export const setProtection = (level) => post('/api/protection', { level });
 
+// ---------- Vollmacht mit Deckel (Chef, standardmäßig aus) ----------
+// { on, per_trip, per_month, used (seit dem Start, es gibt keine Historie), open (anstehende Fahrten), covered (davon ohne Chef),
+//   covered_total, exceptions (über den Firmenregeln), over_trip, over_month (passen nicht in den Betrag), booked_by_orca, approver }.
+// Ist sie an, reserviert Orca regelkonforme Fahrten im Rahmen selbst (approval.by === 'orca'), nur Ausnahmen gehen zum Chef.
+export const loadMandate = () => json('/api/mandate');
+// Nur die genannten Felder ändern sich: { on?, per_trip?, per_month? }. Antwort wie loadMandate.
+export const setMandate = (change) => post('/api/mandate', change);
+
 // Welche Status brauchen noch etwas von der Reisenden?
 export const isActive = (c) => c.status === 'open' || c.status === 'declined';
 

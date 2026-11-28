@@ -550,7 +550,8 @@ function mapSvg(m, o = {}) {
     </div>${figs ? `<dl class="map-hud">${figs}</dl>` : ''}</orca-map>`;
 }
 
-// Bewegung der Karte: beginnt, sobald die Karte im Bild ist, läuft einmal und endet bei Klick oder Taste sofort im fertigen Bild.
+// Bewegung der Karte: Der Aufbau beginnt, sobald die Karte im Bild ist, läuft einmal und endet bei Klick oder Taste sofort im fertigen Bild.
+// Danach fährt der Punkt in Dauerschleife (mapDrive). Das Element setzt außerdem Pillen und Ortsnamen für die echte Breite.
 // Der Grundzustand im CSS ist das fertige Bild: so steht es bei reduzierter Bewegung und ohne dieses Element sofort da.
 if (!customElements.get('orca-map')) {
   customElements.define('orca-map', class extends HTMLElement {
@@ -568,13 +569,32 @@ if (!customElements.get('orca-map')) {
         if (tw) rect.setAttribute('width', Math.ceil(tw) + 24);
         return { x: Number(n.dataset.x), y: Number(n.dataset.y), r: Number(n.dataset.r), lw: Number(rect.getAttribute('width')) };
       });
-      mapPlace(marks, this.samples, width).forEach(({ dx, dy }, i) => {
+      const tags = mapPlace(marks, this.samples, width);
+      tags.forEach(({ dx, dy }, i) => {
         const rect = nodes[i].querySelector('.map-tag rect');
         const text = nodes[i].querySelector('.map-tag text');
         rect.setAttribute('x', dx);
         rect.setAttribute('y', dy);
         text.setAttribute('x', dx + Number(rect.getAttribute('width')) / 2);
         text.setAttribute('y', dy + 13);
+      });
+      // Eigene Ortsnamen: höchstens fünf, die nächsten zur Strecke zuerst. Ein Name steht auf seinem Ort oder knapp darüber oder darunter
+      // und erscheint nur, wenn er ganz im Bild ist und weder Route, Marker, Pille noch einen anderen Namen berührt.
+      const s = width / MAP.w;
+      const hit = (ax, ay, aw, ah, bx, by, bw, bh) => ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
+      const taken = [...tags.map((t) => [t.x - 6, t.y - 6, t.w + 12, 38]), ...marks.map((k) => [k.x * s - k.r - 5, k.y * s - k.r - 5, 2 * k.r + 10, 2 * k.r + 10])];
+      let shown = 0;
+      this.querySelectorAll('.map-place').forEach((n) => {
+        const tw = n.getComputedTextLength() + 10;
+        const px = Number(n.dataset.x) * s;
+        const py = Number(n.dataset.y) * s;
+        const spot = shown < 5 && [0, -15, 15, -26, 26].map((dy) => [px - tw / 2, py + dy - 10, tw, 20]).find(([x, y, w, h]) => x > 8 && y > 8 && x + w < width - 8 && y + h < MAP.h * s - 8
+          && !taken.some((t) => hit(x, y, w, h, ...t)) && !this.samples.some(([qx, qy]) => qx * s > x - 5 && qx * s < x + w + 5 && qy * s > y - 5 && qy * s < y + h + 5));
+        n.setAttribute('visibility', spot ? 'visible' : 'hidden');
+        if (!spot) return;
+        n.setAttribute('dy', (spot[1] + 10 - py).toFixed(1));
+        taken.push(spot);
+        shown += 1;
       });
     }
 
@@ -644,7 +664,7 @@ const W = {
       : [['Einfache Strecke, geschätzt', km(w.distance_km ?? m.km ?? '')]];
     const label = m ? `Karte der Fahrt: ${m.points.map((p) => p.label).join(', ')}${m.km ? `. ${m.km} Kilometer einfache Strecke` : ''}` : '';
     const note = !m ? (w.distance_km ? `Rund ${w.distance_km} km einfache Strecke (Schätzung über die Luftlinie).` : '')
-      : m.real ? 'Karte und Route: OpenStreetMap. Fahrzeit ohne Verkehr.' : 'Schätzung über die Luftlinie, die Route war gerade nicht abrufbar. Karte: OpenStreetMap.';
+      : m.real ? 'Route: OpenStreetMap, Fahrzeit ohne Verkehr. Karte: Esri.' : 'Schätzung über die Luftlinie, die Route war gerade nicht abrufbar. Karte: Esri.';
     return `<div class="widget w-trip" role="group" aria-label="Tagesablauf">${m ? mapSvg(m, { label, figs }) : ''}${timeline(w.stops.map((s) => ({ time: s.time, label: s.label, sub: s.sub, cls: s.kind === 'meeting' ? 'is-stop' : '', icon: s.kind === 'pickup' ? I.home(13) : s.kind === 'return' ? I.back(13) : I.pin(13) })))}${note ? `<p class="w-note">${esc(note)}</p>` : ''}</div>`;
   },
   offers: (w, d) => {
@@ -665,7 +685,7 @@ const W = {
       const n = w.stops.length;
       const figs = [['Strecke', `${w.map.km}<small>km</small>`], [n ? 'Fahrzeit mit Laden' : 'Fahrzeit', mapDur(w.drive_min)], ['Ladestopps', n ? `${n}<small>je 25 min</small>` : '0'], ['Reichweite', `${w.range_km}<small>km</small>`]];
       const label = `Karte der Strecke von ${w.from} nach ${w.to}, ${w.map.km} Kilometer, ${n === 1 ? 'ein Ladestopp' : `${n} Ladestopps`}`;
-      const src = w.map.real ? 'Karte und Route: OpenStreetMap.' : 'Strecke: Schätzung über die Luftlinie. Karte: OpenStreetMap.';
+      const src = w.map.real ? 'Route: OpenStreetMap. Karte: Esri.' : 'Strecke: Schätzung über die Luftlinie. Karte: Esri.';
       return `<div class="widget w-ev" role="group" aria-label="Elektrisch auf dieser Strecke">
       ${mapSvg(w.map, { label, figs, head: `<div class="verdict">${esc(w.verdict)}</div>` })}
       <p class="w-note">Schätzung für ${esc(w.car)}. Reichweite und Ladepunkte sind Beispielwerte, keine Live-Daten. ${src}</p>

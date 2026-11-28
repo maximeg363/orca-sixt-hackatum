@@ -28,7 +28,7 @@
   /* Nachfrage-Vorschau: mittlere Stufe der Marken (gebucht, Freigabe offen) und Tönung der Wochenendspalten */
   --mark-mid: #8a8b92; --weekend: #f6f6f8;
   /* Kartenbühne im Chat: Grund im Ton der Fahrzeugbühne, Raster ohne Kacheln, Pillen und ihre Haarlinie */
-  --map-ground: #151618; --map-grid: rgb(255 255 255 / .045); --map-pill: rgb(21 22 24 / .9); --map-hair: rgb(255 255 255 / .16);
+  --map-ground: #1b1c1f; --map-grid: rgb(255 255 255 / .045); --map-pill: rgb(21 22 24 / .9); --map-hair: rgb(255 255 255 / .16);
   font-family: var(--text);
   color-scheme: light;
 }
@@ -522,7 +522,7 @@ button { font: inherit; color: inherit; }
 @keyframes ping { from { opacity: .7; transform: scale(1); } to { opacity: 0; transform: scale(3.4); } }
 
 /* Kartenbühne im Chat (Tagesablauf und E-Route): dunkle Fläche im Ton der Fahrzeugbühne, darunter geht es auf Weiß weiter.
-   Die Kacheln sind invertiert, entsättigt und stark gedämpft: Straßen und Orte bleiben feine Struktur.
+   Die Kacheln (dunkle Grundkarte ohne Ortsnamen) liegen über eine Tonkurve im Ton der Bühne: Straßen und Orte bleiben feine Struktur.
    Die Route ist die eine leuchtende Linie in Orange (Entscheidung des Nutzers, das zweite Orange der App). Halt geben ihr
    ein dunkler Schatten und ein feiner oranger Schein, kein heller Rand. Kacheln und Route skalieren mit der Breite,
    Marker und Pillen stehen in CSS-Pixeln darüber. Ohne Kacheln (kein Netz) bleibt ein ruhiges Raster als Grund. */
@@ -544,12 +544,15 @@ button { font: inherit; color: inherit; }
 /* Nur Luftlinie: gestrichelt, ohne Schatten und Schein */
 .w-map.is-guess .map-line.is-ink { stroke-dasharray: .026 .03; }
 .w-map.is-guess .map-line:not(.is-ink) { display: none; }
-/* Das kleine Auto auf der Route: weiß mit dunklen Scheiben, von oben gesehen, die Fahrtrichtung dreht es (offset-rotate).
-   Seine Spur setzt orca-map als offset-path. In Ruhe (ältere Karte, reduzierte Bewegung) steht es kurz hinter dem Start. */
-.map-car { display: none; offset-rotate: auto; offset-distance: var(--rest, 3%); }
-.w-map.has-car .map-car { display: inline; }
-.map-car-body rect { fill: var(--on-black); stroke: rgb(0 0 0 / .62); stroke-width: 1.6; paint-order: stroke; }
-.map-geo .map-car-body path { fill: var(--black); }
+/* Der weiße Punkt auf der Route: ein Strich der Länge null mit runden Enden, darunter zwei weiche orange Höfe (ohne Unschärfe,
+   damit die Dauerschleife nichts kostet). In Ruhe (ältere Karte, reduzierte Bewegung) steht er kurz hinter dem Start. */
+.map-live { z-index: 2; }
+.map-live path { fill: none; stroke-linecap: round; }
+.map-run { stroke: var(--on-black); stroke-width: 8; stroke-dasharray: .0001 2; stroke-dashoffset: calc(-1 * var(--rest, .03)); }
+.map-run.is-halo { stroke: rgb(255 122 40 / .5); stroke-width: 15; }
+.map-run.is-wide { stroke: rgb(255 122 40 / .2); stroke-width: 24; }
+/* Wenige eigene Ortsnamen, leise gesetzt. orca-map zeigt nur die, die frei stehen. */
+.map-place { font: 500 13px var(--text); letter-spacing: .02em; fill: rgb(255 255 255 / .46); }
 .map-marks svg { overflow: visible; }
 .map-pin, .map-ping, .map-tag { transform-box: fill-box; transform-origin: center; }
 .map-pin { filter: drop-shadow(0 2px 3px rgb(0 0 0 / .55)); }
@@ -578,10 +581,10 @@ button { font: inherit; color: inherit; }
   .map-tag rect { fill: var(--black); stroke: var(--on-black-3); }
 }
 /* Bewegung: orca-map (app.js) setzt .is-wait, bis die Karte im Bild ist, dann .is-run. Die Route zeichnet sich einmal,
-   Marker und Pillen setzen sich, wenn die Linie sie erreicht, die Kennzahlen folgen gestaffelt, dann fährt das Auto los.
+   Marker und Pillen setzen sich, wenn die Linie sie erreicht, die Kennzahlen folgen gestaffelt, dann fährt der Punkt los.
    .is-done (Klick, Taste, Ende) zeigt sofort das fertige Bild. Bei reduzierter Bewegung steht es von Anfang an da. */
 @media (prefers-reduced-motion: no-preference) {
-  .w-map.is-wait :is(.map-geo, .map-marks, .map-hud) { opacity: 0; }
+  .w-map.is-wait :is(.map-geo, .map-live, .map-marks, .map-hud) { opacity: 0; }
   .w-map.is-run:not(.is-done) .map-line { animation: map-draw var(--draw) cubic-bezier(.45, 0, .25, 1) backwards; animation-delay: var(--t0); }
   .w-map.is-guess.is-run:not(.is-done) .map-line { animation: fade .5s ease-out backwards; animation-delay: var(--t0); }
   .w-map.is-run:not(.is-done) .map-leg { animation: fade .6s ease-out backwards; animation-delay: calc(var(--t0) + var(--draw)); }
@@ -589,11 +592,12 @@ button { font: inherit; color: inherit; }
   .w-map.is-run:not(.is-done) .map-tag { animation: map-tag .45s var(--out) backwards; animation-delay: calc(var(--t0) + var(--draw) * var(--at, 0) + .04s); }
   .w-map.is-run:not(.is-done) .map-ping { animation: ping .9s ease-out; animation-delay: calc(var(--t0) + var(--draw) * .9); }
   .w-map.is-run:not(.is-done) .map-hud > div { animation: map-fig .55s var(--out) backwards; animation-delay: calc(var(--t0) + .3s + var(--k, 0) * 90ms); }
-  .w-map.is-run:not(.is-done) .map-car-body { animation: fade .4s ease-out backwards; animation-delay: calc(var(--t0) + var(--draw)); }
+  .w-map.is-run:not(.is-done) .map-live { animation: fade .4s ease-out backwards; animation-delay: calc(var(--t0) + var(--draw)); }
+  .w-map.is-run:not(.is-done) .map-place { animation: fade .6s ease-out backwards; animation-delay: calc(var(--t0) + .5s); }
   /* Dauerschleife (Wunsch des Nutzers): nur die neueste Karte fährt (.is-drive), pausiert außerhalb des Bilds und im Hintergrund-Tab (.is-hold) */
-  .w-map.is-drive:not(.is-wait) .map-car { animation: map-drive var(--lap, 20s) linear 1.2s infinite backwards; }
-  .w-map.is-drive.is-loop:not(.is-wait) .map-car { animation-name: map-lap; }
-  .w-map.is-hold .map-car { animation-play-state: paused; }
+  .w-map.is-drive:not(.is-wait) .map-run { animation: map-drive var(--lap, 12s) linear 1.4s infinite backwards; }
+  .w-map.is-drive.is-loop:not(.is-wait) .map-run { animation-name: map-lap; }
+  .w-map.is-hold .map-run { animation-play-state: paused; }
   .map-mark.is-end { --at: .8; }
   .map-mark.is-late { --at: 1.1; }
   .map-hud > div:nth-child(2) { --k: 1; }
@@ -605,13 +609,13 @@ button { font: inherit; color: inherit; }
 @keyframes map-fig { from { opacity: 0; transform: translateY(6px); filter: blur(4px); } }
 /* Hin zum Termin, kurzer Halt, zurück zur Station, kurzer Halt, in gleichmäßigem Tempo. Bei mehreren Zielen die Runde ohne Halt. */
 @keyframes map-drive {
-  0% { offset-distance: 0%; }
-  48% { offset-distance: 50%; }
-  50% { offset-distance: 50%; }
-  98% { offset-distance: 100%; }
-  100% { offset-distance: 100%; }
+  0% { stroke-dashoffset: 0; }
+  48% { stroke-dashoffset: -.5; }
+  50% { stroke-dashoffset: -.5; }
+  98% { stroke-dashoffset: -1; }
+  100% { stroke-dashoffset: -1; }
 }
-@keyframes map-lap { from { offset-distance: 0%; } to { offset-distance: 100%; } }
+@keyframes map-lap { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -1; } }
 
 /* Wie immer (Gedächtnis): die gemerkte Gewohnheit als eine Zeile unter der Antwort. Das Zeichen ist schwarz, solange sie für alle Fahrten gilt.
    "Nur diesmal" nimmt sie für die anderen Fahrten zurück, danach steht nur noch der Hinweis da. Darunter die Fahrten, die gleich mit angepasst wurden. */

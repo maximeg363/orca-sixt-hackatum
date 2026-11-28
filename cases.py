@@ -498,7 +498,7 @@ def ensure(events: list[dict]):
                 if not first["merge"] or first["merge"]["return"] < c["plan"]["return"]:
                     first["merge"] = {"event_id": c["id"], "title": c["event"]["title"], "return": c["plan"]["return"],
                                       "start": c["event"]["start"], "end": c["event"]["end"], "state": "open"}
-        pairs = _chain_pairs()  # Durchmieten: zwei fertige Fahrten, die eine Miete sein könnten (höchstens einmal je Paar)
+        pairs = _safe(_chain_pairs) or []  # Durchmieten: zwei fertige Fahrten, die eine Miete sein könnten (höchstens einmal je Paar)
     finally:
         LOCK.release()
     for c in new:
@@ -2366,7 +2366,10 @@ def checkout(c: dict) -> dict:
                                       [{"type": "status", "state": "pending", "approver": EMP["approver"]}]))
             return c
         MANDATE["used"] = round(MANDATE["used"] + total, 2)
-    return decide(c, True, by="orca")  # im Budget und innerhalb der Vollmacht: Orca reserviert selbst, der Chef wird nur informiert
+    out = decide(c, True, by="orca")  # im Budget und innerhalb der Vollmacht: Orca reserviert selbst, der Chef wird nur informiert
+    if c["status"] != "approved":  # SIXT hat den Preis erhöht, die Fahrt wartet wieder: der Betrag zählt nicht zur Vollmacht
+        MANDATE["used"] = round(max(0.0, MANDATE["used"] - total), 2)
+    return out
 
 
 REAL_BOOKING = os.environ.get("SIXT_REAL_BOOKING", "1") == "1"  # echte TEST-Reservierung auf SIXT Stage, 0 = simulierte Nummer
@@ -2955,8 +2958,19 @@ def mandate() -> dict:
     with LOCK:
         ready = [c for c in CASES.values() if c.get("booking") and c["status"] in ("open", "declined") and c["booking"]["check"]["compliant"]
                  and c["booking"]["price_total"] <= MANDATE["per_trip"]]
+        # Der Monatsbetrag deckelt mit: in Reihenfolge der Termine, bis der Rest dieses Monats aufgebraucht ist
+        left, fits = MANDATE["per_month"] - MANDATE["used"], []
+        for c in sorted(ready, key=lambda c: c["event"]["start"]):
+            if c["booking"]["price_total"] <= left + 0.005:
+                fits.append(c)
+                left -= c["booking"]["price_total"]
+        todo = [c["booking"] for c in CASES.values() if c.get("booking") and c["status"] in ("open", "declined")]
+        rest = {"exceptions": sum(1 for b in todo if not b["check"]["compliant"]),  # Ausnahme von den Firmenregeln
+                "over_trip": sum(1 for b in todo if b["check"]["compliant"] and b["price_total"] > MANDATE["per_trip"]),
+                "over_month": len(ready) - len(fits)}
+        ready = fits
         by_orca = [c for c in CASES.values() if (c.get("approval") or {}).get("by") == "orca"]
-        return {**MANDATE, "covered": len(ready), "covered_total": round(sum(c["booking"]["price_total"] for c in ready), 2),
+        return {**MANDATE, **rest, "covered": len(ready), "covered_total": round(sum(c["booking"]["price_total"] for c in ready), 2),
                 "open": len([c for c in CASES.values() if c.get("booking") and c["status"] in ("open", "declined")]),
                 "booked_by_orca": len(by_orca), "approver": EMP["approver"]}
 
