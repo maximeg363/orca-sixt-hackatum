@@ -266,8 +266,8 @@ function caseLine(c) {
   if (c.status === 'draft') return '<span class="tag tag-ask"><i></i>Sort out in chat</span>';
   if (c.status === 'preparing') return `<span class="tag tag-prep">${SPIN}Building proposal</span>`;
   if (c.status === 'error') return `<span class="tag tag-no">${I.x(13)}No offer</span>`;
-  if (c.status === 'pending') return `<span class="tag tag-wait">${I.clock(13)}Awaiting approval</span>${price}`; // Dauerzustand: Uhr statt Kreisel
-  if (c.status === 'approved') return `<span class="tag tag-done">${I.check(13, 3)}Reserved</span>${price}`;
+  if (c.status === 'pending') return `<span class="tag tag-wait">${I.clock(13)}Waiting for approval</span>${price}`; // Dauerzustand: Uhr statt Kreisel
+  if (c.status === 'approved') return `<span class="tag tag-done">${I.check(13, 3)}Car reserved</span>${price}`;
   if (c.status === 'declined') return `<span class="tag tag-no">${I.x(13)}Declined</span>${price}`;
   if (c.open_questions) return `<span class="tag tag-ask"><i></i>${c.open_questions === 1 ? '1 open question' : `${c.open_questions} open questions`}</span>${price}`;
   if (stackReady(c)) return `<span class="tag tag-ready${stackFresh(c.id) ? ' is-new' : ''}" title="${esc(c.car)}">${I.check(13, 3)}Done</span>${price}`; // im Stapel geklärt
@@ -276,10 +276,12 @@ function caseLine(c) {
   return `<span class="case-car">${I.car(14)}<span>${esc(c.car || '')}</span></span>${price}`;
 }
 
-// Stand auf einen Blick, die ganze Kachel trägt die Farbe (auch in der eingeklappten Schiene): gebucht grün, alles, was noch aussteht, rot, beim Chef neutral.
+// Stand auf einen Blick (Farben in styles.css): todo = du bist dran (Fragen offen oder bereit zum Buchen), waiting = beim Chef,
+// booked = Auto sicher, declined = abgelehnt. Während der Vorschlag entsteht, gibt es noch keinen Stand.
 function caseState(c) {
   if (c.done || c.status === 'approved') return 'booked';
   if (c.status === 'pending') return 'waiting';
+  if (c.status === 'declined') return 'declined';
   if (c.status === 'preparing') return '';
   return 'todo';
 }
@@ -3346,7 +3348,7 @@ async function stackBooking(id) {
 function stackSide() {
   const booked = stack.booked;
   const rows = booked ? booked.booked.map((x) => state.cases.find((c) => c.id === x.id) || x) : stack.data.ready.cases;
-  const tag = (c) => (c.status === 'pending' ? `<span class="sum-tag is-wait">${I.clock(13)}Awaiting approval</span>`
+  const tag = (c) => (c.status === 'pending' ? `<span class="sum-tag is-wait">${I.clock(13)}Waiting for approval</span>`
     : c.status === 'approved' ? `<span class="sum-tag is-done">${I.check(13, 3)}Reserved</span>`
       : c.status === 'declined' ? `<span class="sum-tag is-no">${I.x(13)}Declined</span>` : `<span class="sum-tag">${I.check(13, 3)}Done</span>`);
   const html = `<div class="sum-panel"><header class="sum-head"><h2>${booked ? 'Booked' : 'Ready to book'}</h2><p class="num">${trips(rows.length)}</p></header>
