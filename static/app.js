@@ -299,7 +299,7 @@ function caseRow(c) {
   const place = c.status === 'draft' ? 'No calendar event' : [city(c.location), ...also.map((x) => city(x.location))].filter(Boolean).join(', then ');
   const st = caseState(c);
   return `<div class="case-item"><button type="button" class="case" data-id="${esc(c.id)}"${st ? ` data-state="${st}"` : ''}>
-    ${st ? '<i class="case-state" aria-hidden="true"></i>' : ''}${head}
+    ${head}
     <span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place"${also.length ? ` title="${esc(`With: ${also.map((x) => x.title).join(', ')}`)}"` : ''}>${esc(place)}</span><span class="case-line">${caseLine(c)}</span></span>
   </button>${del}</div>`;
 }
