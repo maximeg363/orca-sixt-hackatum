@@ -1,0 +1,165 @@
+{
+  "title": "Orca",
+  "url": "http://localhost:8001",
+  "language": "en",
+  "voice": "Eric",
+  "target_seconds": 90,
+  "logo": "../static/orca.svg",
+  "music": "/Users/alexanderpetrovski/Downloads/cloudsystem-no-way-out-trap-dubstep-641420.mp3",
+  "music_drop": 12.0,
+  "music_volume": 0.2,
+  "subtitle_position": "top",
+  "theme": {
+    "bg": "#0b0b0c",
+    "fg": "#ffffff",
+    "accent": "#ff5f00",
+    "muted": "#a1a1aa"
+  },
+  "scenes": [
+    {
+      "kind": "card",
+      "kicker": "The problem",
+      "heading": "Your travel policy is a PDF nobody reads.",
+      "subtitle_position": "bottom",
+      "say": "Small companies book rental cars straight from SIXT. Their travel policy sits in a PDF that nobody reads. Budgets get blown, and nobody signs off."
+    },
+    {
+      "url": "/#demo-7",
+      "ready": [
+        ".case-item",
+        ".stage-name"
+      ],
+      "say": "Meet Orca, a booking agent built right into SIXT business. It reads your calendar, spots every trip, and already has the right car waiting, at the right station, inside your company budget.",
+      "steps": [
+        {
+          "wait": 1.2
+        },
+        {
+          "click": "button.case[data-id=\"demo-3\"]"
+        },
+        {
+          "wait_for": ".stage-name"
+        },
+        {
+          "wait": 1.0
+        }
+      ]
+    },
+    {
+      "say": "Need something else? Just say it. Three people and a lot of luggage? Orca swaps in a bigger car on the spot.",
+      "steps": [
+        {
+          "type": {
+            "selector": "#message",
+            "text": "Wir sind zu dritt mit viel Gepäck",
+            "enter": true
+          }
+        },
+        {
+          "wait": 2.5
+        }
+      ]
+    },
+    {
+      "say": "Want the Porsche instead? Orca doesn't just say no. It flags the policy, shows the extra cost, and asks you why.",
+      "steps": [
+        {
+          "type": {
+            "selector": "#message",
+            "text": "Ich will lieber einen Porsche",
+            "enter": true
+          }
+        },
+        {
+          "wait": 3.0
+        }
+      ]
+    },
+    {
+      "say": "Give it a reason, and the request goes to your manager in a single click.",
+      "steps": [
+        {
+          "wait_for": ".chip:visible:has-text(\"Ja, bis\"):enabled",
+          "timeout": 20
+        },
+        {
+          "click": ".chip:visible:has-text(\"Ja, bis\")"
+        },
+        {
+          "wait_for": ".chip:visible:has-text(\"Wichtiger Kundentermin\"):enabled",
+          "timeout": 20
+        },
+        {
+          "wait": 0.6
+        },
+        {
+          "click": ".chip:visible:has-text(\"Wichtiger Kundentermin\")"
+        },
+        {
+          "wait_for": "#cta:enabled",
+          "timeout": 20
+        },
+        {
+          "click": "#cta"
+        },
+        {
+          "wait": 1.5
+        }
+      ]
+    },
+    {
+      "say": "Your manager sees the reason, the price difference and the cost center, and approves it in seconds.",
+      "steps": [
+        {
+          "click": "[data-role=\"markus\"]"
+        },
+        {
+          "wait_for": "[data-decide=\"approve\"]:enabled",
+          "timeout": 20
+        },
+        {
+          "wait": 1.0
+        },
+        {
+          "click": "[data-decide=\"approve\"]"
+        },
+        {
+          "wait": 2.0
+        }
+      ]
+    },
+    {
+      "say": "And the rules themselves? Just drop in your travel policy. Orca reads the PDF, turns it into rules, and checks every booking against them.",
+      "steps": [
+        {
+          "click": "#settings-btn"
+        },
+        {
+          "click": "[data-section=\"rules\"]"
+        },
+        {
+          "wait": 0.6
+        },
+        {
+          "upload": {
+            "selector": "#pdf",
+            "file": "../demo/reiserichtlinie.pdf",
+            "show": "#drop",
+            "timeout": 25
+          }
+        },
+        {
+          "wait": 2.5
+        }
+      ]
+    },
+    {
+      "kind": "card",
+      "heading": "Orca",
+      "sub": "The rental car agent from SIXT, for companies without a travel agency.",
+      "show_logo": true,
+      "subtitle_position": "bottom",
+      "say": "Orca. Your company's rental cars, sorted before you even ask. Built at hackaTUM 2026."
+    }
+  ]
+}
