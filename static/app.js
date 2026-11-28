@@ -18,6 +18,7 @@ const rich = (t) => esc(t).split(/\n{2,}/).map((p) => `<p>${p.replace(/\*\*(.+?)
 
 const svg = (d, size = 16, sw = 2) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const I = {
+  home: (s) => svg('<path d="M4 11.500 12 5l8 6.500V20a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1Z"/>', s),
   pin: (s) => svg('<path d="M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12Z"/><circle cx="12" cy="9" r="2.5"/>', s),
   cal: (s) => svg('<rect x="3" y="4.5" width="18" height="16" rx="2.5"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/>', s),
   key: (s) => svg('<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M14.5 8.5l2 2"/>', s),
@@ -531,7 +532,7 @@ function mapSvg(m, o = {}) {
     : `M${at(lane[0])}${lane.slice(1, -1).map((p, i) => `Q${at(p)} ${at([(p[0] + lane[i + 2][0]) / 2, (p[1] + lane[i + 2][1]) / 2])}`).join('')}L${at(lane[lane.length - 1])}`;
   const car = `<g class="map-car" data-lane="${dLane}"><g class="map-car-body"><rect x="-10" y="-5.500" width="20" height="11" rx="4.200"/><path d="M2-3.800h3.200q1.500 3.800 0 7.600H2Z"/><path d="M-6.300-3.500h2.200v7h-2.200q-.8-3.500 0-7Z"/></g></g>`;
 
-  // Marker: Station (Schlüssel), Termine (Nadel), Ladestopps (Blitz). Dieselben Zeichen wie in der Zeitleiste darunter.
+  // Marker: Start (Haus), Termine (Nadel), Ladestopps (Blitz). Dieselben Zeichen wie in der Zeitleiste darunter.
   const marks = [
     ...m.points.map((p, i) => ({ kind: p.kind === 'pickup' ? 'a' : 'b', x: X(p.lon), y: Y(p.lat), r: 11, name: p.label, extra: p.time || '', when: i === 0 ? '' : i === 1 ? ' is-end' : ' is-late' })),
     ...(m.stops || []).map((s) => ({ kind: 'c', x: X(s.lon), y: Y(s.lat), r: 10, name: s.near_km <= 25 ? `Laden bei ${s.near}` : 'Laden', extra: `km ${s.km}`, at: Math.min(9, Math.max(1, Math.round(s.at * 10))) })),
@@ -549,10 +550,10 @@ function mapSvg(m, o = {}) {
   });
   marks.forEach((k) => { k.lw = Math.ceil(mapText(k.name, 700) + (k.extra ? 8 + mapText(k.extra, 500) : 0)) + 24; });
   const spots = mapPlace(marks, samples, 592);
-  const icon = { a: I.key(13), b: I.pin(13), c: '<svg width="13" height="13" viewBox="-7 -8 14 16" aria-hidden="true"><path class="map-bolt" d="M1.500-7.500-4.500 1.500h4l-1 6 6-9h-4Z"/></svg>' };
+  const icon = { a: I.home(13), b: I.pin(13), c: '<svg width="13" height="13" viewBox="-7 -8 14 16" aria-hidden="true"><path class="map-bolt" d="M1.500-7.500-4.500 1.500h4l-1 6 6-9h-4Z"/></svg>' };
   const pins = marks.map((k, i) => `<svg class="map-mark is-${k.kind}${k.when || ''}" x="${((k.x / Wd) * 100).toFixed(2)}%" y="${((k.y / Hd) * 100).toFixed(2)}%" data-x="${k.x.toFixed(1)}" data-y="${k.y.toFixed(1)}" data-r="${k.r}"${k.at ? ` data-at="${k.at}"` : ''}>
       ${k.kind === 'b' ? `<circle class="map-ping" r="${k.r}"/>` : ''}<g class="map-pin"><circle r="${k.r}"/><svg x="-6.500" y="-6.500" width="13" height="13">${icon[k.kind]}</svg></g>
-      <g class="map-tag"><rect x="${spots[i].dx}" y="${spots[i].dy}" width="${k.lw}" height="26" rx="13"/><text x="${spots[i].dx + 12}" y="${spots[i].dy + 17.5}">${esc(k.name)}${k.extra ? `<tspan dx="8">${esc(k.extra)}</tspan>` : ''}</text></g></svg>`).join('');
+      <g class="map-tag"><rect x="${spots[i].dx}" y="${spots[i].dy}" width="${k.lw}" height="26" rx="13"/><text x="${spots[i].dx + k.lw / 2}" y="${spots[i].dy + 13}" text-anchor="middle" dominant-baseline="central">${esc(k.name)}${k.extra ? `<tspan dx="8">${esc(k.extra)}</tspan>` : ''}</text></g></svg>`).join('');
 
   const geo = `viewBox="0 0 ${Wd} ${Hd}" preserveAspectRatio="xMidYMid slice" aria-hidden="true"`;
   const figs = (o.figs || []).map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join('');
@@ -578,7 +579,7 @@ if (!customElements.get('orca-map')) {
       const nodes = [...this.querySelectorAll('.map-mark')];
       const marks = nodes.map((n) => {
         const rect = n.querySelector('.map-tag rect');
-        const tw = n.querySelector('.map-tag text').getComputedTextLength();
+        const tw = n.querySelector('.map-tag text').getBBox().width; // misst auch den Abstand zur Uhrzeit (tspan dx) mit
         if (tw) rect.setAttribute('width', Math.ceil(tw) + 24);
         return { x: Number(n.dataset.x), y: Number(n.dataset.y), r: Number(n.dataset.r), lw: Number(rect.getAttribute('width')) };
       });
@@ -587,8 +588,8 @@ if (!customElements.get('orca-map')) {
         const text = nodes[i].querySelector('.map-tag text');
         rect.setAttribute('x', dx);
         rect.setAttribute('y', dy);
-        text.setAttribute('x', dx + 12);
-        text.setAttribute('y', dy + 17.5);
+        text.setAttribute('x', dx + Number(rect.getAttribute('width')) / 2);
+        text.setAttribute('y', dy + 13);
       });
     }
 
@@ -664,7 +665,7 @@ const W = {
     const label = m ? `Karte der Fahrt: ${m.points.map((p) => p.label).join(', ')}${m.km ? `. ${m.km} Kilometer einfache Strecke` : ''}` : '';
     const note = !m ? (w.distance_km ? `Rund ${w.distance_km} km einfache Strecke (Schätzung über die Luftlinie).` : '')
       : m.real ? 'Karte und Route: OpenStreetMap. Fahrzeit ohne Verkehr.' : 'Schätzung über die Luftlinie, die Route war gerade nicht abrufbar. Karte: OpenStreetMap.';
-    return `<div class="widget w-trip" role="group" aria-label="Tagesablauf">${m ? mapSvg(m, { label, figs }) : ''}${timeline(w.stops.map((s) => ({ time: s.time, label: s.label, sub: s.sub, cls: s.kind === 'meeting' ? 'is-stop' : '', icon: s.kind === 'pickup' ? I.key(13) : s.kind === 'return' ? I.back(13) : I.pin(13) })))}${note ? `<p class="w-note">${esc(note)}</p>` : ''}</div>`;
+    return `<div class="widget w-trip" role="group" aria-label="Tagesablauf">${m ? mapSvg(m, { label, figs }) : ''}${timeline(w.stops.map((s) => ({ time: s.time, label: s.label, sub: s.sub, cls: s.kind === 'meeting' ? 'is-stop' : '', icon: s.kind === 'pickup' ? I.home(13) : s.kind === 'return' ? I.back(13) : I.pin(13) })))}${note ? `<p class="w-note">${esc(note)}</p>` : ''}</div>`;
   },
   offers: (w, d) => {
     const n = w.offers.length === 1 ? 'Ein Auto' : `${w.offers.length} Autos`;
