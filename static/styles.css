@@ -764,6 +764,7 @@ button { font: inherit; color: inherit; }
 }
 @media (max-width: 1240px) {
   .pass-count { font-size: 32px; }
+  .pass-rows dt svg { display: none; } /* schmale Spalte: Beschriftung und Wert bleiben in einer Zeile */
 }
 @media (max-height: 800px) {
   .booking.is-pass .stage { min-height: 124px; }

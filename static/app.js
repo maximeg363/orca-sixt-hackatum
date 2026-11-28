@@ -175,8 +175,14 @@ const fx = {
   },
 
   // Antwort per Chip: die eigene Blase löst sich vom angetippten Chip und gleitet an ihren Platz rechts.
-  // from: Rechteck des Chips vor dem Klick. Getippte Nachrichten steigen mit dem Verlauf hinter dem Eingabefeld auf.
-  fly(bubble, from) {
+  // Der Klick merkt sich den Chip (from), pending() holt ihn ab. Getippte Nachrichten steigen mit dem Verlauf hinter dem Eingabefeld auf.
+  origin: null,
+  from(el) {
+    fx.origin = el?.matches('.chip') ? { box: el.getBoundingClientRect(), at: performance.now() } : null;
+  },
+  fly(bubble) {
+    const from = fx.origin && performance.now() - fx.origin.at < 250 ? fx.origin.box : null;
+    fx.origin = null;
     if (!bubble || !from || fx.still()) return;
     const to = bubble.getBoundingClientRect();
     if (!to.width || !from.width) return;
@@ -233,6 +239,7 @@ const fx = {
     });
   },
 };
+new ResizeObserver(() => fx.select($('list'))).observe($('list')); // Fensterbreite ändert die Zeilenhöhen: die Auswahl sitzt wieder
 
 // ---------- Schiene: Fahrten ----------
 
@@ -952,10 +959,10 @@ function passHtml(d, fresh = false, newAdj = 0) {
   const risk = riskText(prot.text);
   const days = `${b.days} ${b.days === 1 ? 'Tag' : 'Tage'}`;
   const route = Number.isFinite(s.lat) && Number.isFinite(s.lon) ? `https://www.openstreetmap.org/?mlat=${s.lat}&mlon=${s.lon}#map=16/${s.lat}/${s.lon}` : '';
-  const row = (icon, label, value, cls = '') => `<div${cls ? ` class="${cls}"` : ''}><dt>${icon}${label}</dt><dd>${value}</dd></div>`;
+  const row = (icon, label, value) => `<div><dt>${icon}${label}</dt><dd>${value}</dd></div>`;
   const adj = d.adjustments || [];
   // Änderungen nach der Freigabe, die im Spielraum lagen: Text und Betrag, ohne neue Freigabe.
-  const within = d.tolerance != null ? `Spielraum ${esc(eurFlat(d.tolerance))}` : '';
+  const within = d.tolerance != null ? `bis ${esc(eurFlat(d.tolerance))}` : '';
   const changes = adj.length ? `<div class="pass-adj">
       <p class="pass-adj-head">${I.check(15, 3)}<b>Unterwegs geändert, im Spielraum</b>${within ? `<span class="num">${within}</span>` : ''}</p>
       <ul>${adj.map((x, i) => `<li${i >= adj.length - newAdj ? ' class="is-new"' : ''}><span>${esc(x.text)}</span>${x.delta != null ? `<b class="num">${esc(deltaText(Number(x.delta)))}</b>` : ''}</li>`).join('')}</ul>
@@ -1066,9 +1073,16 @@ function renderBooking(force = false) {
   el.classList.toggle('is-pass', pass);
   const adjN = (d.adjustments || []).length;
   $('b-body').innerHTML = pass ? passHtml(d, Boolean(prev && prev.status !== 'approved'), prev?.status === 'approved' ? adjN - prev.adj : 0) : factsHtml(b, changed);
-  $('b-foot').innerHTML = bookingFoot(d, prev);
+  // Bewegung im Fuß: was bleibt, gleitet an seinen neuen Platz, ein beantworteter Punkt blendet an seiner Stelle aus, ein gewechselter Regelstatus rückt neu ein.
+  const foot = $('b-foot');
+  const footParts = '.check, .open-item, .total, .cta, .steps, .b-fine, .b-note';
+  const moved = prev ? fx.places(foot, footParts) : null;
+  foot.innerHTML = bookingFoot(d, prev);
+  fx.glide(foot, footParts, moved, '.open-item');
+  if (prev && prev.ok !== b.check.compliant) fx.once(foot.querySelector('.check'), 'is-shift');
   if (prev) tween($('total'), prev.total, b.price_total);
-  state.shown = { id: d.id, key, seq: d.seq, offer: o?.id, total: b.price_total, can: b.can_checkout, status: d.status, adj: adjN };
+  if (prev) tween($('stage-foot').querySelector('.stage-price b'), prev.day, b.price_day, dayCount);
+  state.shown = { id: d.id, key, seq: d.seq, offer: o?.id, total: b.price_total, can: b.can_checkout, status: d.status, adj: adjN, day: b.price_day, ok: b.check.compliant };
 }
 
 // ---------- Ablauf ----------
@@ -1106,6 +1120,7 @@ function pending(label) {
   chatEl.classList.add('is-busy');
   thread.querySelectorAll('.msg').forEach((n) => n.classList.add('is-old'));
   thread.insertAdjacentHTML('beforeend', `${label ? `<div class="msg msg-user is-temp"><div class="bubble">${esc(label)}</div></div>` : ''}${agentMsg(TYPING, 'is-temp')}`);
+  fx.fly(thread.querySelector('.msg-user.is-temp .bubble'));
   scrollDown();
   watchActivity(state.selected);
 }
@@ -1179,6 +1194,7 @@ $('thread').addEventListener('click', (ev) => {
   if (!el) return;
   const action = JSON.parse(el.dataset.act);
   const id = state.selected;
+  fx.from(el); // Antwort-Chip: die eigene Blase kommt von dort
   if (action.type === 'checkout') run('', () => checkout(id));
   else run(el.dataset.label, () => sendAction(id, action, el.dataset.label));
 });
@@ -1397,20 +1413,22 @@ function renderApprovals(data) {
   const done = data.approvals.filter((d) => d.status !== 'pending');
   const max = data.guidelines.max_price_per_day;
   const limit = max ? ` Limit laut Firmenregel: ${max} € pro Tag.` : '';
-  $('approvals-lede').textContent = open.length ? `${open.length === 1 ? 'Eine Buchung wartet' : `${open.length} Buchungen warten`} auf dich.${limit}` : 'Gerade wartet nichts auf dich.';
+  fx.say($('approvals-lede'), open.length ? `${open.length === 1 ? 'Eine Buchung wartet' : `${open.length} Buchungen warten`} auf dich.${limit}` : 'Gerade wartet nichts auf dich.');
   const first = !known.size;
   const was = (d) => (!known.has(d.id) ? (first ? '' : 'new') : known.get(d.id) !== d.status ? 'fresh' : '');
   const grew = (d) => (knownAdj.has(d.id) ? Math.max(0, (d.adjustments || []).length - knownAdj.get(d.id)) : 0);
   const card = (d) => approvalCard(d, max, was(d), grew(d));
+  // Bewegung: eine entschiedene Karte gleitet von ihrem alten Platz unter "Entschieden", die übrigen rücken nach
+  const moved = fx.places($('approval-list'), '.approval, .approvals-sub');
   $('approval-list').innerHTML = (open.length || done.length)
     ? `${open.map(card).join('')}${done.length ? `<h2 class="approvals-sub">Entschieden</h2>${done.map(card).join('')}` : ''}`
     : '<div class="empty">Sobald jemand aus deinem Team bucht, erscheint die Anfrage hier.</div>';
+  fx.glide($('approval-list'), '.approval, .approvals-sub', moved);
   data.approvals.forEach((d) => {
     known.set(d.id, d.status);
     knownAdj.set(d.id, (d.adjustments || []).length);
   });
-  $('approval-count').hidden = !open.length;
-  $('approval-count').textContent = open.length;
+  fx.badge(open.length);
 }
 
 // Freigeben ist ein Klick. Ablehnen öffnet erst das Kommentarfeld, gesendet wird im zweiten Schritt.
@@ -1610,7 +1628,7 @@ function protectHtml(p) {
     const busy = o.key === protect.busy;
     const pick = busy ? `${SPIN}Wird gesetzt` : on ? `${I.check(13, 3)}Firmenstandard` : 'Als Standard wählen';
     const sum = Number(o.total) > 0.005
-      ? `<b class="num">${eur.format(o.total)}</b><small class="num">für ${n(p.days, 'Miettag', 'Miettage')}, im Schnitt ${eur.format(o.per_day)} pro Tag</small>`
+      ? `<b class="num">${eur.format(o.total)}</b><small class="num">für ${n(p.days, 'Miettag', 'Miettage')}<br>im Schnitt ${eur.format(o.per_day)} pro Tag</small>`
       : `<b class="num">${eur.format(0)}</b><small>ohne Aufpreis</small>`;
     return `<button type="button" class="protect-opt${o.key === protect.set ? ' is-set' : ''}" data-protect="${esc(o.key)}" aria-pressed="${on}"${busy ? ' aria-busy="true"' : ''}>
       <span class="protect-name">${esc(o.title)}</span><span class="protect-text">${esc(o.text || '')}</span><span class="protect-sum">${sum}</span><span class="protect-pick">${pick}</span>
@@ -1892,7 +1910,8 @@ function setRole(role) {
 }
 $('roles').addEventListener('click', (ev) => {
   const b = ev.target.closest('button');
-  if (b) setRole(b.dataset.role);
+  if (b && b.dataset.role !== state.role) fx.swap(() => setRole(b.dataset.role)); // die Ansichten blenden über
+  else if (b) setRole(b.dataset.role);
 });
 
 let ticking = false;
@@ -2006,11 +2025,20 @@ const DECK_SPRING = 'cubic-bezier(.2, .9, .25, 1)';
 const trips = (n, one = 'Eine Fahrt') => (n === 1 ? one : `${n} Fahrten`);
 
 // Im Stapel geklärte Fahrten tragen in der Schiene einen Haken statt des Autonamens. Sonst bleibt die Zeile, wie sie war.
-const stackReady = (c) => c.status === 'open' && !c.open_questions && !!c.car && (stack.open || stack.ready.has(c.id));
-const stackFresh = (id) => performance.now() - (stack.fresh.get(id) ?? -1e9) < 1200;
+function stackReady(c) {
+  return c.status === 'open' && !c.open_questions && !!c.car && (stack.open || stack.ready.has(c.id));
+}
+function stackFresh(id) {
+  return performance.now() - (stack.fresh.get(id) ?? -1e9) < 1200;
+}
 // Der Stapel hält die Mitte: er ist offen, oder die Adresse nennt ihn und die Vorschläge werden noch gebaut.
-const stackHolds = () => stack.open || (location.hash.slice(1) === STACK_HASH && state.cases.some((c) => c.status === 'preparing'));
-const stackMode = () => (stack.booked ? 'booked' : stack.items.length ? 'card' : stack.sending ? 'wait' : stack.data?.ready.count ? 'sum' : 'none');
+function stackHolds() {
+  return stack.open || (location.hash.slice(1) === 'stapel' && state.cases.some((c) => c.status === 'preparing'));
+}
+// Was die Mitte zeigt: eine Karte, das Warten auf die letzten Antworten, die Summe, das Ergebnis nach dem Buchen oder nichts.
+function stackMode() {
+  return stack.booked ? 'booked' : stack.items.length ? 'card' : stack.sending ? 'wait' : stack.data?.ready.count ? 'sum' : 'none';
+}
 
 // Eintrag ganz oben in der Schiene: wie eine Fahrt gebaut, statt des Datums steht die Zahl der offenen Entscheidungen.
 function stackRow() {
@@ -2023,7 +2051,7 @@ function stackRow() {
   const row = (date, title, place, line) => `<button type="button" class="case case-stack" data-stack>${date}<span class="case-body"><span class="case-title">${title}</span><span class="case-place">${place}</span><span class="case-line">${line}</span></span></button>`;
   if (mode === 'booked') return row(head(stack.booked.count, 'gebucht'), stack.booked.count === 1 ? 'Fahrt gebucht' : 'Fahrten gebucht', 'In einem Zug', `<span class="tag tag-ready">${I.check(13, 3)}Erledigt</span><span class="case-price">${eur.format(stack.booked.total)}</span>`);
   if (mode === 'card' || mode === 'wait') {
-    return row(head(n, 'offen'), n === 1 ? 'Entscheidung' : 'Entscheidungen', `Dann ${d.trips === 1 ? 'ist eine Fahrt' : `sind ${d.trips} Fahrten`} fertig`,
+    return row(head(n || stack.sending, 'offen'), (n || stack.sending) === 1 ? 'Entscheidung' : 'Entscheidungen', `Dann ${d.trips === 1 ? 'ist eine Fahrt' : `sind ${d.trips} Fahrten`} fertig`,
       `<span class="tag tag-ask"><i></i>Ein Tipp je Frage</span><span class="case-price">${eur.format(d.total)}</span>`);
   }
   return row(head(d.ready.count, 'fertig'), d.ready.count === 1 ? 'Fahrt fertig' : 'Fahrten fertig', 'Alle auf einmal buchen',
@@ -2059,6 +2087,7 @@ function leaveStack() {
   stack.booked = null;
   stack.error = '';
   $('stack').hidden = true;
+  if (!state.selected) $('chat-empty').hidden = false;
 }
 
 function decisionCard(item, step, total) {
@@ -2167,7 +2196,7 @@ function renderStack(how = '') {
     if (step) step.textContent = `${stack.done + 1} von ${total}`;
   }
   const foot = mode === 'card'
-    ? `<div class="stack-keys" aria-hidden="true"><span><span class="key">Enter</span>nimmt die Empfehlung</span><span>Zahlen wählen direkt</span><span>Pfeiltasten wechseln</span></div><button type="button" class="btn btn-text stack-chat" data-open="${esc(item.case_id)}">${CHAT_ICON}Fahrt im Chat öffnen</button>`
+    ? `<div class="stack-keys" aria-hidden="true"><span><span class="key">Enter</span>nimmt die Empfehlung</span><span>Zahlen wählen direkt</span></div><button type="button" class="btn btn-text stack-chat" data-open="${esc(item.case_id)}">${CHAT_ICON}Fahrt im Chat öffnen</button>`
     : '';
   if ($('stack-foot').innerHTML !== foot) $('stack-foot').innerHTML = foot;
   if (mode === 'card') stackBooking(item.case_id);

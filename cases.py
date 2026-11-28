@@ -292,6 +292,35 @@ def find_station(query: str) -> dict | None:
     return _station(next((l for l in locs if l.get("type") == want), locs[0]))
 
 
+def _rst(b: dict) -> dict:
+    """Rückgabestation der Buchung. Ohne eigenes Feld b['return_station'] ist es die Abholstation (Einweg nur, wenn es gesetzt ist)."""
+    return b.get("return_station") or b["station"]
+
+
+def _okey(b: dict) -> str:
+    """Cache-Schlüssel der Angebote: Abholstation, Zeitraum und bei Einweg die Rückgabestation."""
+    rs = b.get("return_station")
+    return f"{b['station']['id']}|{b['pickup']}|{b['return']}" + (f"|r{rs['id']}" if rs and rs["id"] != b["station"]["id"] else "")
+
+
+def _station_by_id(sid: str) -> dict | None:
+    """Station zu einer ID, die schon in einer Suche vorkam (Widgets schicken nur die ID zurück)."""
+    hit = _stations.get(sid)
+    if hit and time.time() - hit[0] < 1200:
+        return hit[1]
+    loc = next((l for ls in list(_queries.values()) for l in ls if l["location_id"] == sid), None)
+    return _station(loc) if loc else None
+
+
+def _leg(a, b) -> tuple[float, int, bool]:
+    """Strecke zwischen zwei Punkten als (km, Minuten, echt): Straßenroute über road(), sonst Luftlinie mal 1,25 bei 85 km/h."""
+    r = road(a, b)
+    if r:
+        return r["km"], int(r["min"]), True
+    km = _km(a, b)
+    return km, int(km / 85 * 60), False
+
+
 def _img(url: str | None) -> str | None:
     """Fahrzeugbild über /api/image ausliefern: gecacht, unabhängig vom Hotlink-Schutz und vom WLAN am Demo-Tag."""
     return f"/api/image?u={quote(url, safe='')}" if url else None
@@ -311,14 +340,15 @@ def _offer(o: dict) -> dict:
 
 
 def offers_for(b: dict, full: bool = False) -> list[dict]:
-    """Angebote für Station und Zeitraum der Buchung. full=False: günstigste plus elektrische (2 Aufrufe)."""
-    key = f"{b['station']['id']}|{b['pickup']}|{b['return']}"
+    """Angebote für Station und Zeitraum der Buchung. full=False: günstigste plus elektrische (2 Aufrufe).
+    Mit b['return_station'] (Einweg) fragt SIXT die Rückgabe an der anderen Station an, der Einwegpreis steckt dann im Angebot."""
+    key = _okey(b)
     for k in (key + "|full", key + "|quick"):
         hit = _offers.get(k)
         if hit and time.time() - hit[0] < 600 and (k.endswith("full") or not full):
             return hit[1]
     sel = b["station"]["selection"]
-    base = {"pickup_location_selection_id": sel, "return_location_selection_id": sel,
+    base = {"pickup_location_selection_id": sel, "return_location_selection_id": _rst(b)["selection"],
             "pickup_date": b["pickup"][:10], "pickup_time": b["pickup"][11:16],
             "return_date": b["return"][:10], "return_time": b["return"][11:16]}
     first = sixt.call("GetOffers", base)
@@ -344,7 +374,7 @@ def offers_for(b: dict, full: bool = False) -> list[dict]:
 
 
 def _prefetch(b: dict):
-    snap = {"station": b["station"], "pickup": b["pickup"], "return": b["return"]}
+    snap = {"station": b["station"], "return_station": b.get("return_station"), "pickup": b["pickup"], "return": b["return"]}
     _pool.submit(lambda: _safe(lambda: offers_for(snap, full=True)))
 
 
@@ -483,6 +513,8 @@ def _ev_ok(o: dict, c: dict) -> bool:
 
 def _choose(offers: list[dict], c: dict) -> dict | None:
     ok = [o for o in offers if o["compliant"] and (o["passengers"] or 0) >= 4]
+    need = _need(c)  # gemerkte Vorlieben (Automatik, Koffer, Sitze): nur innerhalb der Firmenregeln, sonst bleibt es beim Auto im Budget
+    ok = [o for o in ok if _pref_ok(o, need)] or ok
     if (c.get("oneway_km") or 0) * 2 > 250:  # lange Strecke: kein Kleinstwagen, lieber fünf Sitze, Kofferraum und Automatik
         roomy = [o for o in ok if (o["passengers"] or 0) >= 5 and (o["bags"] or 0) >= 3]
         ok = [o for o in roomy if o["automatic"]] or roomy or ok
@@ -526,24 +558,27 @@ def _questions(c: dict) -> list[dict]:
         opens = " Früher öffnet die Station nicht." if w and pick.strftime("%H:%M") <= w[0] else ""
         chips = []
         prev = _open_day(st, pick, -1) if st["hours"] else (pick - timedelta(days=1), ("08:00", "18:00"))
-        if prev:
+        if prev and not _need(c)["no_eve"]:  # gemerkte Vorliebe "keine Abholung am Vorabend": der Vorschlag entfällt
             t = _before(prev[1][1])
             label = "Am Vorabend" if (pick.date() - prev[0].date()).days == 1 and t >= "15:00" else _day(prev[0])
             chips.append({"label": f"{label} um {t} abholen", "action": {"type": "set_times", "pickup": f"{prev[0]:%Y-%m-%d}T{t}"}})
+        if not chips:  # statt des Vorabends: eine Station, die früher öffnet
+            chips.append({"label": "Andere Station zeigen", "action": {"type": "show", "what": "stations", "city": COMPANY["home_city"] if not c.get("flight") else ""}})
         chips.append({"label": "Passt, ich komme später", "action": {"type": "answer", "key": "pickup_late", "value": "ok"}})
         qs.append({"key": "pickup_late", "label": "Abholzeit klären",
                    "text": (f"Mit Abholung um {pick:%H:%M} und rund {drive} Minuten Fahrt wärst du erst gegen {arrive:%H:%M} da, "
                             f"dein Termin beginnt um {start:%H:%M}.{opens} Was passt dir besser?"),
                    "chips": chips})
-    back = end + timedelta(minutes=drive)
+    rst = _rst(b)  # Einweg: Öffnungszeiten und Rückweg zählen für die Rückgabestation
+    back = end + timedelta(minutes=c["return_drive"] if b.get("return_station") and c.get("return_drive") is not None else drive)
     if ret < back - timedelta(minutes=5) and not acks.get("return_early"):
-        w = _window(st, ret)
+        w = _window(rst, ret)
         closes = ", dann schließt die Station" if w and ret.strftime("%H:%M") >= _hm(w[1]) else ""
         chips = []
-        nxt = _open_day(st, ret, 1) if st["hours"] else (ret + timedelta(days=1), ("08:00", "18:00"))
+        nxt = _open_day(rst, ret, 1) if rst["hours"] else (ret + timedelta(days=1), ("08:00", "18:00"))
         if nxt:
             chips.append({"label": f"{_day(nxt[0])} um {nxt[1][0]} zurückgeben", "action": {"type": "set_times", "return": f"{nxt[0]:%Y-%m-%d}T{nxt[1][0]}"}})
-        chips.append({"label": "Andere Station zeigen", "action": {"type": "show", "what": "stations", "city": COMPANY["home_city"] if not c.get("flight") else ""}})
+        chips.append({"label": "Auswege mit Preis zeigen", "action": {"type": "show", "what": "returns"}})  # Rückgabe-Retter: echte Varianten statt Hotline
         chips.append({"label": "Passt so", "action": {"type": "answer", "key": "return_early", "value": "ok"}})
         qs.append({"key": "return_early", "label": "Rückgabezeit klären",
                    "text": (f"Dein Termin geht bis {end:%H:%M}, mit Rückfahrt wärst du gegen {back:%H:%M} wieder an der Station. "
@@ -563,7 +598,9 @@ def _trip_km(c: dict) -> float | None:
     if not c.get("oneway_km") or not c.get("dest") or not st.get("lat"):
         return c["oneway_km"] * 2 if c.get("oneway_km") else None
     home = (st["lat"], st["lon"])
-    pts = [home, PLACES[c["dest"]], *[PLACES[s] for s in c.get("stops") or []], home]
+    rs = (c.get("booking") or {}).get("return_station") or {}
+    last = (rs["lat"], rs["lon"]) if rs.get("lat") else home  # Einweg: die Fahrt endet an der Rückgabestation
+    pts = [home, PLACES[c["dest"]], *[PLACES[s] for s in c.get("stops") or []], last]
     return sum(_km(a, z) for a, z in zip(pts, pts[1:]))
 
 
@@ -653,8 +690,11 @@ def _finish(c: dict):
 
 
 def _refresh(c: dict):
-    """Nach geänderter Station oder Zeit: Angebote neu holen und das gewählte Auto wiederfinden."""
+    """Nach geänderter Station oder Zeit: Angebote neu holen und das gewählte Auto wiederfinden.
+    Eine eigene Rückgabestation (b['return_station'], Einweg) läuft über offers_for mit."""
     b = c["booking"]
+    if (b.get("return_station") or {}).get("id") == b["station"]["id"]:
+        b["return_station"] = None  # Rückgabe wieder an der Abholstation: kein Einweg mehr
     offers = offers_for(b)
     cur = b["offer"]
     same = cur and next((o for o in offers if o["acriss"] == cur["acriss"] and o["title"] == cur["title"]), None)
@@ -670,6 +710,7 @@ def _refresh(c: dict):
 def _snap(b: dict) -> dict:
     o = b["offer"] or {}
     return {"offer": o.get("id"), "station": b["station"]["id"], "pickup": b["pickup"], "return": b["return"],
+            "return_station": (b.get("return_station") or {}).get("id"),  # Einweg: die Zeile Rückgabe rechts leuchtet auf
             "protection": b["protection"], "mileage": f"{b.get('mileage')}|{b.get('trip_km')}",  # die Kilometer-Zeile rechts zeigt auch die Strecke
             "extras": ",".join(b.get("extras") or []), "price": b.get("price_total"), "note": b.get("note")}
 
@@ -848,14 +889,14 @@ def tool_note(c: dict, text: str) -> tuple[str, list]:
 def tool_times(c: dict, pickup: str | None = None, ret: str | None = None) -> tuple[str, list]:
     b = c["booking"]
     np, nr = pickup or b["pickup"], ret or b["return"]
-    fp, fr = _fit(b["station"], np, "pickup"), _fit(b["station"], nr, "return")
+    fp, fr = _fit(b["station"], np, "pickup"), _fit(_rst(b), nr, "return")
     moved = " Zu deiner Wunschzeit hat die Station zu, ich habe die nächste offene Zeit genommen." if (fp, fr) != (np, nr) else ""
     if _dt(fr) <= _dt(fp):
         return "Die Rückgabe muss nach der Abholung liegen. Nenn mir bitte beide Zeiten.", []
     b["pickup"], b["return"] = fp, fr
     _refresh(c)
     _finish(c)
-    return f"Geändert: Abholung {_when(b['pickup'])}, Rückgabe {_when(b['return'])}.{moved} Neuer Preis {eur(b['price_total'])}.", [_trip_widget(c)]
+    return f"Geändert: Abholung {_when(b['pickup'])}, Rückgabe {_when(b['return'])}.{moved} Neuer Preis {eur(b['price_total'])}.", [_trip_view(c)]
 
 
 def tool_station(c: dict, query: str = "", station_id: str = "") -> tuple[str, list]:
@@ -1259,6 +1300,8 @@ def _restore(c: dict, saved: dict, err: Exception) -> str:
 def _act(c: dict, t: str, action: dict) -> tuple[str, list]:
     if t == "answer" and action.get("key") in TRIP_KEYS:
         return _trip_answer(c, action["key"], str(action.get("value", "")))
+    if t in MORE_ACTS:  # Aktionen aus Gedächtnis, Fahrtbeleg und Schalter-Check (weiter unten)
+        return MORE_ACTS[t](c, action)
     if True:
         if t == "apply_replan" and (c.get("replan") or {}).get("state") == "open":
             r, b = c["replan"], c["booking"]
@@ -1392,6 +1435,8 @@ def _chat(c: dict, text: str) -> dict:
         before = _snap(c["booking"])
         c["alert"] = False
         typed = _typed_answer(c, text)
+        if typed and _habit(text):  # eine Gewohnheit ("immer den Messekoffer dabei") ist mehr als die Antwort auf die offene Frage: der Agent merkt sie sich
+            typed = None
         if typed:
             return _reply(c, before, typed[0], typed[1])
     out = None
@@ -1438,6 +1483,10 @@ def _agent_rules(c: dict, text: str) -> tuple:
         if res[0]:
             parts.append(res[0])
         widgets.extend(res[1])
+
+    pre = _rules_pre(c, text)  # Gewohnheit merken, Auto ist zurück, Angebot am Schalter (weiter unten)
+    if pre:
+        return pre
 
     dest = None
     m = re.search(r"\bnach\s+([a-zäöüß]+)", t)
@@ -1622,6 +1671,9 @@ def _system(c: dict) -> str:
         "Ein Auto über dem Budget ist buchbar, geht dann aber mit Begründung an den Chef: frag in dem Fall kurz nach dem Grund und halte ihn mit note_for_approver fest. "
         "Denk mit: weise von dir aus auf Dinge hin, die sie übersehen haben könnte (Öffnungszeiten, Fahrzeit zum Termin, Gepäck, Mitfahrende, Reichweite, "
         "inklusive Kilometer gegen die Strecke, Schneeketten im Winter in den Bergen), aber stell höchstens eine Rückfrage pro Antwort. "
+        "Nennt sie eine Gewohnheit, die über diese eine Fahrt hinaus gilt ('ich fahre nur Automatik', 'wir haben immer den Messekoffer dabei', "
+        "'Vorabend geht nicht, ich habe abends ein Kind'), ruf sofort remember auf, ohne zu fragen, ob du es dir merken sollst. Der Code passt danach alle offenen Fahrten an. "
+        "Was unten unter 'Gemerkte Vorlieben' steht, hat sie schon einmal gesagt: halte dich daran und frag nie erneut danach. "
         "Buchen kannst du nicht selbst: wenn alles passt, verweise auf den Knopf rechts.\n\n"
         "So schreibst du:\n"
         "Deutsch, per Du, ein bis drei kurze Sätze, freundlich und direkt. Wichtige Namen und Preise darfst du mit **doppelten Sternen** hervorheben. "
@@ -1640,6 +1692,7 @@ def _system(c: dict) -> str:
         "zur Haftung nennst du die Selbstbeteiligung des gewählten Schutzpakets und zeigst die Pakete mit show what=protection.\n\n"
         f"Firmenregeln: {G['text']} E-Autos sind {'erlaubt und bevorzugt' if G.get('allow_electric', True) else 'nicht erlaubt'}. "
         f"Kostenstelle {EMP['cost_center']}. Jede Buchung gibt {EMP['approver']} frei.\n"
+        f"{_prefs_line(c)}"
         f"Termin: {e['title']}, {'ganztägig ab ' + e['start'] if e.get('all_day') else _when(e['start']) + ' bis ' + _dt(e['end']).strftime('%H:%M')}, Ort: {e.get('location')}.\n"
         + (f"Zweiter Termin am selben Tag: {m['title']} um {_dt(m['start']):%H:%M} (Stand: {m['state']}).\n" if m else "")
         + f"Einfache Strecke von der Station zum Termin: {'rund ' + str(round(c['oneway_km'])) + ' km, etwa ' + str(_drive(c)) + ' Minuten' if c.get('oneway_km') else 'unbekannt'}.\n"
@@ -2546,6 +2599,250 @@ def checkout_all(ids=None) -> list[dict]:
             continue  # inzwischen gebucht oder wieder offen: diese Fahrt bleibt, wie sie ist
         done.append(c)
     return done
+
+
+# ---------- Wie immer: Gedächtnis für Gewohnheiten der Reisenden ----------
+# Was die Reisende einmal sagt ("ich fahre nur Automatik"), gilt für alle Fahrten: es steht im Systemprompt jeder Fahrt,
+# und was der Code auswerten kann (Getriebe, Koffer, Sitze, Vorabend), wirkt in _choose und in den Rückfragen.
+# Firmenregeln gehen immer vor: gewählt wird nur unter Autos, die trips.check besteht. State im Speicher wie die Cases.
+
+PREFS: list[dict] = []
+PREF_KINDS = ("automatic", "min_bags", "min_seats", "no_evening_pickup", "note")
+HABIT = re.compile(r"\b(immer|nie|niemals|grundsätzlich|generell|jedes ?mal|ab jetzt|in zukunft|künftig)\b", re.I)
+MORE_TOOLS: dict = {}  # Modell-Tools aus den Abschnitten hier unten: Name auf Funktion (c, Argumente)
+MORE_ACTS: dict = {}   # Aktionen aus den Widgets hier unten: Typ auf Funktion (c, Aktion)
+
+
+def preferences() -> list[dict]:
+    """Gemerkte Vorlieben für die Oberfläche: [{ id, text, kind, value, why, from, at }]."""
+    return [{k: p.get(k) for k in ("id", "text", "kind", "value", "why", "from", "at")} for p in PREFS]
+
+
+def _need(c: dict) -> dict:
+    """Was die gemerkten Vorlieben von Auto und Ablauf verlangen. Vorlieben nur für diese Fahrt stehen in c['own_prefs']."""
+    need = {"automatic": False, "bags": 0, "seats": 0, "no_eve": False}
+    for p in [*PREFS, *(c.get("own_prefs") or [])]:
+        if p["kind"] == "automatic":
+            need["automatic"] = True
+        elif p["kind"] == "min_bags":
+            need["bags"] = max(need["bags"], p.get("value") or 0)
+        elif p["kind"] == "min_seats":
+            need["seats"] = max(need["seats"], p.get("value") or 0)
+        elif p["kind"] == "no_evening_pickup":
+            need["no_eve"] = True
+    return need
+
+
+def _pref_ok(o: dict, need: dict) -> bool:
+    return bool((o.get("automatic") or not need["automatic"]) and (o.get("bags") or 0) >= need["bags"] and (o.get("passengers") or 0) >= need["seats"])
+
+
+def _wants(c: dict) -> dict:
+    """Vorlieben plus das, was für diese Fahrt schon beantwortet ist (Mitfahrer, Gepäck)."""
+    need, info = _need(c), c.get("trip_info") or {}
+    n = info.get("passengers") or 0
+    need["seats"] = max(need["seats"], 5 if n >= 4 else n)
+    need["bags"] = max(need["bags"], 3 if info.get("bags") else 0)
+    return need
+
+
+def _prefs_line(c: dict) -> str:
+    """Zeile für den Systemprompt jeder Fahrt: was die Reisende schon einmal gesagt hat."""
+    items = [p["text"] + (f" (Grund: {p['why']})" if p.get("why") else "") for p in PREFS]
+    own = [p["text"] for p in c.get("own_prefs") or []]
+    if not items and not own:
+        return "Gemerkte Vorlieben der Reisenden: noch keine.\n"
+    return ("Gemerkte Vorlieben der Reisenden (gelten für alle Fahrten, sie hat sie schon einmal gesagt: halte dich daran und frag nicht erneut danach, "
+            "Firmenregeln gehen vor): " + "; ".join(items or ["keine"]) + "." + (f" Nur für diese Fahrt: {'; '.join(own)}." if own else "") + "\n")
+
+
+def _rechoose(c: dict) -> dict | None:
+    """Vorschlag passend zu Vorlieben und Fahrt neu wählen, nur unter Autos innerhalb der Firmenregeln. Erst die schnelle Liste, dann alle der Station."""
+    b, want = c["booking"], _wants(c)
+    for pool in (lambda: offers_for(b), lambda: offers_for(b, full=True)):
+        fits = [o for o in _safe(pool) or [] if o["compliant"] and _pref_ok(o, want)]
+        if fits:
+            return _choose(fits, c)
+    return None
+
+
+def _eve_chip(c: dict) -> bool:
+    """Steht in der offenen Frage zur Abholzeit gerade der Vorschlag, früher (am Vorabend) abzuholen?"""
+    return any(ch["action"].get("type") == "set_times" and ch["action"].get("pickup")
+               for q in c.get("questions") or [] if q["key"] == "pickup_late" for ch in q["chips"])
+
+
+def _apply_pref(c: dict, p: dict) -> dict | None:
+    """Wendet eine neue Vorliebe auf eine offene Fahrt an. Liefert, was sich geändert hat ({old, to} oder {eve}), sonst None.
+    Die Spur bleibt in c['pref_marks'], damit 'nur diesmal' und Löschen die Änderung zurücknehmen können."""
+    b = c.get("booking")
+    if not b or c["status"] not in ("open", "declined") or not b.get("offer"):
+        return None
+    o, mark, had_eve = b["offer"], {}, _eve_chip(c)
+    if not _pref_ok(o, _need(c)):
+        pick = _rechoose(c)
+        if pick and pick["id"] != o["id"]:
+            before = _snap(b)
+            b["offer"] = pick
+            mark = {"old": o, "to": pick["id"]}
+    if not mark and p["kind"] != "no_evening_pickup":
+        return None
+    _finish(c)
+    if mark:
+        after = _snap(b)
+        b["changed"] = [k for k in after if after[k] != before[k]]
+    elif had_eve and not _eve_chip(c):
+        mark = {"eve": True}
+    if mark:
+        c.setdefault("pref_marks", {})[p["id"]] = mark
+    return mark or None
+
+
+def _tell(c: dict, text: str):
+    """Orca meldet sich in einer Fahrt, die gerade nicht offen sein muss. Die nächste offene Frage hängt an, damit ihre Antwortknöpfe am Ende bleiben."""
+    b, qs = c["booking"], c.get("questions") or []
+    chips = []
+    if qs:
+        text += "\n\n" + qs[0]["text"]
+        chips, c["asked"] = qs[0]["chips"], qs[0]["key"]
+    elif b.get("can_checkout") and c["status"] == "open":
+        chips = [{"label": "Jetzt buchen", "action": {"type": "checkout"}}]
+    c["messages"].append(_msg("agent", text, chips=chips))
+    c["alert"] = True
+    c["seq"] += 1
+
+
+def tool_remember(c: dict, text: str, kind: str = "note", value=None, why: str = "") -> tuple[str, list]:
+    """Merkt sich eine Gewohnheit für alle Fahrten, passt diese Fahrt an und meldet sich in den anderen offenen Fahrten, deren Vorschlag sich ändert."""
+    text = " ".join(str(text or "").split()).strip(" .!")[:80]
+    if not text:
+        return "Sag mir bitte in einem Satz, was ich mir für alle Fahrten merken soll.", []
+    kind = kind if kind in PREF_KINDS else "note"
+    val = None
+    if kind in ("min_bags", "min_seats"):
+        try:
+            val = min(9, max(1, int(value)))
+        except (TypeError, ValueError):
+            val = 3 if kind == "min_bags" else 5
+    PREFS[:] = [x for x in PREFS if not ((x["kind"] == kind and kind != "note") or x["text"].lower() == text.lower())]  # eine Vorliebe je Art, die neue ersetzt die alte
+    p = {"id": uuid.uuid4().hex[:8], "text": text, "kind": kind, "value": val, "why": " ".join(str(why or "").split()).strip(" .")[:80],
+         "from": c["event"]["title"], "case": c["id"], "at": time.time()}
+    PREFS.append(p)
+    _step(f"Gemerkt für alle Fahrten: {text}")
+    here = _apply_pref(c, p)
+    moved = []
+    for o in list(CASES.values()):
+        if o is c or not o.get("booking"):
+            continue
+        saved = _save(o)
+        try:
+            mark = _apply_pref(o, p)
+        except (httpx.HTTPError, RuntimeError):  # SIXT antwortet für diese Fahrt nicht: sie bleibt, wie sie war
+            o["booking"].update(saved)
+            continue
+        if not mark:
+            continue
+        ob = o["booking"]
+        if mark.get("to"):
+            _tell(o, f"Ich habe deinen Vorschlag an „{text}“ angepasst: **{ob['offer']['title']}** statt {mark['old']['title']}, {eur(ob['price_total'])} gesamt.")
+            moved.append({"id": o["id"], "title": o["event"]["title"], "text": f"{ob['offer']['title']} statt {mark['old']['title']}"})
+        else:
+            _tell(o, f"Gemerkt für alle Fahrten: „{text}“. Die Abholung am Vorabend biete ich dir hier nicht mehr an.")
+            moved.append({"id": o["id"], "title": o["event"]["title"], "text": "ohne Abholung am Vorabend"})
+    if moved:
+        _step(f"{len(moved)} weitere {'Fahrt' if len(moved) == 1 else 'Fahrten'} angepasst")
+    b = c.get("booking") or {}
+    parts = [f"Gemerkt: **{text}**. Das gilt ab jetzt für alle deine Fahrten, du musst es nicht noch einmal sagen."]
+    if here and here.get("to"):
+        parts.append(f"Hier wechsle ich deshalb auf **{b['offer']['title']}** statt {here['old']['title']}, {eur(b['price_total'])} gesamt.")
+    elif here:
+        parts.append("Die Abholung am Vorabend biete ich dir bei dieser Fahrt nicht mehr an.")
+    elif c["status"] in ("pending", "approved"):
+        parts.append("An dieser Fahrt ändere ich nichts mehr, sie ist schon gebucht.")
+    elif b.get("offer") and not _pref_ok(b["offer"], _need(c)):
+        parts.append("Für diese Fahrt finde ich dazu kein Auto innerhalb der Firmenregeln, der Vorschlag bleibt.")
+    if moved:
+        parts.append(f"{'Eine weitere Fahrt' if len(moved) == 1 else f'{len(moved)} weitere Fahrten'} habe ich gleich angepasst.")
+    return " ".join(parts), [{"type": "memory", "id": p["id"], "text": text, "why": p["why"], "trips": moved}]
+
+
+def forget(pid: str, keep: dict | None = None) -> dict | None:
+    """Löscht eine Vorliebe. keep: die Fahrt, in der sie trotzdem weiter gilt ('nur diesmal').
+    Was die Vorliebe an anderen offenen Fahrten geändert hat, wird zurückgenommen, mit kurzer Nachricht dort."""
+    with LOCK:
+        p = next((x for x in PREFS if x["id"] == pid), None)
+        if not p:
+            return None
+        PREFS.remove(p)
+        if keep is not None:
+            keep.setdefault("own_prefs", []).append(p)
+        for c in list(CASES.values()):
+            mark = (c.get("pref_marks") or {}).pop(pid, None)
+            b = c.get("booking")
+            if c is keep or not mark or not b or c["status"] not in ("open", "declined"):
+                continue
+            back = None
+            if mark.get("to") and (b.get("offer") or {}).get("id") == mark["to"]:  # nur zurück, wenn seither niemand ein anderes Auto gewählt hat
+                old = mark["old"]
+                back = (next((x for x in _safe(lambda: offers_for(b)) or [] if x["id"] == old["id"]), None)
+                        or _same_car(_safe(lambda: offers_for(b, full=True)) or [], old) or old)
+                b["offer"] = back
+            _finish(c)
+            if back:
+                _tell(c, f"„{p['text']}“ gilt nicht mehr für alle Fahrten. Dein Vorschlag ist wieder **{back['title']}**, {eur(b['price_total'])} gesamt.")
+            elif mark.get("eve"):
+                _tell(c, f"„{p['text']}“ gilt nicht mehr für alle Fahrten.")
+        return p
+
+
+def _act_pref_once(c: dict, action: dict) -> tuple[str, list]:
+    p = forget(str(action.get("id", "")), keep=c)
+    if not p:
+        return "Das habe ich schon vergessen, es gilt für keine andere Fahrt mehr.", []
+    return f"In Ordnung, **{p['text']}** gilt nur für diese Fahrt. Für alle anderen habe ich es wieder vergessen.", []
+
+
+def _habit(text: str) -> tuple | None:
+    """Einfache Erkennung einer Gewohnheit im Satz (Plan B ohne Modell): (Vorliebe, Art, Wert) oder None."""
+    t = text.lower()
+    if ("automatik" in t and re.search(r"\b(nur|immer|ausschließlich|grundsätzlich)\b", t)) or re.search(r"\b(kein\w*|nie) schalt", t):
+        return "nur Automatik", "automatic", None
+    if re.search(r"vorabend|abend vorher|am vortag", t) and re.search(r"geht nicht|geht nie|\bnie\b|\bkein|\bnicht\b", t):
+        return "keine Abholung am Vorabend", "no_evening_pickup", None
+    if not HABIT.search(t):
+        return None
+    m = re.search(r"\b(\w*koffer|messestand|material|gepäck|muster)\b", t)
+    if m:
+        return f"{m.group(1).capitalize()} immer dabei", "min_bags", 3
+    n = next((v for w, v in (("zu zweit", 2), ("zu dritt", 3), ("zu viert", 4), ("zu fünft", 5)) if w in t), None)
+    if n:
+        return f"immer {('zu zweit', 'zu dritt', 'zu viert', 'zu fünft')[n - 2]} unterwegs", "min_seats", n
+    return " ".join(text.split()).strip(" .!")[:80], "note", None
+
+
+def _rules_pre(c: dict, text: str) -> tuple | None:
+    """Vorab-Erkennung im Regel-Agenten für das, was hier unten gebaut ist. None: der Regel-Agent macht weiter wie bisher."""
+    h = _habit(text)
+    if h:
+        return tool_remember(c, *h)
+    return None
+
+
+TOOLS.append(
+    {"name": "remember", "description": "Eine Gewohnheit der Reisenden für ALLE ihre Fahrten merken, damit sie es nie wieder sagen muss. Nutze es sofort und ohne Rückfrage, "
+     "wenn sie etwas sagt, das grundsätzlich für sie gilt ('ich fahre nur Automatik', 'wir haben immer den Messekoffer dabei', 'Vorabend geht nicht, ich habe abends ein Kind'). "
+     "Nicht für einmalige Wünsche zu dieser einen Fahrt. Der Code passt danach die Vorschläge aller offenen Fahrten an, Firmenregeln gehen vor: "
+     "übernimm aus dem Ergebnis, was sich geändert hat, und ändere dafür nicht selbst noch einmal das Auto.",
+     "parameters": {"type": "object", "properties": {
+         "text": {"type": "string", "description": "Die Vorliebe als kurzer Stichpunkt, höchstens sechs Wörter, z. B. 'nur Automatik', 'keine Abholung am Vorabend', 'Messekoffer immer dabei'"},
+         "kind": {"type": "string", "enum": list(PREF_KINDS), "description": "automatic: fährt nur Automatik. min_bags: braucht immer Platz für Gepäck oder Material (value = Koffer, ohne Angabe 3). "
+                  "min_seats: fährt immer mit Mitfahrenden (value = Sitze). no_evening_pickup: holt nie am Vorabend ab. note: alles andere, steht dann bei jeder Fahrt als Hinweis für dich bereit."},
+         "value": {"type": "integer", "description": "Nur bei min_bags und min_seats"},
+         "because": {"type": "string", "description": "Der Grund in wenigen Wörtern, falls sie ihn nennt, z. B. 'abends ein Kind'"}},
+         "required": ["text", "kind"]}})
+MORE_TOOLS["remember"] = lambda c, a: tool_remember(c, a.get("text", ""), a.get("kind", "note"), a.get("value"), a.get("because", ""))
+MORE_ACTS["pref_once"] = _act_pref_once
+STEP_LABELS["remember"] = "Für alle Fahrten merken"
 
 
 # ---------- Nachfrage-Vorschau für SIXT ----------
