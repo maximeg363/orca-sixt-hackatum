@@ -36,6 +36,11 @@ EMP = COMPANY["employee"]
 PLACES = CHAT["places"]
 DAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
 MONTHS = ["Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sep.", "Okt.", "Nov.", "Dez."]
+MONTH_NAMES = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
+# Für "Extras zum Termin" (Regeln als Plan B): Ziele im Ausland und Ziele, an denen im Winter Schnee liegen kann
+ABROAD = {"salzburg": "Österreich", "wien": "Österreich", "zürich": "der Schweiz"}
+SNOW = {"friedrichshafen": "am Bodensee", "salzburg": "am Alpenrand", "zürich": "am Alpenrand", "freiburg": "am Schwarzwald",
+        "hof": "am Fichtelgebirge", "bayreuth": "am Fichtelgebirge"}
 
 LLM_KEY = os.environ.get("LLM_GW_API_KEY", "")
 LLM_BASE = os.environ.get("LLM_GW_BASE_URL", "https://llm.orange.sixt.com/v1")
@@ -60,12 +65,17 @@ _queries: dict[str, list[dict]] = {}
 _offers: dict[str, tuple[float, list[dict]]] = {}
 _pool = ThreadPoolExecutor(max_workers=4)
 _pages = ThreadPoolExecutor(max_workers=8)
+_vars = ThreadPoolExecutor(max_workers=5)  # Sparhebel: Varianten parallel rechnen (eigener Pool, weil offers_for selbst _pages nutzt)
+# Stationen, die für eine Dienstreise mit Pkw nicht taugen (Lkw-Zentrum, US-Militär, Privatflieger, Teststation)
+BAD_STATION = re.compile(r"truck|lkw|aafes|military|barracks|\bpatch\b|\btest\b|\bgat\b|privatflughafen", re.I)
 _cur = threading.local()  # Case, an dem dieser Request gerade arbeitet (für das Live-Protokoll)
 STEP_LABELS = {
     "change_trip": "Station und Zeiten umstellen", "find_cars": "Autos an der Station suchen", "select_car": "Auto in die Buchung übernehmen",
     "set_protection": "Schutzpaket umstellen", "set_mileage": "Kilometerpaket umstellen", "set_extra": "Extra ändern",
     "ev_route": "Strecke und Ladestopps berechnen", "show": "Daten zusammenstellen", "answer_question": "Deine Antwort übernehmen",
     "note_for_approver": "Begründung für den Chef notieren",
+    "suggest_extras": "Extras passend zum Termin auswählen", "add_stop": "Strecke mit dem weiteren Ziel neu rechnen",
+    "find_savings": "Günstigere Varianten bei SIXT durchrechnen",
 }
 
 
@@ -132,7 +142,8 @@ def _km(a, b) -> float:
 def _city(text: str, skip: str = "") -> str | None:
     """Erster bekannter Ort im Text (Schlüssel aus demo/chat.json)."""
     t = (text or "").lower()
-    hits = [(t.rfind(k), k) for k in PLACES if k in t and k != skip]
+    # ganze Wörter: "Hauptbahnhof" ist nicht die Stadt Hof
+    hits = [(m[-1].start(), k) for k in PLACES if k != skip and k in t and (m := list(re.finditer(rf"\b{re.escape(k)}\b", t)))]
     return max(hits)[1] if hits else None
 
 
@@ -475,6 +486,16 @@ def _num(label: str | None) -> float:
     return float(m.group(1).replace(",", ".")) if m else 0.0
 
 
+def _trip_km(c: dict) -> float | None:
+    """Geschätzte Strecke der ganzen Fahrt: Station, Termin, weitere Ziele aus dem Chat (c['stops']), zurück zur Station."""
+    st = (c.get("booking") or {}).get("station") or {}
+    if not c.get("oneway_km") or not c.get("dest") or not st.get("lat"):
+        return c["oneway_km"] * 2 if c.get("oneway_km") else None
+    home = (st["lat"], st["lon"])
+    pts = [home, PLACES[c["dest"]], *[PLACES[s] for s in c.get("stops") or []], home]
+    return sum(_km(a, z) for a, z in zip(pts, pts[1:]))
+
+
 def _options(c: dict) -> dict | None:
     """Echte Kilometerpakete, Schutzpakete und Extras für das gewählte Auto.
     Kommt aus einem unverbindlichen Entwurf bei SIXT (CreateBooking), nichts wird reserviert."""
@@ -495,9 +516,13 @@ def _options(c: dict) -> dict | None:
                         "extra_km": _num(m.get("extra_mileage_cost")), "default": bool(m.get("is_selected"))})
     protection = [{"id": str(p["id"]), "title": p.get("name", ""), "text": p.get("deductible_text", ""), "features": p.get("features") or [],
                    "per_day": round(p.get("price") or 0, 2), "stars": p.get("stars", 0)} for p in dr.get("packages") or []]
+    # Schutzbausteine gehören zu den Schutzpaketen, Kündigungsoptionen zu Langzeitmieten: beides sind hier keine Extras
+    covered = {f.lower() for p in protection for f in p["features"]}
     extras = [{"id": a["charge_code"], "title": a.get("name", ""), "price": _num(a.get("price_label")),
                "per_day": "Tag" in (a.get("price_label") or ""), "label": (a.get("price_label") or "").replace("EUR", "€").replace(".", ",")}
-              for a in dr.get("addons") or []]
+              for a in dr.get("addons") or []
+              if not a.get("is_protection") and a.get("name", "").lower() not in covered
+              and not re.search(r"selbstbeteiligung|kündigungsoption", a.get("name", "").lower())]
     c["options"], c["options_key"], c["draft_id"] = {"mileage": mileage, "protection": protection, "extras": extras}, key, dr.get("booking_id")
     return c["options"]
 
@@ -512,10 +537,16 @@ def _finish(c: dict):
     prot = next((p for p in prots if p["id"] == b["protection"]), None) or min(prots, key=lambda p: p["per_day"])
     b["protection"] = prot["id"]
     plans = opts.get("mileage") or []
-    plan = next((m for m in plans if m["id"] == b.get("mileage")), None) or next((m for m in plans if m["default"]), plans[0] if plans else None)
+    prev = b.get("mileage_info") or {}
+    if b.get("mileage") and prev.get("id") == b["mileage"] and prev.get("included_km") is None:
+        plan = next((m for m in plans if m["included_km"] is None), None)  # unbegrenzt bleibt gewählt, auch wenn Auto oder Station wechseln (die IDs unterscheiden sich je Auto)
+    else:
+        plan = next((m for m in plans if m["id"] == b.get("mileage")), None)
+    plan = plan or next((m for m in plans if m["default"]), plans[0] if plans else None)
     b["mileage"] = plan["id"] if plan else None
     b["mileage_info"] = plan
-    b["trip_km"] = round(c["oneway_km"] * 2 / 10) * 10 if c.get("oneway_km") else None
+    km = _trip_km(c)
+    b["trip_km"] = round(km / 10) * 10 if km else None
     extras = [x for x in opts.get("extras") or [] if x["id"] in (b.get("extras") or [])]
     b["extras"] = [x["id"] for x in extras]
     b["extras_info"] = extras
@@ -557,7 +588,8 @@ def _refresh(c: dict):
 def _snap(b: dict) -> dict:
     o = b["offer"] or {}
     return {"offer": o.get("id"), "station": b["station"]["id"], "pickup": b["pickup"], "return": b["return"],
-            "protection": b["protection"], "mileage": b.get("mileage"), "extras": ",".join(b.get("extras") or []), "price": b.get("price_total")}
+            "protection": b["protection"], "mileage": f"{b.get('mileage')}|{b.get('trip_km')}",  # die Kilometer-Zeile rechts zeigt auch die Strecke
+            "extras": ",".join(b.get("extras") or []), "price": b.get("price_total")}
 
 
 def _intro(c: dict) -> dict:
@@ -584,6 +616,7 @@ def _intro(c: dict) -> dict:
         km_chip = {"label": f"Unbegrenzte Kilometer für {eur(more['price_total'])}", "action": {"type": "set_mileage", "id": more["id"]}}
     chips = ([km_chip] if km_chip else []) + [{"label": "Andere Autos zeigen", "action": {"type": "show", "what": "offers"}},
              {"label": "Geht das elektrisch?" if not o["electric"] else "Lieber ein Verbrenner", "action": {"type": "show", "what": "ev" if not o["electric"] else "plain"}},
+             {"label": "Geht das günstiger?", "action": {"type": "show", "what": "savings"}},
              {"label": "Station wechseln", "action": {"type": "show", "what": "stations"}}]
     widgets = [_trip_widget(c)] + ([_mileage_widget(c)] if km_chip else [])  # Kilometer-Check von selbst, wenn die Strecke nicht reicht
     if qs:
@@ -653,7 +686,7 @@ def tool_select(c: dict, offer_id: str) -> tuple[str, list]:
     alt = _choose(offers_for(b), c)
     w = {"type": "policy", "offer": o, "reason": o["reason"], "rule": G["text"], "alternative": alt,
          "saving": round(o["price_total"] - alt["price_total"], 2) if alt else None, "approver": EMP["approver"]}
-    return (f"**{o['title']}** ist drin, aber {o['reason'].lower()}. Du kannst trotzdem buchen, "
+    return (f"**{o['title']}** ist drin, aber {o['reason'][:1].lower() + o['reason'][1:]}. Du kannst trotzdem buchen, "
             f"dann entscheidet {EMP['approver']}. Schreib mir gern den Grund dazu."), [w]
 
 
@@ -768,9 +801,198 @@ def _mileage_widget(c: dict) -> dict:
             "best": best["id"] if best else None, "saving": k["saving"], "estimate": bool(k["trip_km"])}
 
 
-def _extras_widget(c: dict) -> dict:
+def _extra(c: dict, *words: str) -> dict | None:
+    """Erstes echtes Extra, dessen Titel eines der Wörter enthält."""
+    return next((x for x in c["booking"]["options"]["extras"] if any(w in x["title"].lower() for w in words)), None)
+
+
+def _featured_extras(c: dict) -> list[dict]:
+    """Extras, die zu diesem Termin passen, je mit Grund. Regeln als Plan B, das Modell schlägt mit suggest_extras selbst vor."""
+    b, e = c["booking"], c["event"]
+    places = [p for p in [c.get("dest"), *(c.get("stops") or [])] if p]
+    out: list[dict] = []
+
+    def add(x, reason):
+        if x and len(out) < 3 and all(f["id"] != x["id"] for f in out):
+            out.append({"id": x["id"], "reason": reason})
+
+    far = next((p for p in places if p in ABROAD), None)
+    if far:
+        add(_extra(c, "auslandsfahrt"), f"Du fährst nach {far.title()}, das liegt in {ABROAD[far]}.")
+    month = _dt(b["pickup"]).month
+    snow = next((p for p in places if p in SNOW), None)
+    if snow and month in (11, 12, 1, 2, 3):
+        add(_extra(c, "schneeketten"), f"{snow.title()} liegt {SNOW[snow]}, im {MONTH_NAMES[month - 1]} kann dort Schnee liegen.")
+    riders, drive = c.get("riders") or 0, _drive(c)
+    hours = f"{round(drive / 30) / 2:g}".replace(".", ",")
+    if riders >= 2:
+        group = {2: "zu zweit", 3: "zu dritt", 4: "zu viert", 5: "zu fünft"}.get(riders, f"mit {riders} Personen")
+        add(_extra(c, "zusatzfahrer"), f"Ihr fahrt {group}: mit Zusatzfahrer darf noch jemand ans Steuer.")
+    elif (e.get("attendees") or 0) >= 2 and c.get("oneway_km") and drive >= 120:
+        add(_extra(c, "zusatzfahrer"), f"Rund {hours} Stunden Fahrt je Strecke: falls jemand mitfährt, könnt ihr euch abwechseln.")
+    if c.get("flight") and not e.get("all_day"):
+        slack = (_dt(e["start"]) - _dt(b["pickup"])).total_seconds() / 60 - drive
+        if slack <= 45:
+            add(_extra(c, "priority"), "Zwischen Landung und Termin ist wenig Luft: am Priority-Schalter gibt es den Schlüssel ohne Warteschlange.")
+        if not (b["offer"] or {}).get("electric"):
+            add(_extra(c, "tankservice"), "Du gibst am Flughafen ab: mit dem Tankservice sparst du dir die Tankstelle davor.")
+    return out
+
+
+def _extras_widget(c: dict, featured: list[dict] | None = None) -> dict:
+    """Extras von SIXT. featured: bis zu drei passende mit Grund, sie stehen oben, der Rest hinter 'alle zeigen'."""
     b = c["booking"]
-    return {"type": "extras", "options": b["options"]["extras"], "selected": b.get("extras") or [], "days": b["days"]}
+    opts = b["options"]["extras"]
+    feat = _featured_extras(c) if featured is None else featured
+    ids = {x["id"] for x in opts}
+    feat = [f for f in feat if f["id"] in ids][:3]
+    order = {f["id"]: i for i, f in enumerate(feat)}
+    opts = sorted(opts, key=lambda x: order.get(x["id"], len(order)))  # stabil: der Rest behält die Reihenfolge von SIXT
+    return {"type": "extras", "options": opts, "selected": b.get("extras") or [], "days": b["days"], "featured": feat}
+
+
+def tool_extras(c: dict, items: list | None = None) -> tuple[str, list]:
+    """Extras zum Termin: hebt passende Extras mit Grund hervor. items vom Modell ([{id, reason}]), sonst die Regeln."""
+    opts = c["booking"]["options"]["extras"]
+    if not opts:
+        return "Für dieses Auto bietet SIXT gerade keine Extras an.", []
+    feat = None
+    if items:
+        feat = []
+        for it in items[:3]:
+            key = str((it or {}).get("id", "")).lower()
+            hit = next((x for x in opts if x["id"].lower() == key or (key and key in x["title"].lower())), None)
+            reason = " ".join(str((it or {}).get("reason", "")).split())[:140]
+            if hit and reason and all(f["id"] != hit["id"] for f in feat):
+                feat.append({"id": hit["id"], "reason": reason})
+    w = _extras_widget(c, feat or None)
+    names = [x["title"] for f in w["featured"] for x in w["options"] if x["id"] == f["id"]]
+    if not names:
+        return "Für diesen Termin sehe ich kein Extra, das du brauchst. Darunter steht trotzdem alles, was SIXT für das Auto anbietet.", [w]
+    listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " und " + names[-1]
+    return (f"Zu diesem Termin {'passt' if len(names) == 1 else 'passen'} **{listed}**. Gebucht ist davon noch nichts, "
+            "ein Tipp auf den Schalter nimmt es dazu."), [w]
+
+
+def tool_stop(c: dict, city: str) -> tuple[str, list]:
+    """Weiteres Ziel auf derselben Fahrt: die geschätzte Strecke wird länger, danach Kilometer-Check und passende Extras."""
+    b = c["booking"]
+    key = _city(city or "") or (city or "").lower().strip()
+    if key not in PLACES or not c.get("dest"):
+        return f"Den Ort „{city}“ kann ich für die Strecke nicht einrechnen. Nenn mir bitte eine größere Stadt in der Nähe.", []
+    stops = c.setdefault("stops", [])
+    if key != c["dest"] and key not in stops:
+        stops.append(key)
+    _finish(c)
+    k = _km_check(c)
+    cur = k["current"] or {}
+    text = f"Mit dem Abstecher nach **{key.title()}** sind es rund {b['trip_km']} km (Schätzung)."
+    if cur.get("surcharge"):
+        text += f" Das sind {cur['over_km']} km mehr als im Paket, rund {eur(cur['surcharge'])} Nachzahlung."
+    widgets = [_mileage_widget(c)]
+    feat = _featured_extras(c)
+    if feat:
+        w = _extras_widget(c, feat)
+        names = [x["title"] for f in w["featured"] for x in w["options"] if x["id"] == f["id"]]
+        text += f" Dazu {'passt' if len(names) == 1 else 'passen'} {' und '.join(names)}."
+        widgets.append(w)
+    return text, widgets
+
+
+def _same_car(offers: list[dict], cur: dict) -> dict | None:
+    return next((o for o in offers if o["acriss"] == cur["acriss"] and o["title"] == cur["title"]), None)
+
+
+def _station_variant(loc: dict, b: dict, cur: dict) -> tuple[dict, dict] | None:
+    """Dasselbe Auto an einer anderen Station, gleicher Zeitraum. None, wenn die Station dann zu hat oder das Auto dort fehlt."""
+    st = _station(loc)
+    if _fit(st, b["pickup"], "pickup") != b["pickup"] or _fit(st, b["return"], "return") != b["return"]:
+        return None
+    snap = {"station": st, "pickup": b["pickup"], "return": b["return"]}
+    same = _same_car(offers_for(snap), cur) or _same_car(_safe(lambda: offers_for(snap, full=True)) or [], cur)
+    return (st, same) if same else None
+
+
+def _station_fee(draft_id: str | None) -> float | None:
+    """Standortzuschlag im jetzigen Preis, aus der Preisaufschlüsselung des Entwurfs bei SIXT."""
+    if not draft_id:
+        return None
+    s = sixt.call("GetBookingSummary", {"booking_id": draft_id})
+    for grp in s.get("price_breakdown") or []:
+        for ln in grp.get("lines") or []:
+            if "standortzuschlag" in (ln.get("description") or "").lower():
+                return round(ln.get("amount") or 0, 2) or None
+    return None
+
+
+def tool_savings(c: dict) -> tuple[str, list]:
+    """Sparhebel: rechnet echte Varianten bei SIXT durch (andere Station derselben Stadt, günstigeres Auto im Budget,
+    ein Miettag weniger) und zeigt die bis zu drei größten Ersparnisse. Jeder Hebel ist eine vorhandene Aktion. Ändert nichts."""
+    b = c["booking"]
+    cur, st = b["offer"], b["station"]
+    if not cur:
+        return "Dafür brauche ich erst ein Auto in der Buchung.", []
+    base = cur["price_total"]
+    levers: list[dict] = []
+    draft = c.get("draft_id")
+    fee_job = _vars.submit(lambda: _safe(lambda: _station_fee(draft)))
+
+    # 1. Andere Stationen derselben Stadt, dasselbe Auto
+    city = re.split(r"[\s\-]", st["title"].strip())[0]  # "Stuttgart Flughafen", "Ingolstadt-Manching Flughafen": der Stadtname steht vorn
+    locs = [l for l in (_safe(lambda: find_stations(city)) or [])
+            if l["location_id"] != st["id"] and not BAD_STATION.search(l.get("title", ""))][:4]
+    hits = [h for h in _vars.map(lambda l: _safe(lambda: _station_variant(l, b, cur)), locs) if h]
+    _step(f"Preise an {len(locs) + 1} Stationen in {city} verglichen" if locs else f"In {city} gibt es nur diese Station")
+    by_station = []
+    for other, same in hits:
+        save = round(base - same["price_total"], 2)
+        if save < 1:
+            continue
+        away = ""
+        if st.get("lat") and other.get("lat"):
+            away = f" Rund {max(1, round(_km((st['lat'], st['lon']), (other['lat'], other['lon']))))} km von {st['title']} entfernt (Schätzung)."
+        by_station.append({"kind": "station", "icon": other["type"], "title": f"An der Station {other['title']} abholen",
+                           "sub": f"{same['title']} dort {eur(same['price_total'])} statt {eur(base)}.{away}",
+                           "saving": save, "action": {"type": "set_station", "station_id": other["id"]}, "label": f"Station {other['title']}"})
+    levers += sorted(by_station, key=lambda x: -x["saving"])[:2]
+
+    # 2. Günstigstes passendes Auto im Budget an der jetzigen Station
+    pool = _safe(lambda: offers_for(b, full=True)) or offers_for(b)
+    fits = [o for o in pool if o["compliant"] and (o["passengers"] or 0) >= 4 and (not o["electric"] or _ev_ok(o, c))]
+    _step(f"{len(fits)} Autos im Budget an der Station {st['title']} verglichen")
+    cheap = next((o for o in fits if o["id"] != cur["id"] and o["price_total"] <= base - 1), None)
+    if cheap:
+        spec = ", ".join(str(x) for x in [cheap["passengers"] and f"{cheap['passengers']} Sitze", cheap["bags"] and f"{cheap['bags']} Koffer",
+                                           cheap["transmission"], cheap["electric"] and "elektrisch"] if x)
+        levers.append({"kind": "car", "icon": "car", "title": f"{cheap['title']} statt {cur['title']}",
+                       "sub": f"{spec}. {eur(cheap['price_total'])} statt {eur(base)}.", "saving": round(base - cheap["price_total"], 2),
+                       "action": {"type": "select_offer", "offer_id": cheap["id"]}, "label": f"{cheap['title']} nehmen"})
+
+    # 3. Ein Miettag weniger: SIXT rechnet in 24-Stunden-Blöcken ab der Abholung
+    e = c["event"]
+    if b["days"] >= 2 and not e.get("all_day"):
+        end = _dt(e["end"])
+        m = c.get("merge")
+        if m and m["state"] == "yes":
+            end = max(end, _dt(m["end"]))
+        ret = _iso(_dt(b["pickup"]) + timedelta(days=b["days"] - 1))
+        if _dt(ret) >= end + timedelta(minutes=_drive(c)) and _fit(st, ret, "return") == ret:
+            same = _same_car(_safe(lambda: offers_for({"station": st, "pickup": b["pickup"], "return": ret})) or [], cur)
+            if same and same["price_total"] <= base - 1:
+                levers.append({"kind": "time", "icon": "clock", "title": f"Rückgabe schon {_when(ret)}",
+                               "sub": f"Ein Miettag weniger, SIXT rechnet in 24-Stunden-Blöcken ab der Abholung. {eur(same['price_total'])} statt {eur(base)}.",
+                               "saving": round(base - same["price_total"], 2), "action": {"type": "set_times", "return": ret}, "label": f"Rückgabe {_when(ret)}"})
+
+    levers = sorted(levers, key=lambda x: -x["saving"])[:3]
+    fee = fee_job.result()
+    checked = (f"{len(locs) + 1} Stationen in {city}" if locs else f"die Station {st['title']}") + f" und {len(fits)} Autos im Budget verglichen"
+    if not levers:
+        return (f"Günstiger geht es für diesen Zeitraum nicht: ich habe {checked}. "
+                f"**{cur['title']}** für {eur(base)} ist schon der beste Preis."), []
+    w = {"type": "savings", "verdict": f"Bis zu {eur(levers[0]['saving'])} günstiger", "base": base, "car": cur["title"], "station": st["title"],
+         "levers": levers, "checked": checked[0].upper() + checked[1:], "fee": fee}
+    top = levers[0]
+    return (f"Ich habe {checked}. Der größte Hebel: {top['title']}, das spart **{eur(top['saving'])}** beim Mietpreis."), [w]
 
 
 def tool_show(c: dict, what: str, city: str = "") -> tuple[str, list]:
@@ -810,7 +1032,9 @@ def tool_show(c: dict, what: str, city: str = "") -> tuple[str, list]:
             text = f"Du fährst mit unbegrenzten Kilometern, die rund {k['trip_km']} km sind also abgedeckt."
         return text, [_mileage_widget(c)]
     if what == "extras":
-        return "Diese Extras kannst du dazubuchen.", [_extras_widget(c)]
+        return tool_extras(c)
+    if what == "savings":
+        return tool_savings(c)
     if what == "rules":
         rules = [*G["lines"],
                  f"Kostenstelle {EMP['cost_center']} steht auf jeder Buchung",
@@ -1037,6 +1261,14 @@ def _agent_rules(c: dict, text: str) -> tuple:
     if np or nr:
         add(tool_times(c, np, nr))
 
+    # Weiteres Ziel auf derselben Fahrt: "danach noch nach Zürich"
+    m = re.search(r"(?:weiter|danach|anschließend|anschliessend|abstecher|außerdem|ausserdem|noch)\b[^.!?]{0,40}?\bnach\s+([a-zäöüß]+)", t)
+    if m and m.group(1) in PLACES and m.group(1) != c.get("dest"):
+        add(tool_stop(c, m.group(1)))
+    m = re.search(r"\bzu\s+(zweit|dritt|viert|fünft)\b|(\d)\s*(?:personen|leute|kollegen)", t)
+    if m:
+        c["riders"] = {"zweit": 2, "dritt": 3, "viert": 4, "fünft": 5}.get(m.group(1) or "", 0) or int(m.group(2) or 0)
+
     # Elektrisch?
     if re.search(r"e-?auto|elektr|lade|reichweite|e-?tankstelle|stromer", t):
         add(tool_ev(c, dest or ""))
@@ -1063,10 +1295,12 @@ def _agent_rules(c: dict, text: str) -> tuple:
             else:
                 parts.append("Das habe ich gefunden. Tipp eins an, dann stelle ich die Buchung um.")
                 widgets.append(_offers_widget(c, found, "Treffer an dieser Station"))
-        elif re.search(r"günstig|billig|sparen", t):
+        elif re.search(r"günstig|billig|sparen|zu teuer|preiswert", t):
             ok = [o for o in _search(c) if o["compliant"] and (o["passengers"] or 0) >= 4]
-            if ok:
+            if ok and re.search(r"\b(nimm|buch|gib mir)\b", t):  # "nimm das günstigste": direkt umstellen
                 add(tool_select(c, ok[0]["id"]))
+            else:  # "geht das günstiger?": Sparhebel zeigen
+                add(tool_savings(c))
         elif re.search(r"zu klein|größer|grösser|mehr platz|gepäck|material|koffer|kombi|geräumig", t):
             roomy = [o for o in _search(c) if o["compliant"] and (o["bags"] or 0) >= 4 and (o["passengers"] or 0) >= max(seats, 5)]
             if roomy:
@@ -1087,7 +1321,7 @@ def _agent_rules(c: dict, text: str) -> tuple:
             add(tool_show(c, "protection"))
     if re.search(r"kilometer|\bkm\b|freikilometer", t):
         add(tool_show(c, "mileage"))
-    if re.search(r"schneekette|kindersitz|navi|skiträger|extras|zusatzfahrer|ausstattung", t):
+    if re.search(r"schneekette|kindersitz|navi|skiträger|extras|zusatzfahrer|ausstattung|mitfahr|abwechseln|brauche ich noch", t) and not any(w.get("type") == "extras" for w in widgets):
         add(tool_show(c, "extras"))
     if re.search(r"richtlinie|regel|darf ich|erlaubt|budget", t) and not parts:
         add(tool_show(c, "rules"))
@@ -1138,7 +1372,18 @@ TOOLS = [
      "parameters": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}},
     {"name": "quick_replies", "description": "Zwei bis drei kurze Antwortvorschläge als Knöpfe unter deine Nachricht setzen. Nutze das immer, wenn du eine Rückfrage stellst.",
      "parameters": {"type": "object", "properties": {"options": {"type": "array", "items": {"type": "string"}, "description": "Je höchstens fünf Wörter, aus Sicht der Reisenden formuliert"}}, "required": ["options"]}},
-    {"name": "show", "description": "Ein Widget zeigen: stations (Stationen), protection (Schutzpakete), mileage (Kilometerpakete), extras (Extras), rules (Firmenregeln).",
+    {"name": "suggest_extras", "description": "Extras zum Termin: zeigt das Extras-Widget und hebt bis zu drei Extras hervor, die zu genau dieser Fahrt passen, jedes mit einem kurzen Grund. "
+     "Bucht nichts. Nutze es, wenn sie nach Extras fragt oder wenn etwas an der Fahrt ein Extra nahelegt (Ausland, Winter in Bergnähe, Mitfahrende, wenig Zeit nach der Landung). "
+     "ids aus der Liste 'Extras' im Stand. Ohne items gelten die Standardvorschläge. Schlage nichts vor, was zur Fahrt nicht passt.",
+     "parameters": {"type": "object", "properties": {"items": {"type": "array", "items": {"type": "object", "properties": {
+         "id": {"type": "string"}, "reason": {"type": "string", "description": "Ein kurzer Satz, konkret aus Termin, Ort, Jahreszeit, Strecke oder Mitfahrenden. Keine Werbesprache."}},
+         "required": ["id", "reason"]}}}}},
+    {"name": "find_savings", "description": "Sparhebel: rechnet echte günstigere Varianten bei SIXT durch (andere Station derselben Stadt mit demselben Auto, günstigeres Auto im Budget, "
+     "ein Miettag weniger) und zeigt die bis zu drei größten Ersparnisse als Widget, jede mit einem Klick übernehmbar. Ändert nichts an der Buchung. "
+     "Nutze es bei 'geht das günstiger', 'zu teuer', 'wo kann ich sparen'.", "parameters": {"type": "object", "properties": {}}},
+    {"name": "add_stop", "description": "Ein weiteres Ziel auf derselben Fahrt eintragen, z. B. 'danach fahre ich noch nach Zürich'. Rechnet die geschätzte Strecke neu und zeigt den Kilometer-Check und passende Extras.",
+     "parameters": {"type": "object", "properties": {"city": {"type": "string", "description": "Stadtname, z. B. 'Zürich'"}}, "required": ["city"]}},
+    {"name": "show", "description": "Ein Widget zeigen: stations (Stationen), protection (Schutzpakete), mileage (Kilometer-Check: Strecke gegen Inklusiv-Kilometer), extras (Extras), rules (Firmenregeln).",
      "parameters": {"type": "object", "properties": {"what": {"type": "string", "enum": ["stations", "protection", "mileage", "extras", "rules"]}, "city": {"type": "string"}}, "required": ["what"]}},
 ]
 
@@ -1160,6 +1405,8 @@ def _system(c: dict) -> str:
         "Jede Änderung lässt sich mit einem Satz zurücknehmen, also handle lieber, als zu fragen. "
         "Wenn du doch eine Rückfrage stellst, setze mit quick_replies zwei bis drei kurze Antwortvorschläge. "
         "Wenn sie etwas sehen oder vergleichen will, zeige ein Widget (find_cars, ev_route, show), statt Daten in den Text zu schreiben. "
+        "Nennt sie ein weiteres Ziel auf derselben Fahrt, trag es mit add_stop ein. Bei Extras nutze suggest_extras und begründe höchstens drei aus dem Termin, statt die ganze Liste aufzuzählen. "
+        "Priority Service betrifft nur die Abholung (Schlüssel ohne Warteschlange). Fragt sie, ob es günstiger geht, rechne mit find_savings echte Varianten durch, statt zu schätzen. "
         "Erfinde keine Autos, Preise, Stationen oder Öffnungszeiten: alles kommt aus Tool-Ergebnissen oder aus dem Stand unten. "
         "Ob etwas zu den Firmenregeln passt, entscheidet der Code: übernimm die Aussage aus dem Tool-Ergebnis. "
         "Ein Auto über dem Budget ist buchbar, geht dann aber mit Begründung an den Chef: frag in dem Fall kurz nach dem Grund und halte ihn mit note_for_approver fest. "
@@ -1333,6 +1580,12 @@ def _run_tool(c: dict, name: str, a: dict) -> tuple[str, list]:
         return tool_extra(c, str(a.get("id", "")), bool(a.get("on", True)))
     if name == "ev_route":
         return tool_ev(c, a.get("destination_city", ""))
+    if name == "suggest_extras":
+        return tool_extras(c, a.get("items") if isinstance(a.get("items"), list) else None)
+    if name == "add_stop":
+        return tool_stop(c, str(a.get("city", "")))
+    if name == "find_savings":
+        return tool_savings(c)
     if name == "show":
         return tool_show(c, a.get("what", ""), a.get("city", ""))
     return "Unbekanntes Tool.", []

@@ -117,7 +117,7 @@ function renderRail() {
 const AVATAR = '<span class="avatar" aria-hidden="true"><svg viewBox="0 0 64 64"><g transform="translate(6 9.500) scale(.84)" fill="currentColor"><path d="M12 34.500C8.500 32.500 5 30.500 1 29.800c2 1.800 2.800 3.600 2.400 5.600 3.100 1 6.100 1.400 8.600 1.800Z"/><path d="M29 24c1.500-6 2-12 .5-17.500 4.500 5 8.500 11 12 17Z"/><path d="M7.500 36C12 27 24 22 37 23c10 .8 18 5 22 11 1.500 2.500 0 5-3 5.500-9 1.500-19 3.500-29 3.500-8 0-15-2-19.500-7Z"/><path d="M38.500 41.500C37 46 34 49 29.500 51c4.500.2 9.500-2.800 13-8.500Z"/><path class="cut" d="M21 42.400c11 .2 23-1.400 34.500-3.800-3 3.200-9.500 5.700-17.500 7-6.500 1-12.500 0-17-3.200Z"/><ellipse class="cut" cx="48" cy="30.400" rx="4.300" ry="1.800" transform="rotate(-10 48 30.400)"/></g></svg></span>';
 const agentMsg = (body, cls = '', mid = '') => `<div class="msg msg-agent ${cls}"${mid ? ` data-mid="${esc(mid)}"` : ''}>${AVATAR}<div class="msg-body">${body}</div></div>`;
 // Wartezustand: drei Punkte, daneben der aktuelle Schritt aus dem Live-Protokoll, darüber die erledigten (siehe watchActivity).
-const TYPING = '<div class="live" role="status" aria-label="Orca arbeitet"><ol class="live-done"></ol><div class="live-now"><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span><span class="live-text"><span class="typing-label"><span>Orca arbeitet daran</span><span>Dauert noch einen Moment</span></span></span></div></div>';
+const TYPING = '<div class="live" role="status" aria-label="Orca arbeitet"><ol class="live-done"></ol><div class="live-now"><span class="typing" aria-hidden="true"></span><span class="live-text"><span class="typing-label"><span>Orca arbeitet daran</span><span>Dauert noch einen Moment</span></span></span></div></div>';
 const chevron = { left: svg('<path d="m15 5-7 7 7 7"/>', 18, 2.4), right: svg('<path d="m9 5 7 7-7 7"/>', 18, 2.4), down: svg('<path d="m5 9 7 7 7-7"/>', 18, 2.4) };
 const deltaText = (delta) => (Math.abs(delta) < 0.005 ? 'gleicher Preis' : `${delta > 0 ? '+' : '−'}${eur.format(Math.abs(delta))}`);
 const PICKED = `${I.check(13, 3)}Gewählt`;
@@ -224,12 +224,27 @@ const W = {
       ? `<span class="km${w.best === p.id ? ' is-best' : ''}"><span>${w.best === p.id && w.saving > 0 ? `Reicht für jede Strecke, spart rund ${eur.format(w.saving)}` : 'Reicht für jede Strecke'}</span></span>`
       : `<span class="km${over > 0 ? ' is-over' : ''}"><span>${over > 0 ? `${over} km darüber${p.surcharge ? `, rund ${eur.format(p.surcharge)} Nachzahlung` : ''}` : over === 0 ? 'Reicht genau' : `Reicht, ${-over} km Reserve`}</span></span>`;
     return `<button type="button" class="row${fit ? ' is-tall' : ''}" aria-pressed="${p.id === w.selected}" data-mileage="${esc(p.id)}" ${act({ type: 'set_mileage', id: p.id }, p.title)}><span class="row-ico">${I.pin(15)}</span><span class="row-main"><span class="row-title">${esc(p.title)}</span><span class="row-sub">${esc(p.text)}</span>${fit}</span><span class="row-end">${p.price_total ? `+${eur.format(p.price_total)} gesamt` : 'inklusive'}</span><span class="row-pick">${I.check(13, 3)}</span></button>`;
-  }).join('')}</div>${w.trip_km ? '<p class="w-note">Die Strecke ist geschätzt (Luftlinie mal 1,25, hin und zurück). Pakete und Kilometerpreis kommen von SIXT.</p>' : ''}</div>`,
-  // Extras: Schalter zum An- und Abwählen. Lange Listen zeigen erst die ersten fünf.
+  }).join('')}</div>${w.trip_km ? '<p class="w-note">Die Strecke ist geschätzt (Luftlinie mal 1,25, alle Ziele und zurück). Pakete und Kilometerpreis kommen von SIXT.</p>' : ''}</div>`,
+  // Extras: Schalter zum An- und Abwählen. Oben stehen die Extras, die zum Termin passen, je mit Grund (w.featured),
+  // der Rest liegt hinter "alle zeigen". Ohne Vorschläge zeigen lange Listen erst die ersten fünf.
   extras: (w) => {
     const on = new Set(w.selected || []);
-    const more = w.options.length - 5;
-    return `<div class="widget" role="group" aria-label="Extras wählen"><div class="rows${more > 0 ? ' is-short' : ''}">${w.options.map((x) => `<button type="button" class="row is-switch" role="switch" aria-checked="${on.has(x.id)}" data-extra="${esc(x.id)}" data-title="${esc(x.title)}" ${act({ type: 'set_extra', id: x.id, on: !on.has(x.id) }, `${x.title} ${on.has(x.id) ? 'entfernen' : 'dazu'}`)}><span class="row-main"><span class="row-title">${esc(x.title)}</span><span class="row-sub">${esc(x.label)}</span></span><span class="switch" aria-hidden="true"></span></button>`).join('')}</div>${more > 0 ? `<button type="button" class="w-more" data-more>${more === 1 ? 'Ein weiteres Extra' : `${more} weitere Extras`} zeigen</button>` : ''}</div>`;
+    const why = new Map((w.featured || []).map((f) => [f.id, f.reason]));
+    const more = w.options.length - (why.size || 5);
+    const head = why.size ? `<div class="w-head"><span class="w-title">Passend zu diesem Termin</span><span class="w-meta">${why.size} von ${w.options.length} Extras</span></div>` : '';
+    const moreLabel = why.size ? `Alle ${w.options.length} Extras zeigen` : `${more === 1 ? 'Ein weiteres Extra' : `${more} weitere Extras`} zeigen`;
+    return `<div class="widget" role="group" aria-label="Extras wählen">${head}<div class="rows${more > 0 ? ' is-short' : ''}${why.size ? ' is-pick' : ''}">${w.options.map((x) => `<button type="button" class="row is-switch${why.has(x.id) ? ' is-tall' : why.size ? ' is-rest' : ''}" role="switch" aria-checked="${on.has(x.id)}" data-extra="${esc(x.id)}" data-title="${esc(x.title)}" ${act({ type: 'set_extra', id: x.id, on: !on.has(x.id) }, `${x.title} ${on.has(x.id) ? 'entfernen' : 'dazu'}`)}><span class="row-main"><span class="row-title">${esc(x.title)}</span>${why.has(x.id) ? `<span class="row-why">${esc(why.get(x.id))}</span>` : ''}<span class="row-sub">${esc(x.label)}</span></span><span class="switch" aria-hidden="true"></span></button>`).join('')}</div>${more > 0 ? `<button type="button" class="w-more" data-more>${moreLabel}</button>` : ''}${why.size ? '<p class="w-note">Preise von SIXT. Die Auswahl schlägt Orca aus Termin, Ort und Jahreszeit vor.</p>' : ''}</div>`;
+  },
+  // Sparhebel: bis zu drei echte Varianten von SIXT, jede mit Ersparnis und einem Klick zum Übernehmen.
+  savings: (w) => {
+    const ico = (l) => (l.kind === 'station' ? stationIcon(l.icon) : l.kind === 'time' ? I.clock(15) : I.car(15));
+    const fee = w.fee ? ` Im jetzigen Preis stecken ${eur.format(w.fee)} Standortzuschlag der Station ${esc(w.station)}.` : '';
+    return `<div class="widget" role="group" aria-label="Sparhebel">
+      <div class="verdict">${esc(w.verdict)}</div>
+      <p class="save-lede">${esc(w.car)} kostet jetzt ${eur.format(w.base)}. Tipp einen Hebel an, dann stelle ich die Buchung um.</p>
+      <div class="rows">${w.levers.map((l) => `<button type="button" class="row is-tall" aria-pressed="false" ${act(l.action, l.label)}><span class="row-ico">${ico(l)}</span><span class="row-main"><span class="row-title">${esc(l.title)}</span><span class="row-sub">${esc(l.sub)}</span></span><span class="row-end save">−${eur.format(l.saving)}</span><span class="row-pick">${I.check(13, 3)}</span></button>`).join('')}</div>
+      <p class="w-note">${esc(w.checked)}, echte Preise von SIXT für denselben Zeitraum. Die Ersparnis gilt für den Mietpreis.${fee}</p>
+    </div>`;
   },
   rules: (w) => `<div class="widget" role="group" aria-label="Firmenregeln"><div class="w-head"><span class="w-title">${esc(w.company)}</span><span class="w-meta">Firmenregeln</span></div><ul class="rule-list">${w.rules.map((r) => `<li>${I.check(16)}<span>${esc(r)}</span></li>`).join('')}</ul></div>`,
   policy: (w) => `<div class="widget w-policy" role="group" aria-label="Hinweis zu den Firmenregeln">
@@ -393,11 +408,11 @@ function renderThread(full) {
     }
     scrollDown(!full, live ? nodes.findLast((n) => n.classList.contains('msg-user')) || nodes[0] : null);
   }
-  if (d.status === 'preparing') thread.innerHTML = agentMsg('<div class="msg-text"><p>Ich baue gerade deinen Vorschlag.</p></div><ul class="work" role="status" aria-label="Orca arbeitet"><li>Station suchen</li><li>Angebote bei SIXT holen</li><li>Firmenregeln prüfen</li></ul>', 'is-temp');
+  if (d.status === 'preparing') thread.innerHTML = agentMsg('<div class="live" role="status"><div class="live-now"><span class="typing" aria-hidden="true"></span><span>Ich baue gerade deinen Vorschlag</span></div></div><ul class="work"><li>Station suchen</li><li>Angebote bei SIXT holen</li><li>Firmenregeln prüfen</li></ul>', 'is-temp');
   if (d.status === 'error') thread.innerHTML = agentMsg(`<div class="msg-text"><p>Für diesen Termin konnte ich bei SIXT kein Angebot holen: ${esc(d.error || 'unbekannter Fehler')}.</p></div><div class="chips"><button type="button" class="chip" data-retry>Erneut versuchen</button></div>`, 'is-temp');
   syncSelection(d);
   renderSuggest(d);
-  $('message').placeholder = d.status === 'preparing' ? 'Gleich kannst du schreiben' : d.status === 'pending' || d.status === 'approved' ? 'Noch eine Frage zu dieser Fahrt?' : PLACEHOLDER;
+  $('message').placeholder = d.status === 'preparing' ? 'Gleich kannst du schreiben' : d.status === 'pending' || d.status === 'approved' ? 'Noch eine Frage zu dieser Fahrt?' : $('message').clientWidth < 560 ? 'Was soll anders sein?' : PLACEHOLDER;
 }
 
 function renderChatHead() {
@@ -456,7 +471,7 @@ function swapCar(o, animate) {
     cur.getAnimations().forEach((a) => a.cancel());
     cur.classList.add('is-leaving');
     cur.classList.remove('is-pending');
-    cur.animate([from, quiet ? { opacity: 0 } : { transform: 'translateX(-32%) scale(.94)', opacity: 0 }], { duration: quiet ? 160 : 300, easing: 'cubic-bezier(.5, 0, .85, .35)', fill: 'forwards' })
+    cur.animate([from, quiet ? { opacity: 0 } : { transform: 'translateX(-34%) scale(.95)', opacity: 0 }], { duration: quiet ? 160 : 320, easing: 'cubic-bezier(.4, 0, .9, .6)', fill: 'forwards' })
       .finished.then(() => cur.remove(), () => {});
   }
   $('stage').classList.toggle('is-noimg', !src);
@@ -544,7 +559,8 @@ function bookingFoot(d, prev = null) {
 
 // Die Spalte bleibt stehen, nur ihr Inhalt wechselt: so kann das Auto wechseln, der Preis umzählen und eine Zeile aufleuchten,
 // ohne dass alles neu aufgebaut wird. state.shown merkt sich, was zuletzt zu sehen war.
-function renderBooking() {
+// Derselbe Stand wird nicht zweimal gezeichnet (zwei Abfragen können gleichzeitig zurückkommen), sonst bricht die laufende Bewegung ab.
+function renderBooking(force = false) {
   const d = state.detail;
   const el = $('booking');
   if (!d || !d.booking) {
@@ -558,6 +574,8 @@ function renderBooking() {
   const b = d.booking;
   const o = b.offer;
   const prev = state.shown && state.shown.id === d.id && $('stage-cars') ? state.shown : null;
+  const key = JSON.stringify([d.seq, d.status, b, d.approval]);
+  if (prev && prev.key === key && !force) return;
   const flash = prev && prev.seq !== d.seq ? new Set(b.changed) : new Set();
   const changed = (...keys) => (keys.some((k) => flash.has(k)) ? ' is-changed' : '');
   const swap = Boolean(prev && prev.offer !== o?.id);
@@ -572,7 +590,7 @@ function renderBooking() {
   $('b-body').innerHTML = factsHtml(b, changed);
   $('b-foot').innerHTML = bookingFoot(d, prev);
   if (prev) tween($('total'), prev.total, b.price_total);
-  state.shown = { id: d.id, seq: d.seq, offer: o?.id, total: b.price_total, can: b.can_checkout, status: d.status };
+  state.shown = { id: d.id, key, seq: d.seq, offer: o?.id, total: b.price_total, can: b.can_checkout, status: d.status };
 }
 
 // ---------- Ablauf ----------
@@ -704,7 +722,7 @@ $('booking').addEventListener('click', (ev) => {
   cta.setAttribute('aria-busy', 'true');
   cta.innerHTML = `${SPIN}<span>Wird gebucht</span>`;
   run('', () => checkout(state.selected)).finally(() => {
-    if ($('cta')?.classList.contains('is-busy')) renderBooking();
+    if ($('cta')?.classList.contains('is-busy')) renderBooking(true);
   });
 });
 document.addEventListener('keydown', (ev) => {
