@@ -15,6 +15,7 @@ def summary(c: dict) -> dict:
     o = b.get("offer") or {}
     return {"id": c["id"], "status": c["status"], "title": c["event"]["title"], "start": c["event"]["start"], "end": c["event"]["end"],
             "all_day": c["event"].get("all_day", False), "location": c["event"].get("location"), "linked_to": c["linked_to"],
+            "city": ((c["event"].get("ai") or {}).get("destination") or {}).get("city"),  # Ziel laut Modell (trip_ai), nicht aus der Adresse geraten
             "car": o.get("title"), "image": o.get("image"), "price_total": b.get("price_total"),
             "open_questions": len(b.get("missing") or []), "compliant": (b.get("check") or {}).get("compliant"), "seq": c["seq"], "error": c["error"],
             "alert": bool(c.get("alert")), "done": bool(c.get("returned")),  # done: Auto zurück, der Buchungsbeleg liegt im Chat

@@ -296,7 +296,7 @@ function caseRow(c) {
   }
   // Termine, die über diese Fahrt mitlaufen (zweiter Termin am Tag, durchgemietet), haben keinen eigenen Eintrag: ihr Ort steht als weiteres Ziel in der Ortszeile.
   const also = state.cases.filter((x) => x.status === 'linked' && x.linked_to === c.id);
-  const place = c.status === 'draft' ? 'No calendar event' : [city(c.location), ...also.map((x) => city(x.location))].filter(Boolean).join(', then ');
+  const place = c.status === 'draft' ? 'No calendar event' : [c.city || city(c.location), ...also.map((x) => x.city || city(x.location))].filter(Boolean).join(', then ');
   const st = caseState(c);
   return `<div class="case-item"><button type="button" class="case" data-id="${esc(c.id)}"${st ? ` data-state="${st}"` : ''}>
     ${head}
