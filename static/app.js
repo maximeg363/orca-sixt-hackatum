@@ -413,8 +413,9 @@ const MAP = {
   //    Land bei 0,1, Wald bei 0,29, Bundesstraßen bei 0,49, Autobahnen bei 0,62.
   // 2. Eine Kurve legt diese Zahl in den Ton der Bühne (Stützpunkte: [Zahl, Helligkeit im Bild]): Land dunkelgrau, Gewässer dunkler,
   //    Wald als leichte Tonfläche, das Straßennetz als hellere Linien, mit leicht kühlem Stich.
-  // 3. Die Ortsnamen der Kacheln (dunkle Schrift, also das Hellste in der umgekehrten Helligkeit) werden als Maske etwas verbreitert
-  //    und im Landton überdeckt. So bleibt die Struktur, aber keine fremde Beschriftung: Die wenigen Ortsnamen setzt die Karte selbst.
+  // 3. Die Beschriftung der Kacheln (graue, schwarze und violette Schrift: dunkler als jede Fläche, wenn Rot stärker zählt als Grün)
+  //    wird als Maske etwas verbreitert und im Landton überdeckt. So bleibt die Struktur, aber fast keine fremde Beschriftung:
+  //    Die wenigen Ortsnamen setzt die Karte selbst. Sehr dünne Schrift kann als kaum sichtbarer Rest bleiben.
   // Der Filter steht in jeder Karte, gleiche Kennung, gleicher Inhalt.
   land: 0.155,
   curve: [[0, 0.105], [0.05, 0.122], [0.097, 0.155], [0.13, 0.163], [0.166, 0.168], [0.22, 0.187], [0.285, 0.207], [0.485, 0.27], [0.62, 0.33], [1, 0.33]],
