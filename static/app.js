@@ -114,7 +114,7 @@ function renderRail() {
 // ---------- Widgets im Chat ----------
 
 // Orca im Chat: einfarbig, Orange bleibt der Buchung vorbehalten.
-const AVATAR = '<span class="avatar" aria-hidden="true"><svg viewBox="0 0 64 64"><g transform="translate(6 9.500) scale(.84)" fill="currentColor"><path d="M12 34.500C8.500 32.500 5 30.500 1 29.800c2 1.800 2.800 3.600 2.400 5.600 3.100 1 6.100 1.400 8.600 1.800Z"/><path d="M29 24c1.500-6 2-12 .5-17.500 4.500 5 8.500 11 12 17Z"/><path d="M7.500 36C12 27 24 22 37 23c10 .8 18 5 22 11 1.500 2.500 0 5-3 5.500-9 1.500-19 3.500-29 3.500-8 0-15-2-19.500-7Z"/><path d="M38.500 41.500C37 46 34 49 29.500 51c4.500.2 9.500-2.800 13-8.500Z"/><path class="cut" d="M21 42.400c11 .2 23-1.400 34.500-3.800-3 3.200-9.500 5.700-17.500 7-6.500 1-12.500 0-17-3.200Z"/><ellipse class="cut" cx="48" cy="30.400" rx="4.300" ry="1.800" transform="rotate(-10 48 30.400)"/></g></svg></span>';
+const AVATAR = '<img class="avatar" src="/static/orca.svg" alt="" width="32" height="32">';
 const agentMsg = (body, cls = '', mid = '') => `<div class="msg msg-agent ${cls}"${mid ? ` data-mid="${esc(mid)}"` : ''}>${AVATAR}<div class="msg-body">${body}</div></div>`;
 // Wartezustand: drei Punkte, daneben der aktuelle Schritt aus dem Live-Protokoll, darüber die erledigten (siehe watchActivity).
 const TYPING = '<div class="live" role="status" aria-label="Orca arbeitet"><ol class="live-done"></ol><div class="live-now"><span class="typing" aria-hidden="true"></span><span class="live-text"><span class="typing-label"><span>Orca arbeitet daran</span><span>Dauert noch einen Moment</span></span></span></div></div>';

@@ -179,9 +179,7 @@ button { font: inherit; color: inherit; }
 .msg-user .bubble { background: var(--black); color: var(--on-black); padding: 11px 18px; border-radius: 22px 22px 6px 22px; max-width: min(82%, 520px); font-size: 17px; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-wrap; transform-origin: 100% 100%; }
 .msg-user.is-temp .bubble { animation: bubble-in .34s var(--spring) both; }
 .msg-agent { grid-template-columns: 32px minmax(0, 1fr); column-gap: 12px; align-items: start; }
-.avatar { flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--black); color: var(--on-black); display: grid; place-items: center; overflow: hidden; }
-.avatar svg { width: 100%; height: 100%; display: block; }
-.avatar .cut { fill: var(--black); }
+.avatar { flex: none; width: 32px; height: 32px; border-radius: 8px; display: block; }
 .msg-body { display: grid; gap: 14px; min-width: 0; padding-top: 3px; }
 .msg-text { font-size: 17px; line-height: 1.55; max-width: 62ch; text-wrap: pretty; }
 .msg-text p + p { margin-top: 10px; }
