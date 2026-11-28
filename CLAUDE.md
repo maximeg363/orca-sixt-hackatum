@@ -11,6 +11,12 @@ Neuer Kern-Flow (ersetzt Teile der Story unten, Details folgen in `PLAN.md`): Ch
 Gebaut: **Kalender-MVP** (`app.py`, `static/index.html`). Google OAuth (nur `calendar.readonly`), Termine der nächsten 4 Wochen aus dem Primärkalender, Filter „Mit Ort“ und „Online“. Tokens nur im Speicher. Setup und Start: siehe `README.md`.
 Start: `uv run --with-requirements requirements.txt uvicorn app:app --reload --port 8000`
 
+### Team und Zuständigkeiten
+
+- Repo-Mitglieder: AlexPtrvs (Owner), codekob, danjer8
+- Google-Kalender-Sync einrichten (OAuth-Client in der Google Cloud Console, `.env`): codekob
+- E-Mail-Sync: Jakob, spätere Phase
+
 ### Struktur: UI ist austauschbar
 
 Strikte Trennung in drei Schichten. Die UI kann komplett neu gestaltet werden (z. B. aus Claude Design), ohne Backend oder Datenlogik anzufassen.
