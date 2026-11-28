@@ -44,22 +44,51 @@
       ]
     },
     {
-      "say": "Plans change? She just says it. Three people and lots of luggage, and Orca swaps in a bigger car.",
+      "say": "It even sees her second meeting that afternoon. One tap, one car for both.",
       "steps": [
         {
-          "type": {
-            "selector": "#message",
-            "text": "There are three of us with lots of luggage",
-            "enter": true
-          }
+          "wait_for": ".chip:visible:has-text(\"Yes, keep it until\"):enabled",
+          "timeout": 30
         },
         {
-          "wait": 2.5
+          "click": ".chip:visible:has-text(\"Yes, keep it until\")"
+        },
+        {
+          "wait": 0.8
+        },
+        {
+          "wait_for": "body:not(:has(.is-busy))",
+          "timeout": 60
+        },
+        {
+          "wait": 0.8
         }
       ]
     },
     {
-      "say": "Wants the Porsche? Orca flags the policy, shows the extra cost, and asks why.",
+      "say": "Plans change? She just says it. Three people, big sample cases, and Orca swaps in an estate.",
+      "steps": [
+        {
+          "type": {
+            "selector": "#message",
+            "text": "Three of us with big sample cases, please switch to an estate",
+            "enter": true
+          }
+        },
+        {
+          "wait": 1.0
+        },
+        {
+          "wait_for": "body:not(:has(.is-busy))",
+          "timeout": 60
+        },
+        {
+          "wait": 1.5
+        }
+      ]
+    },
+    {
+      "say": "Wants the Porsche? Orca flags the company limit and asks why. One sentence, and the reason goes to her manager.",
       "steps": [
         {
           "type": {
@@ -69,30 +98,37 @@
           }
         },
         {
-          "wait": 3.0
+          "wait": 1.0
+        },
+        {
+          "wait_for": "body:not(:has(.is-busy))",
+          "timeout": 60
+        },
+        {
+          "wait": 1.0
+        },
+        {
+          "type": {
+            "selector": "#message",
+            "text": "It's an important client meeting",
+            "enter": true
+          }
+        },
+        {
+          "wait": 1.0
+        },
+        {
+          "wait_for": "body:not(:has(.is-busy))",
+          "timeout": 60
+        },
+        {
+          "wait": 1.0
         }
       ]
     },
     {
-      "say": "One reason, one click, and the request goes to her manager.",
+      "say": "One click, and the request is on its way.",
       "steps": [
-        {
-          "wait_for": ".chip:visible:has-text(\"Yes, keep it until\"):enabled",
-          "timeout": 20
-        },
-        {
-          "click": ".chip:visible:has-text(\"Yes, keep it until\")"
-        },
-        {
-          "wait_for": ".chip:visible:has-text(\"Important client meeting\"):enabled",
-          "timeout": 20
-        },
-        {
-          "wait": 0.6
-        },
-        {
-          "click": ".chip:visible:has-text(\"Important client meeting\")"
-        },
         {
           "wait_for": "#cta:enabled",
           "timeout": 20
@@ -106,7 +142,7 @@
       ]
     },
     {
-      "say": "Her manager sees the reason, the price and the cost center, and approves in seconds.",
+      "say": "Her manager sees the reason, the price and the cost center, and approves in seconds. The car is reserved, a real test booking at SIXT.",
       "steps": [
         {
           "click": "[data-role=\"markus\"]"
