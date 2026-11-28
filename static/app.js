@@ -1200,6 +1200,7 @@ function drawDemandPanel(fresh = new Set()) {
   if (html === demand.panel) return;
   demand.panel = html;
   $('demand-detail').innerHTML = html;
+  $('demand-detail').querySelector('.d-trip.is-fresh')?.scrollIntoView({ block: 'nearest' }); // die eben geänderte Fahrt ist zu sehen
 }
 
 function demandCell(s, iso, rows, fresh, weekend) {
@@ -1224,10 +1225,10 @@ function drawDemand(fresh = new Set()) {
   });
 
   $('demand-claim').innerHTML = `<span>${T.trips} Fahrten erkannt,</span> <span>${T.detected} davon noch nicht gebucht</span>`;
-  $('demand-lede').innerHTML = `${T.lead_days != null ? `<b>Im Schnitt ${T.lead_days} Tage vor der Abholung.</b> ` : ''}Der Agent einer Firma kennt die Fahrt, sobald der Termin im Kalender steht. SIXT kann je Station die Flotte planen und ein Angebot machen, bevor jemand bucht.`;
+  $('demand-lede').innerHTML = `${T.lead_days != null ? `<b>Im Schnitt ${T.lead_days} Tage vor der Abholung.</b> ` : ''}Genug Vorlauf, um die Flotte je Station zu planen und früh ein Angebot zu machen.`;
   $('demand-keys').innerHTML = [...D_STATES].reverse().map(([k, long]) => `<span class="d-key"><i class="mk is-${k}"></i>${long}<b class="num">${T[k]}</b></span>`).join('');
-  $('demand-origin').innerHTML = `<span class="d-key"><i class="mk is-pending is-live"></i><span><b>Echt und live:</b> ${dCount(T.real)} von ${esc(d.company)}, direkt aus Orca</span></span>
-    <span class="d-key"><i class="mk is-pending"></i><span><b>Simuliert:</b> ${dCount(T.simulated)} von ${T.simulated_companies} erfundenen Firmenkunden (Demo-Daten)</span></span>`;
+  $('demand-origin').innerHTML = `<span class="d-key"><i class="mk is-pending is-live"></i><span><b>Echt und live:</b> ${dCount(T.real)} von ${esc(d.company)}</span></span>
+    <span class="d-key"><i class="mk is-pending"></i><span><b>Simuliert:</b> ${dCount(T.simulated)} von ${T.simulated_companies} erfundenen Firmenkunden</span></span>`;
 
   const grid = $('demand-grid');
   const focus = grid.contains(document.activeElement) ? document.activeElement.dataset : null;
@@ -1247,9 +1248,9 @@ function drawDemand(fresh = new Set()) {
   $('demand').classList.remove('is-wait');
   if (focus?.day) [...grid.querySelectorAll('button.d-cell')].find((b) => b.dataset.station === focus.station && b.dataset.day === focus.day)?.focus({ preventScroll: true });
 
-  $('demand-hot').innerHTML = `<header class="d-head"><div><h3 class="w-title">Mögliche Engpässe</h3><p class="row-sub">Tage mit den meisten Abholungen an einer Station</p></div></header>
-    ${d.hotspots.length ? `<ul class="d-list">${d.hotspots.map((h) => `<li><button type="button" class="d-hot" data-station="${esc(h.station)}" data-day="${esc(h.day)}"><span class="d-hot-main"><span class="row-title">${esc(h.station)}</span><span class="row-sub num">${esc(fmtShort.format(date(h.day)))} · ${h.detected ? `${h.detected} noch nicht gebucht` : 'alle gebucht'}</span></span><b class="d-hot-n">${h.trips}</b></button></li>`).join('')}</ul>` : '<p class="d-empty">Kein Tag sticht heraus.</p>'}
-    <p class="w-note">Abgeleitet aus den gezeigten Fahrten. Der Bestand der Stationen ist hier nicht bekannt.</p>`;
+  // Mögliche Engpässe: reine Ableitung aus den Marken darüber (die Tage mit den meisten Abholungen an einer Station), als Sprungmarken.
+  $('demand-hot').innerHTML = d.hotspots.length ? `<p class="d-hots-label"><b>Mögliche Engpässe:</b> die Tage mit den meisten Abholungen an einer Station, abgeleitet aus den gezeigten Fahrten.</p>
+    <div class="d-hots-row">${d.hotspots.map((h) => `<button type="button" class="d-hot" data-station="${esc(h.station)}" data-day="${esc(h.day)}" aria-pressed="${dSame(demand.sel, h)}"><span class="num">${esc(fmtShort.format(date(h.day)))}</span><b>${esc(h.station)}</b><span class="d-hot-n num">${h.trips}<span class="sr-only"> Abholungen</span></span></button>`).join('')}</div>` : '';
   demand.panel = '';
   drawDemandPanel(fresh);
 }
@@ -1281,7 +1282,7 @@ function openDemand() {
 
 function selectDemand(sel, toggle = false) {
   demand.sel = toggle && dSame(sel, demand.sel) ? null : sel;
-  $('demand-grid').querySelectorAll('button.d-cell').forEach((b) => b.setAttribute('aria-pressed', dSame(demand.sel, { station: b.dataset.station, day: b.dataset.day })));
+  $('demand').querySelectorAll('button.d-cell, .d-hot').forEach((b) => b.setAttribute('aria-pressed', dSame(demand.sel, { station: b.dataset.station, day: b.dataset.day })));
   drawDemandPanel();
 }
 function peekDemand(cell) {
