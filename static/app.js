@@ -266,7 +266,7 @@ function caseLine(c) {
   if (c.status === 'draft') return '<span class="tag tag-ask"><i></i>Sort out in chat</span>';
   if (c.status === 'preparing') return `<span class="tag tag-prep">${SPIN}Building proposal</span>`;
   if (c.status === 'error') return `<span class="tag tag-no">${I.x(13)}No offer</span>`;
-  if (c.status === 'pending') return `<span class="tag tag-wait">${SPIN}Awaiting approval</span>${price}`;
+  if (c.status === 'pending') return `<span class="tag tag-wait">${I.clock(13)}Awaiting approval</span>${price}`; // Dauerzustand: Uhr statt Kreisel
   if (c.status === 'approved') return `<span class="tag tag-done">${I.check(13, 3)}Reserved</span>${price}`;
   if (c.status === 'declined') return `<span class="tag tag-no">${I.x(13)}Declined</span>${price}`;
   if (c.open_questions) return `<span class="tag tag-ask"><i></i>${c.open_questions === 1 ? '1 open question' : `${c.open_questions} open questions`}</span>${price}`;
@@ -274,6 +274,14 @@ function caseLine(c) {
   // Vorschlag steht und nichts ist offen: die Liste nennt den nächsten Schritt, das Auto steht rechts in der Buchung (und hier im Tooltip).
   if (c.status === 'open' && c.car) return `<span class="tag tag-ready" title="${esc(c.car)}">${I.check(13, 3)}Ready to book</span>${price}`;
   return `<span class="case-car">${I.car(14)}<span>${esc(c.car || '')}</span></span>${price}`;
+}
+
+// Stand auf einen Blick, die ganze Kachel trägt die Farbe (auch in der eingeklappten Schiene): gebucht grün, alles, was noch aussteht, rot, beim Chef neutral.
+function caseState(c) {
+  if (c.done || c.status === 'approved') return 'booked';
+  if (c.status === 'pending') return 'waiting';
+  if (c.status === 'preparing') return '';
+  return 'todo';
 }
 
 // Eine Fahrt. Termine, die über dieselbe Fahrt laufen (status 'linked'), sitzen als Zeile in ihrer Karte.
@@ -289,8 +297,9 @@ function caseRow(c) {
   // Termine, die über diese Fahrt mitlaufen (zweiter Termin am Tag, durchgemietet), haben keinen eigenen Eintrag: ihr Ort steht als weiteres Ziel in der Ortszeile.
   const also = state.cases.filter((x) => x.status === 'linked' && x.linked_to === c.id);
   const place = c.status === 'draft' ? 'No calendar event' : [city(c.location), ...also.map((x) => city(x.location))].filter(Boolean).join(', then ');
-  return `<div class="case-item"><button type="button" class="case" data-id="${esc(c.id)}">
-    ${head}
+  const st = caseState(c);
+  return `<div class="case-item"><button type="button" class="case" data-id="${esc(c.id)}"${st ? ` data-state="${st}"` : ''}>
+    ${st ? '<i class="case-state" aria-hidden="true"></i>' : ''}${head}
     <span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place"${also.length ? ` title="${esc(`With: ${also.map((x) => x.title).join(', ')}`)}"` : ''}>${esc(place)}</span><span class="case-line">${caseLine(c)}</span></span>
   </button>${del}</div>`;
 }
@@ -1315,7 +1324,7 @@ function bookingFoot(d, prev = null) {
     }
     return `${head}${total}<ol class="steps${ok ? ' is-approved' : ''}${fresh}">
       <li class="is-done${isNew(0)}"><i>${I.check(14, 3)}</i><span>Booked</span></li>
-      <li class="${ok ? 'is-done' : 'is-now'}${ok ? isNew(1) : ''}"><i>${ok ? I.check(14, 3) : SPIN}</i><span>${ok ? 'Approved' : 'Awaiting approval'}</span></li>
+      <li class="${ok ? 'is-done' : 'is-now'}${ok ? isNew(1) : ''}"><i>${ok ? I.check(14, 3) : I.clock(14)}</i><span>${ok ? 'Approved' : 'Awaiting approval'}</span></li>
       <li class="is-goal${ok ? ` is-done${isNew(2)}` : ''}"><i>${ok ? I.check(14, 3) : I.key(13)}</i><span>Reserved</span></li>
     </ol>
     <p class="b-fine">${ok ? `Reservation ${esc(d.approval.reservation)} · test booking, simulated` : `The request is with ${esc(b.approver)}. You pay at pickup.`}</p>`;
@@ -3334,7 +3343,7 @@ async function stackBooking(id) {
 function stackSide() {
   const booked = stack.booked;
   const rows = booked ? booked.booked.map((x) => state.cases.find((c) => c.id === x.id) || x) : stack.data.ready.cases;
-  const tag = (c) => (c.status === 'pending' ? `<span class="sum-tag is-wait">${SPIN}Awaiting approval</span>`
+  const tag = (c) => (c.status === 'pending' ? `<span class="sum-tag is-wait">${I.clock(13)}Awaiting approval</span>`
     : c.status === 'approved' ? `<span class="sum-tag is-done">${I.check(13, 3)}Reserved</span>`
       : c.status === 'declined' ? `<span class="sum-tag is-no">${I.x(13)}Declined</span>` : `<span class="sum-tag">${I.check(13, 3)}Done</span>`);
   const html = `<div class="sum-panel"><header class="sum-head"><h2>${booked ? 'Booked' : 'Ready to book'}</h2><p class="num">${trips(rows.length)}</p></header>
