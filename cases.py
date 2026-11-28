@@ -749,7 +749,7 @@ def _trip_widget(c: dict) -> dict:
                  "minutes": round(r["min"]) if r else None} for p, q in legs for r in [road(p, q)]]
         out["map"] = {"line": rt["line"], "real": rt["real"], "km": round(km) if km else None,
                       "minutes": int(c["drive_min"]) if c.get("drive_min") else None, "points": points, "legs": legs,
-                      "total_km": round(km + sum(g["km"] for g in legs)) if legs else round(km * 2) if km else None}
+                      "total_km": round(km) + sum(g["km"] for g in legs) if legs else round(km) * 2 if km else None}
     return out
 
 

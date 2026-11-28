@@ -45,6 +45,195 @@ const state = {
   rules: null, person: 'company', fresh: new Set(), ruleNote: '',
 };
 
+// ---------- Bewegung: Helfer ----------
+// Jede Bewegung erklärt eine Veränderung oder bestätigt eine Handlung. Aussehen und Dauer stehen in styles.css ("Bewegung: Ergänzungen"),
+// hier steht nur, was gemessen oder gemerkt werden muss. Alles liegt im Objekt fx, damit die Namen nirgends kollidieren.
+// Bei reduzierter Bewegung entfällt jeder Ortswechsel und der Endzustand steht sofort, Zählwerk und Ansichtswechsel blenden kurz über.
+const fx = {
+  spring: 'cubic-bezier(.2, .9, .25, 1)', // wie --spring in styles.css
+  still: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
+  rolling: new WeakMap(),
+
+  // Klasse für eine einmalige Bewegung setzen und danach wieder entfernen, damit nichts hängen bleibt.
+  once(el, cls, ms = 700) {
+    if (!el) return;
+    el.classList.add(cls);
+    setTimeout(() => el.classList.remove(cls), ms);
+  },
+
+  // Zählwerk: nur die Ziffern, die sich geändert haben, rollen an ihren Platz, der Rest steht still.
+  // el zeigt schon den neuen Text, was ist der Text davor. Die alte Ziffer liegt als ::after über der neuen (data-was),
+  // der Text des Elements stimmt also jederzeit. Nach der Bewegung steht wieder reiner Text da.
+  roll(el, was) {
+    const now = el?.textContent;
+    if (!el || was == null || was === now || el.childElementCount) return;
+    const a = was.split(/(\d+)/);
+    const b = now.split(/(\d+)/);
+    // Gleicher Aufbau (gleiche Wörter, gleich viele Zahlen): jede Zahl für sich, rechtsbündig. Sonst nur, wenn sich allein Ziffern geändert haben.
+    const same = a.length === b.length && b.every((t, i) => i % 2 || t === a[i]);
+    const bare = (s) => s.replace(/[\d.]/g, '');
+    if (!same && bare(was) !== bare(now)) return;
+    const amount = (s) => parseFloat(s.replace(/\./g, '').replace(',', '.').replace(/[^\d.-]/g, ''));
+    const dir = amount(now) < amount(was) ? -1 : 1; // mehr rollt nach oben, weniger nach unten
+    const cells = [];
+    const frag = document.createDocumentFragment();
+    (same ? b.map((t, i) => [t, a[i]]) : [[now, was]]).forEach(([t, old]) => {
+      let plain = '';
+      [...t].forEach((ch, i) => {
+        const o = old[i + old.length - t.length] ?? '';
+        if (ch === o || !/\d/.test(ch)) {
+          plain += ch;
+          return;
+        }
+        if (plain) frag.append(plain);
+        plain = '';
+        const cell = document.createElement('span');
+        cell.className = 'rd';
+        cell.dataset.was = /\d/.test(o) ? o : '';
+        const digit = document.createElement('span');
+        digit.className = 'rd-n';
+        digit.textContent = ch;
+        cell.append(digit);
+        frag.append(cell);
+        cells.push(cell);
+      });
+      if (plain) frag.append(plain);
+    });
+    if (!cells.length) return;
+    // Die hinterste Stelle rollt zuerst, wie bei einem Zählwerk
+    cells.reverse().forEach((c, i) => {
+      c.style.setProperty('--rd', `${Math.min(i, 3) * 28}ms`);
+      c.style.setProperty('--ry', dir);
+    });
+    el.replaceChildren(frag);
+    const token = {};
+    fx.rolling.set(el, token);
+    setTimeout(() => {
+      if (fx.rolling.get(el) !== token) return;
+      fx.rolling.delete(el);
+      if (el.querySelector('.rd')) el.textContent = now;
+    }, 700);
+  },
+  // Zahlen vor dem Neuzeichnen merken (numbers) und danach nur die geänderten rollen lassen (rollAll).
+  numbers(root, sel, key = (n, i) => i) {
+    return new Map([...root.querySelectorAll(sel)].map((n, i) => [key(n, i), n.textContent]));
+  },
+  rollAll(root, sel, was, key = (n, i) => i) {
+    root.querySelectorAll(sel).forEach((n, i) => fx.roll(n, was.get(key(n, i))));
+  },
+  // Text setzen. Hat sich nur eine Zahl darin geändert, rollt sie.
+  say(el, text) {
+    const was = el.textContent;
+    if (was === text) return;
+    el.textContent = text;
+    if (was && el.offsetParent) fx.roll(el, was);
+  },
+  // Zähler im Rollenumschalter: erscheint mit einem Pop (styles.css), eine geänderte Zahl rollt.
+  badge(n) {
+    const el = $('approval-count');
+    const shown = !el.hidden;
+    el.hidden = !n;
+    if (shown && n) fx.say(el, String(n));
+    else el.textContent = n;
+  },
+
+  // Gleiten: places() merkt sich vor dem Neuzeichnen, wo die Teile stehen, glide() lässt sie danach von dort an ihren neuen Platz gleiten.
+  // Additiv (composite: add): ein Druckzustand oder eine zweite Bewegung auf demselben Teil bleibt erhalten.
+  // ghost: Teile, die es nach dem Neuzeichnen nicht mehr gibt, blenden an ihrer alten Stelle aus, statt zu verschwinden.
+  key: (n) => n.dataset.id || `${n.classList[0]}:${n.matches('.open-item') ? n.textContent : ''}`,
+  places(root, sel) {
+    return new Map([...root.querySelectorAll(sel)].map((n) => [fx.key(n), { box: n.getBoundingClientRect(), node: n }]));
+  },
+  glide(root, sel, was, ghost = '') {
+    if (fx.still() || !was?.size) return;
+    const seen = new Set();
+    root.querySelectorAll(sel).forEach((n) => {
+      const k = fx.key(n);
+      seen.add(k);
+      const a = was.get(k)?.box;
+      const b = n.getBoundingClientRect();
+      if (!a || !a.width || !b.width) return;
+      const dx = a.left - b.left;
+      const dy = a.top - b.top;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+      n.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0px, 0px)' }], { duration: Math.min(520, 340 + Math.hypot(dx, dy) * 0.4), easing: fx.spring, composite: 'add' });
+    });
+    if (!ghost) return;
+    const base = root.getBoundingClientRect();
+    was.forEach(({ box, node }, k) => {
+      if (seen.has(k) || !box.width || !node.matches(ghost)) return;
+      const g = node.cloneNode(true);
+      g.classList.add('is-ghost');
+      g.setAttribute('aria-hidden', 'true');
+      g.tabIndex = -1;
+      g.style.setProperty('left', `${box.left - base.left - root.clientLeft}px`);
+      g.style.setProperty('top', `${box.top - base.top - root.clientTop}px`);
+      root.append(g);
+      g.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.9)' }], { duration: 240, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' })
+        .finished.then(() => g.remove(), () => g.remove());
+    });
+  },
+
+  // Antwort per Chip: die eigene Blase löst sich vom angetippten Chip und gleitet an ihren Platz rechts.
+  // from: Rechteck des Chips vor dem Klick. Getippte Nachrichten steigen mit dem Verlauf hinter dem Eingabefeld auf.
+  fly(bubble, from) {
+    if (!bubble || !from || fx.still()) return;
+    const to = bubble.getBoundingClientRect();
+    if (!to.width || !from.width) return;
+    bubble.parentElement.classList.add('is-flown');
+    const dx = from.left - to.left;
+    const dy = from.top + from.height / 2 - (to.top + to.height / 2);
+    bubble.animate([
+      { transform: `translate(${dx}px, ${dy}px) scale(.88)`, transformOrigin: '0 50%' },
+      { transform: 'translate(0px, 0px) scale(1)', transformOrigin: '0 50%' },
+    ], { duration: 460, easing: fx.spring });
+  },
+
+  // Ansichtswechsel (Rolle, Bereich des Chefs): der Inhalt blendet über, statt hart zu schneiden. Die Kopfzeile bleibt dabei stehen (styles.css).
+  // Klicks gehen während der Blende durch, ein zweiter Wechsel lenkt einfach um. Ohne View Transitions wechselt die Ansicht sofort.
+  swap(change) {
+    if (!document.startViewTransition) return void change();
+    const t = document.startViewTransition(change);
+    [t.ready, t.finished, t.updateCallbackDone].forEach((p) => p.catch(() => {}));
+  },
+
+  // Die weiße Auswahl in der Schiene gleitet zur gewählten Fahrt, statt zu springen: Lage und Höhe als CSS-Variablen,
+  // die Bewegung selbst ist eine Transition und damit jederzeit umlenkbar (wie der Schieber im Rollenumschalter).
+  select(list) {
+    const cur = list.querySelector('.case[aria-current="true"]');
+    if (cur && !cur.offsetHeight) return; // Ansicht ist gerade ausgeblendet
+    list.classList.toggle('has-sel', !!cur);
+    if (!cur) return void list.classList.remove('sel-live');
+    list.style.setProperty('--sel-y', `${cur.offsetTop}px`);
+    list.style.setProperty('--sel-h', `${cur.offsetHeight}px`);
+    if (!list.classList.contains('sel-live')) requestAnimationFrame(() => requestAnimationFrame(() => list.classList.add('sel-live')));
+  },
+  // Schiene vor dem Neuzeichnen: wo jede Fahrt steht, welchen Preis und welchen Status sie zeigt.
+  railBefore(list) {
+    const rows = new Map([...list.querySelectorAll('button.case')].map((n) => [n.dataset.id, {
+      price: n.querySelector('.case-price')?.textContent,
+      line: n.querySelector('.case-line')?.firstElementChild?.textContent,
+      alert: !!n.querySelector('.tag-alert'),
+    }]));
+    return { rows, boxes: fx.places(list, 'button.case') };
+  },
+  // Schiene nach dem Neuzeichnen: beim ersten Mal erscheinen die Fahrten gestaffelt. Danach bewegt sich nur, was sich geändert hat:
+  // eine neue Fahrt steigt ein, die übrigen rücken an ihren Platz, ein geänderter Preis rollt, ein neuer Status rückt ein, eine neue Meldung tönt die Zeile kurz.
+  railAfter(list, was, first) {
+    list.classList.toggle('is-boot', first);
+    if (first) return void setTimeout(() => list.classList.remove('is-boot'), 900);
+    fx.glide(list, 'button.case', was.boxes);
+    list.querySelectorAll('button.case').forEach((n) => {
+      const old = was.rows.get(n.dataset.id);
+      if (!old) return fx.once(n, 'is-new', 500);
+      fx.roll(n.querySelector('.case-price'), old.price);
+      const tag = n.querySelector('.case-line')?.firstElementChild;
+      if (tag && tag.textContent !== old.line) fx.once(tag, 'is-shift', 500);
+      if (!old.alert && n.querySelector('.tag-alert')) fx.once(n, 'is-alerted', 2000);
+    });
+  },
+};
+
 // ---------- Schiene: Fahrten ----------
 
 const fmtMonth = new Intl.DateTimeFormat('de-DE', { month: 'short' });
@@ -94,12 +283,15 @@ function renderRail() {
   const ids = new Set(state.cases.map((c) => c.id));
   const rows = state.cases.filter((c) => c.status !== 'linked' || !ids.has(c.linked_to));
   const n = state.cases.filter((c) => c.status !== 'linked').length;
-  $('count').textContent = n === 1 ? '1 anstehend' : `${n} anstehend`;
+  fx.say($('count'), n === 1 ? '1 anstehend' : `${n} anstehend`);
   const html = rows.length ? (typeof stackRow === 'function' ? stackRow() : '') + rows.map(caseRow).join('') : '<p class="rail-loading">In den nächsten vier Wochen steht kein Auswärtstermin an.</p>';
   if (html !== rail.html) {
     const focus = list.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+    const first = !rail.html;
+    const was = fx.railBefore(list);
     rail.html = html;
     list.innerHTML = html;
+    fx.railAfter(list, was, first);
     if (focus) [...list.querySelectorAll('button.case')].find((b) => b.dataset.id === focus)?.focus({ preventScroll: true });
   }
   list.querySelectorAll('button.case').forEach((b) => b.setAttribute('aria-current', b.dataset.id === state.selected));
@@ -111,9 +303,9 @@ function renderRail() {
       cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
   }
+  fx.select(list);
   const pending = state.cases.filter((c) => c.status === 'pending').length;
-  $('approval-count').hidden = !pending;
-  $('approval-count').textContent = pending;
+  fx.badge(pending);
 }
 
 // ---------- Widgets im Chat ----------
@@ -613,11 +805,14 @@ const ICO = {
 };
 
 // Preis zählt um. Unterbrechbar: ein neuer Wechsel startet beim gerade angezeigten Betrag, nicht beim alten Ziel.
+// Der Tagespreis auf der Bühne zählt im selben Takt mit (eigener Zähler dayCount), damit beide Preise der Buchung wie eine Bewegung wirken.
 const count = { raf: 0, now: null };
-function tween(el, from, to) {
-  cancelAnimationFrame(count.raf);
-  const start = count.now ?? from;
-  count.now = null;
+const dayCount = { raf: 0, now: null };
+function tween(el, from, to, c = count) {
+  if (!el && c === count) tween(null, null, null, dayCount); // Zurücksetzen gilt für beide Zähler
+  cancelAnimationFrame(c.raf);
+  const start = c.now ?? from;
+  c.now = null;
   if (!el || start == null || start === to || calm()) return;
   const t0 = performance.now();
   el.classList.add('is-counting');
@@ -625,12 +820,12 @@ function tween(el, from, to) {
   const step = (t) => {
     const p = Math.min(1, (t - t0) / 640);
     const v = start + (to - start) * (1 - (1 - p) ** 4);
-    count.now = p < 1 ? v : null;
+    c.now = p < 1 ? v : null;
     el.textContent = eur.format(p < 1 ? v : to);
-    if (p < 1) count.raf = requestAnimationFrame(step);
+    if (p < 1) c.raf = requestAnimationFrame(step);
     else el.classList.remove('is-counting');
   };
-  count.raf = requestAnimationFrame(step);
+  c.raf = requestAnimationFrame(step);
 }
 
 // Autowechsel auf der Bühne: das alte Auto fährt nach links ab, das neue kommt von rechts.
@@ -1795,6 +1990,405 @@ $('new-case').addEventListener('click', async () => {
   $('message').focus();
 });
 const summaryOf = (d) => Object.fromEntries(Object.entries(d).filter(([k]) => !['event', 'booking', 'messages', 'approval', 'employee'].includes(k)));
+
+// ---------- Entscheidungs-Stapel ----------
+// Statt jede Fahrt einzeln zu öffnen: ein Stapel mit genau den Fragen, die Orca nicht selbst entscheiden darf, quer über alle Fahrten.
+// Eine Karte, ein Tipp. Die Antwort läuft über dieselbe Aktion wie der Chip im Chat (sendAction) und steht danach im Chat der Fahrt.
+// Rechts steht die Buchung der Fahrt, um die es gerade geht. Nach der letzten Karte bucht ein Knopf alle fertigen Fahrten.
+// Einstieg: der Eintrag ganz oben in der Schiene. Beim Start steht der Stapel in der Mitte, solange die Adresse keine Fahrt nennt.
+import { loadDecisions, checkoutAll } from './api.js';
+
+const STACK_HASH = 'stapel';
+const STACK_ICON = svg('<rect x="4" y="10" width="16" height="10" rx="2.5"/><path d="M6.5 6.800h11M9 3.600h6"/>', 15);
+const CHAT_ICON = svg('<path d="M5 5.500h14a1.500 1.500 0 0 1 1.500 1.500v8a1.500 1.500 0 0 1-1.500 1.500h-6.500L8 20v-3.500H5A1.500 1.500 0 0 1 3.500 15V7A1.500 1.500 0 0 1 5 5.500Z"/>', 16);
+const AVATAR_SMALL = '<img class="avatar" src="/static/orca.svg" alt="" width="24" height="24">';
+const DECK_SPRING = 'cubic-bezier(.2, .9, .25, 1)';
+const trips = (n, one = 'Eine Fahrt') => (n === 1 ? one : `${n} Fahrten`);
+
+// Im Stapel geklärte Fahrten tragen in der Schiene einen Haken statt des Autonamens. Sonst bleibt die Zeile, wie sie war.
+const stackReady = (c) => c.status === 'open' && !c.open_questions && !!c.car && (stack.open || stack.ready.has(c.id));
+const stackFresh = (id) => performance.now() - (stack.fresh.get(id) ?? -1e9) < 1200;
+// Der Stapel hält die Mitte: er ist offen, oder die Adresse nennt ihn und die Vorschläge werden noch gebaut.
+const stackHolds = () => stack.open || (location.hash.slice(1) === STACK_HASH && state.cases.some((c) => c.status === 'preparing'));
+const stackMode = () => (stack.booked ? 'booked' : stack.items.length ? 'card' : stack.sending ? 'wait' : stack.data?.ready.count ? 'sum' : 'none');
+
+// Eintrag ganz oben in der Schiene: wie eine Fahrt gebaut, statt des Datums steht die Zahl der offenen Entscheidungen.
+function stackRow() {
+  const d = stack.data;
+  if (!d) return '';
+  const n = stack.items.length;
+  const mode = stackMode();
+  if (mode === 'none' || (mode !== 'card' && !stack.open && d.ready.count < 2)) return '';
+  const head = (num, word) => `<span class="case-date">${STACK_ICON}<span class="case-day num">${num}</span><span class="case-month">${word}</span></span>`;
+  const row = (date, title, place, line) => `<button type="button" class="case case-stack" data-stack>${date}<span class="case-body"><span class="case-title">${title}</span><span class="case-place">${place}</span><span class="case-line">${line}</span></span></button>`;
+  if (mode === 'booked') return row(head(stack.booked.count, 'gebucht'), stack.booked.count === 1 ? 'Fahrt gebucht' : 'Fahrten gebucht', 'In einem Zug', `<span class="tag tag-ready">${I.check(13, 3)}Erledigt</span><span class="case-price">${eur.format(stack.booked.total)}</span>`);
+  if (mode === 'card' || mode === 'wait') {
+    return row(head(n, 'offen'), n === 1 ? 'Entscheidung' : 'Entscheidungen', `Dann ${d.trips === 1 ? 'ist eine Fahrt' : `sind ${d.trips} Fahrten`} fertig`,
+      `<span class="tag tag-ask"><i></i>Ein Tipp je Frage</span><span class="case-price">${eur.format(d.total)}</span>`);
+  }
+  return row(head(d.ready.count, 'fertig'), d.ready.count === 1 ? 'Fahrt fertig' : 'Fahrten fertig', 'Alle auf einmal buchen',
+    `<span class="tag tag-ready">${I.check(13, 3)}Fertig</span><span class="case-price">${eur.format(d.ready.total)}</span>`);
+}
+
+// Der Stapel ist gewählt (weiße Karte), die Fahrt der aktuellen Karte ist leise hinterlegt.
+function markStackRail(list) {
+  list.querySelector('[data-stack]')?.setAttribute('aria-current', stack.open);
+  list.querySelectorAll('button.case[data-id]').forEach((b) => b.classList.toggle('is-at', stack.open && b.dataset.id === stack.caseId));
+}
+
+function openStack() {
+  if (stack.open || state.busy || !stack.data) return;
+  stack.open = true;
+  stack.card = '';
+  stack.side = '';
+  stack.done = 0;
+  state.selected = null;
+  rail.shown = null;
+  history.replaceState(null, '', `${location.pathname}${location.search}#${STACK_HASH}`);
+  ['chat-empty', 'chat-head', 'thread-scroll', 'composer'].forEach((x) => { $(x).hidden = true; });
+  $('stack').hidden = false;
+  renderStack('open');
+  renderRail();
+  $('deck')?.focus({ preventScroll: true }); // Enter und Zahlen gelten ab jetzt der Karte, nicht dem Eintrag in der Schiene
+}
+
+function leaveStack() {
+  if (!stack.open) return;
+  stack.open = false;
+  stack.caseId = null;
+  stack.booked = null;
+  stack.error = '';
+  $('stack').hidden = true;
+}
+
+function decisionCard(item, step, total) {
+  const car = `<span class="dcard-car">${item.image ? `<img src="${esc(item.image)}" alt="">` : I.car(24)}</span>`;
+  const answers = item.options.map((o, i) => `<button type="button" class="answer${i === item.recommended ? ' is-rec' : ''}" data-i="${i}"><span class="key" aria-hidden="true">${i + 1}</span><span>${esc(o.label)}</span>${o.chat ? `<span class="answer-chat" title="Öffnet den Chat der Fahrt">${CHAT_ICON}<span class="sr-only">, öffnet den Chat der Fahrt</span></span>` : ''}${i === item.recommended ? '<span class="key key-enter" aria-hidden="true">Enter</span>' : ''}</button>`).join('');
+  return `<article class="dcard" data-case="${esc(item.case_id)}" data-rec="${item.recommended}" aria-label="${esc(item.label)}, ${esc(item.title)}">
+    <header class="dcard-head">${car}<span class="dcard-trip"><span class="dcard-title">${esc(item.title)}</span><span class="dcard-meta">${esc(fmtShort.format(date(item.start)))} · ${esc(item.car)}</span></span><span class="dcard-step">${step} von ${total}</span></header>
+    <div class="dcard-body"><h3 class="dcard-q">${esc(item.text)}</h3>${item.advice ? `<p class="dcard-advice">${AVATAR_SMALL}<span>${esc(item.advice)}</span></p>` : ''}<div class="answers" role="group" aria-label="Antwort wählen">${answers}</div></div>
+  </article>`;
+}
+
+// Nach der letzten Karte: Summe und der eine verbindliche Knopf. Nach dem Buchen: was jetzt wo liegt.
+function sumCard() {
+  const who = state.employee?.approver || 'dein Chef';
+  if (stack.booked) {
+    const rows = stack.booked.booked.map((x) => state.cases.find((c) => c.id === x.id) || x);
+    const ok = rows.filter((c) => c.status === 'approved').length;
+    const wait = rows.filter((c) => c.status === 'pending').length;
+    const text = !wait && ok ? `${ok === 1 ? 'Der Wagen ist' : 'Alle Wagen sind'} reserviert, bezahlt wird bei der Abholung.`
+      : ok ? `${trips(ok)} ${ok === 1 ? 'ist' : 'sind'} schon reserviert, ${wait === 1 ? 'eine wartet' : `${wait} warten`} auf die Freigabe von ${esc(who)}.`
+        : `Die Freigabe liegt jetzt bei ${esc(who)}. Ich melde mich im Chat jeder Fahrt, sobald entschieden ist. Bezahlt wird bei der Abholung.`;
+    return `<article class="dcard dcard-sum"><div class="dcard-body">
+      <div class="check">${I.check(16)}<span>${trips(rows.length)} gebucht</span></div>
+      <p class="sum-lede">${text}</p>
+      <div class="total"><span class="total-label">Zusammen</span><span class="total-price num">${eur.format(stack.booked.total)}</span></div>
+      ${rows[0] ? `<button type="button" class="btn btn-dark btn-large" data-open="${esc(rows[0].id)}">Erste Fahrt öffnen</button>` : ''}
+    </div></article>`;
+  }
+  const r = stack.data.ready;
+  return `<article class="dcard dcard-sum"><div class="dcard-body">
+    <div class="total"><span class="total-label">Zusammen für ${trips(r.count, 'eine Fahrt')}</span><span class="total-price num">${eur.format(r.total)}</span></div>
+    <button type="button" class="cta" id="book-all"><span>Alle buchen</span><span class="key" aria-hidden="true">Enter</span></button>
+    <p class="b-fine">Ein Klick bucht ${r.count === 1 ? 'die Fahrt' : `alle ${r.count} Fahrten`}. Danach gibt ${esc(who)} frei, bezahlt wird bei der Abholung.</p>
+  </div></article>`;
+}
+
+// Neue oberste Karte. how 'next': sie rückt aus dem Stapel nach, sonst blendet sie ein.
+// Web Animations wie beim Autowechsel: ein Tipp mitten in der Bewegung setzt dort an, wo die Karte gerade steht.
+function setCard(html, how) {
+  const deck = $('deck');
+  deck.querySelector('.dcard:not(.is-leaving)')?.remove();
+  deck.insertAdjacentHTML('beforeend', html);
+  stack.shownAt = performance.now();
+  if (calm()) return;
+  const card = deck.querySelector('.dcard:not(.is-leaving)');
+  if (how === 'next') {
+    card.animate([{ transform: 'translateY(9px) scale(.965)' }, { transform: 'translateY(0) scale(1)' }], { duration: 520, easing: DECK_SPRING });
+    deck.querySelectorAll('.deck-ghost').forEach((g) => {
+      const deep = Number(g.dataset.depth) + 1;
+      g.animate([{ transform: `translateY(${deep * 9}px) scale(${1 - deep * 0.035})`, opacity: deep > 2 ? 0 : 0.55 }, {}], { duration: 520, easing: DECK_SPRING });
+    });
+  } else {
+    card.animate([{ transform: 'translateY(10px)', opacity: 0 }, { transform: 'translateY(0)', opacity: 1 }], { duration: 320, easing: DECK_SPRING });
+  }
+}
+
+// Die Karte verlässt den Stapel in Richtung der gewählten Antwort: links liegende Antworten ziehen sie nach links, mittlere nach oben.
+function flyOut(card, btn) {
+  const quiet = calm();
+  const r = card.getBoundingClientRect();
+  const b = btn?.getBoundingClientRect();
+  const dir = b && r.width ? Math.max(-1, Math.min(1, (b.left + b.width / 2 - r.left - r.width / 2) / (r.width / 2))) : 0;
+  const cs = getComputedStyle(card);
+  const from = { transform: cs.transform === 'none' ? 'translate(0, 0) rotate(0deg) scale(1)' : cs.transform, opacity: cs.opacity };
+  card.getAnimations().forEach((a) => a.cancel());
+  card.classList.add('is-leaving');
+  card.inert = true;
+  const to = quiet ? { opacity: 0 } : { transform: `translate(${Math.round(dir * 48)}%, ${Math.round(-8 - (1 - Math.abs(dir)) * 26)}%) rotate(${(dir * 5).toFixed(1)}deg) scale(.96)`, opacity: 0 };
+  card.animate([from, to], { duration: quiet ? 160 : 380, easing: 'cubic-bezier(.4, 0, .9, .6)', fill: 'forwards' }).finished.then(() => card.remove(), () => card.remove());
+}
+
+function renderStack(how = '') {
+  const d = stack.data;
+  const mode = stackMode();
+  if (!stack.open || !d || mode === 'none') return;
+  if (!$('deck')) {
+    $('stack').innerHTML = `<div class="stack-in"><header class="stack-head"><h2 id="stack-title"></h2><p class="stack-sub" id="stack-sub"></p></header>
+      <div class="deck" id="deck" tabindex="-1" aria-live="polite"><i class="deck-ghost" data-depth="2"></i><i class="deck-ghost" data-depth="1"></i></div>
+      <div class="stack-foot" id="stack-foot"></div></div>`;
+  }
+  const item = stack.items[0];
+  const total = stack.done + stack.items.length;
+  const who = state.employee?.approver || 'dein Chef';
+  const asking = mode === 'card' || mode === 'wait';
+  const title = mode === 'booked' ? `${trips(stack.booked.count)} gebucht`
+    : asking ? `${total === 1 ? 'Eine Entscheidung' : `${total} Entscheidungen`}, dann ${d.trips === 1 ? 'ist eine Fahrt' : `sind ${d.trips} Fahrten`} fertig`
+      : `${trips(d.ready.count)} fertig`;
+  const prep = d.preparing ? `<span class="stack-prep">${SPIN}${d.preparing === 1 ? 'Ein Vorschlag wird' : `${d.preparing} Vorschläge werden`} noch gebaut</span>` : '';
+  const sub = (mode === 'booked' ? `<span>Die Anfragen liegen bei ${esc(who)}. Jede Antwort von eben steht im Chat der Fahrt.</span>`
+    : asking ? `<span>Alles andere hat Orca schon vorbereitet. Ein Tipp je Karte, rechts siehst du, was sich ändert.</span>${prep}`
+      : '<span>Alle Fragen sind geklärt. Jede Antwort steht im Chat der Fahrt.</span>')
+    + (stack.error ? `<span class="stack-error" role="alert">${esc(stack.error)}</span>` : '');
+  if ($('stack-title').textContent !== title) $('stack-title').textContent = title;
+  if ($('stack-sub').innerHTML !== sub) $('stack-sub').innerHTML = sub;
+  $('deck').dataset.more = mode === 'card' ? Math.min(2, stack.items.length) : mode === 'wait' ? 1 : 0;
+
+  const key = mode === 'card' ? JSON.stringify([item.case_id, item.key, item.text, item.advice, item.image, item.car, item.options.map((o) => o.label)])
+    : mode === 'booked' ? `booked:${stack.booked.booked.map((x) => state.cases.find((c) => c.id === x.id)?.status).join()}` : `${mode}:${d.ready.count}:${d.ready.total}`;
+  if (key !== stack.card) {
+    stack.card = key;
+    setCard(mode === 'card' ? decisionCard(item, stack.done + 1, total)
+      : mode === 'wait' ? '<article class="dcard dcard-wait"><div class="dcard-body"><div class="live-now" role="status"><span class="typing" aria-hidden="true"></span><span>Orca übernimmt deine Antworten</span></div></div></article>'
+        : sumCard(), how);
+  } else if (mode === 'card') {
+    const step = $('deck').querySelector('.dcard:not(.is-leaving) .dcard-step');
+    if (step) step.textContent = `${stack.done + 1} von ${total}`;
+  }
+  const foot = mode === 'card'
+    ? `<div class="stack-keys" aria-hidden="true"><span><span class="key">Enter</span>nimmt die Empfehlung</span><span>Zahlen wählen direkt</span><span>Pfeiltasten wechseln</span></div><button type="button" class="btn btn-text stack-chat" data-open="${esc(item.case_id)}">${CHAT_ICON}Fahrt im Chat öffnen</button>`
+    : '';
+  if ($('stack-foot').innerHTML !== foot) $('stack-foot').innerHTML = foot;
+  if (mode === 'card') stackBooking(item.case_id);
+  else if (mode !== 'wait') stackSide();
+}
+
+// Rechte Spalte während einer Karte: die Buchung genau dieser Fahrt.
+async function stackBooking(id) {
+  if (stack.caseId !== id) {
+    stack.caseId = id;
+    stack.side = '';
+    markStackRail($('list'));
+  }
+  if (state.detail?.id === id) return renderBooking();
+  const d = await loadCase(id).catch(() => null);
+  if (!d || !stack.open || stack.caseId !== id) return;
+  if (state.detail?.id === id && state.detail.seq >= d.seq) return; // inzwischen kam schon der Stand nach einer Antwort
+  state.detail = d;
+  renderBooking();
+}
+
+// Rechte Spalte am Ende: die Fahrten, die der Knopf bucht, danach mit ihrem Stand.
+function stackSide() {
+  const booked = stack.booked;
+  const rows = booked ? booked.booked.map((x) => state.cases.find((c) => c.id === x.id) || x) : stack.data.ready.cases;
+  const tag = (c) => (c.status === 'pending' ? `<span class="sum-tag is-wait">${SPIN}Freigabe läuft</span>`
+    : c.status === 'approved' ? `<span class="sum-tag is-done">${I.check(13, 3)}Reserviert</span>`
+      : c.status === 'declined' ? `<span class="sum-tag is-no">${I.x(13)}Abgelehnt</span>` : `<span class="sum-tag">${I.check(13, 3)}Fertig</span>`);
+  const html = `<div class="sum-panel"><header class="sum-head"><h2>${booked ? 'Gebucht' : 'Fertig zum Buchen'}</h2><p class="num">${trips(rows.length)}</p></header>
+    <ul class="sum-list">${rows.map((c) => `<li><button type="button" class="sum-row" data-open="${esc(c.id)}"><span class="dcard-car">${c.image ? `<img src="${esc(c.image)}" alt="">` : I.car(24)}</span><span class="dcard-trip"><span class="dcard-title">${esc(c.title)}</span><span class="dcard-meta">${esc(fmtShort.format(date(c.start)))} · ${esc(c.car || '')}</span>${tag(c)}</span><span class="sum-price">${c.price_total != null ? eur.format(c.price_total) : ''}</span></button></li>`).join('')}</ul></div>`;
+  if (html === stack.side && $('booking').querySelector('.sum-panel')) return;
+  stack.side = html;
+  stack.caseId = null;
+  state.detail = null;
+  state.shown = null;
+  tween(null);
+  $('booking').classList.remove('is-open');
+  $('booking').innerHTML = html;
+  markStackRail($('list'));
+}
+
+// Antwort vom Server: Schiene und Buchung rechts zeigen den neuen Stand, eine eben geklärte Fahrt bekommt ihren Haken.
+function stackApplied(d) {
+  const i = state.cases.findIndex((c) => c.id === d.id);
+  if (i >= 0) {
+    if (!d.open_questions && d.status === 'open') {
+      stack.ready.add(d.id);
+      if (state.cases[i].open_questions) stack.fresh.set(d.id, performance.now());
+    }
+    state.cases[i] = { ...state.cases[i], ...Object.fromEntries(Object.keys(state.cases[i]).map((k) => [k, d[k]])) };
+  }
+  renderRail();
+  if (stack.open && stack.caseId === d.id) {
+    state.detail = d;
+    renderBooking();
+  }
+}
+
+// Ein Tipp: die Karte gleitet sofort weg und die nächste rückt nach. Gesendet wird der Reihe nach im Hintergrund,
+// nichts sperrt die nächste Antwort. Kommt eine Antwort nicht an, liegt die Frage nach dem Abgleich wieder im Stapel.
+function pickAnswer(i) {
+  const item = stack.items[0];
+  const opt = item?.options[i];
+  const card = $('deck')?.querySelector('.dcard:not(.is-leaving)');
+  if (!opt || !card || card.dataset.case !== item.case_id || stack.busy) return;
+  const btn = card.querySelectorAll('.answer')[i];
+  btn?.classList.add('is-picked');
+  const id = item.case_id;
+  if (opt.chat) { // öffnet nur eine Auswahl (z. B. andere Stationen): die zeigt der Chat der Fahrt, die Frage bleibt offen
+    select(id).then(() => run(opt.label, () => sendAction(id, opt.action, opt.label)));
+    return;
+  }
+  flyOut(card, btn);
+  stack.items = stack.items.slice(1);
+  stack.done += 1;
+  stack.sending += 1;
+  stack.error = '';
+  stack.queue = stack.queue.then(() => sendAction(id, opt.action, opt.label)).then(stackApplied, (err) => {
+    stack.done = Math.max(0, stack.done - 1);
+    stack.error = `Eine Antwort kam nicht an (${err.message}). Die Frage liegt wieder im Stapel.`;
+  }).finally(() => {
+    stack.sending -= 1;
+    if (!stack.sending) loadStack(true);
+  });
+  renderStack('next');
+  renderRail();
+}
+
+async function bookAll(btn) {
+  if (stack.busy || stack.sending || btn.classList.contains('is-busy')) return;
+  stack.busy = true;
+  btn.classList.add('is-busy');
+  btn.setAttribute('aria-busy', 'true');
+  btn.innerHTML = `${SPIN}<span>Wird gebucht</span>`;
+  try {
+    const res = await checkoutAll();
+    if (!res.count) throw new Error('Gerade ist keine Fahrt fertig zum Buchen');
+    res.booked.forEach((s) => {
+      const i = state.cases.findIndex((c) => c.id === s.id);
+      if (i >= 0) state.cases[i] = { ...state.cases[i], ...s };
+    });
+    stack.booked = res;
+    stack.error = '';
+  } catch (err) {
+    stack.error = `Das Buchen hat nicht geklappt: ${err.message}.`;
+    stack.card = '';
+  }
+  stack.busy = false;
+  await loadStack(true);
+  renderStack();
+  renderRail();
+}
+
+// Stand vom Server holen: beim Start, wenn sich an den Fahrten etwas geändert hat, und nach jeder Antwort.
+// Solange Antworten unterwegs sind, gilt der Stand im Browser, sonst sprängen beantwortete Karten zurück.
+async function loadStack(force = false) {
+  if (stack.sending || stack.busy) return;
+  const sig = state.cases.map((c) => `${c.id}:${c.status}:${c.seq}:${c.open_questions}`).join('|');
+  if (!force && stack.data && sig === stack.sig) return;
+  let data;
+  try {
+    data = await loadDecisions();
+  } catch {
+    return; // der Stapel ist ein Zusatz: ohne ihn bleiben die Fahrten einzeln bedienbar
+  }
+  if (stack.sending || stack.busy) return;
+  stack.sig = sig;
+  stack.data = data;
+  stack.items = data.decisions;
+  data.ready.cases.forEach((c) => stack.open && stack.ready.add(c.id));
+  const hash = decodeURIComponent(location.hash.slice(1));
+  const named = state.cases.some((c) => c.id === hash && c.status !== 'linked');
+  if (stack.open && stackMode() === 'none') leaveStack(); // nichts mehr zu entscheiden und nichts zu buchen
+  else if (!stack.open && !state.selected && !state.busy && !named && state.role === 'lena' && (stack.items.length || (hash === STACK_HASH && data.ready.count))) openStack();
+  renderStack();
+  renderRail();
+}
+
+// Im Zwei-Sekunden-Takt (tick): Stapel abgleichen und die Buchung rechts aktuell halten, falls sie sich anderswo geändert hat.
+async function syncStack() {
+  await loadStack();
+  if (!stack.open || stack.sending) return;
+  const mode = stackMode();
+  if (mode === 'sum' || mode === 'booked') return renderStack();
+  const cur = state.cases.find((c) => c.id === stack.caseId);
+  if (cur && state.detail?.id === cur.id && (cur.seq !== state.detail.seq || cur.status !== state.detail.status)) {
+    const d = await loadCase(cur.id).catch(() => null);
+    if (d && stack.open && !stack.sending && stack.caseId === d.id) {
+      state.detail = d;
+      renderBooking();
+    }
+  }
+}
+
+$('stack').addEventListener('click', (ev) => {
+  const answer = ev.target.closest('.answer');
+  if (answer) return pickAnswer(Number(answer.dataset.i));
+  const all = ev.target.closest('#book-all');
+  if (all) return bookAll(all);
+  const open = ev.target.closest('[data-open]');
+  if (open) select(open.dataset.open);
+});
+
+// In der Buchungsspalte, solange der Stapel offen ist: Tipp auf eine Fahrt, einen offenen Punkt oder den Knopf öffnet die Fahrt.
+// Läuft vor dem normalen Klick der Spalte (capture), der eine gewählte Fahrt voraussetzt.
+$('booking').addEventListener('click', (ev) => {
+  if (!stack.open) return;
+  const open = ev.target.closest('[data-open]');
+  const ask = ev.target.closest('[data-ask]');
+  const cta = ev.target.closest('#cta');
+  if (!open && !ask && !cta) return;
+  ev.stopPropagation();
+  const id = open ? open.dataset.open : state.detail?.id;
+  if (!id || cta?.disabled) return;
+  select(id).then(() => {
+    if (ask) $('message').focus();
+    else if (cta && !$('cta')?.disabled) $('cta')?.click();
+  });
+}, true);
+
+// Tastatur: Enter nimmt die Empfehlung (am Ende: alle buchen), 1 bis 9 wählen direkt, Pfeiltasten wechseln die Antwort.
+// Gehaltene Tasten zählen nicht, damit Enter nicht durch den ganzen Stapel läuft.
+document.addEventListener('keydown', (ev) => {
+  if (!stack.open || state.role !== 'lena' || $('workspace').hidden || ev.altKey || ev.ctrlKey || ev.metaKey || ev.defaultPrevented) return;
+  const t = ev.target instanceof Element ? ev.target : document.body;
+  if (t.closest('input, textarea, select, [contenteditable]')) return;
+  const card = $('deck')?.querySelector('.dcard:not(.is-leaving)');
+  if (!card) return;
+  const answers = [...card.querySelectorAll('.answer')];
+  const on = t.closest('.answer');
+  const other = !on && t.closest('button, a, summary'); // Enter auf einem anderen Knopf gehört diesem Knopf
+  const rec = Number(card.dataset.rec) || 0;
+  if (ev.key === 'Enter') {
+    if (other) return;
+    ev.preventDefault();
+    if (ev.repeat) return;
+    if (answers.length) pickAnswer(on ? answers.indexOf(on) : rec);
+    else if (performance.now() - stack.shownAt > 500) card.querySelector('#book-all:not(.is-busy)')?.click();
+    return;
+  }
+  if (/^[1-9]$/.test(ev.key) && answers[ev.key - 1]) {
+    ev.preventDefault();
+    if (!ev.repeat) pickAnswer(ev.key - 1);
+    return;
+  }
+  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key];
+  if (!step || !answers.length || other) return;
+  ev.preventDefault();
+  answers[((on ? answers.indexOf(on) : rec) + step + answers.length) % answers.length].focus();
+});
+
+// Fehlt ein Fahrzeugbild, steht in der Miniatur ein Auto-Icon statt eines kaputten Bildes.
+[$('stack'), $('booking')].forEach((el) => el.addEventListener('error', (ev) => {
+  const box = ev.target instanceof HTMLImageElement ? ev.target.closest('.dcard-car') : null;
+  if (box) box.innerHTML = I.car(24);
+}, true));
+
+// #stapel in der Adresse öffnet den Stapel, auch ohne Neuladen
+window.addEventListener('hashchange', () => {
+  if (location.hash.slice(1) === STACK_HASH && stackMode() !== 'none') openStack();
+});
 
 // ---------- Einstellungen: Konnektoren ----------
 // Echte Logos der Anbieter (Wikimedia Commons, Herkunft in static/logos/QUELLEN.md)
