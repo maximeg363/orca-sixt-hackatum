@@ -326,7 +326,7 @@ function renderRail() {
 const AVATAR = '<img class="avatar" src="/static/orca.svg" alt="" width="32" height="32">';
 const agentMsg = (body, cls = '', mid = '') => `<div class="msg msg-agent ${cls}"${mid ? ` data-mid="${esc(mid)}"` : ''}>${AVATAR}<div class="msg-body">${body}</div></div>`;
 // Wartezustand: drei Punkte, daneben der aktuelle Schritt aus dem Live-Protokoll, darüber die erledigten (siehe watchActivity).
-const TYPING = '<div class="live" role="status" aria-label="Orca arbeitet"><ol class="live-done"></ol><div class="live-now"><span class="typing" aria-hidden="true"></span><span class="live-text"><span class="typing-label"><span>Orca arbeitet daran</span><span>Dauert noch einen Moment</span></span></span></div></div>';
+const TYPING = '<div class="msg-text say" aria-live="off" hidden></div><div class="live" role="status" aria-label="Orca arbeitet"><ol class="live-done"></ol><div class="live-now"><span class="typing" aria-hidden="true"></span><span class="live-text"><span class="typing-label"><span>Orca arbeitet daran</span><span>Dauert noch einen Moment</span></span></span></div></div>';
 const chevron = { left: svg('<path d="m15 5-7 7 7 7"/>', 18, 2.4), right: svg('<path d="m9 5 7 7-7 7"/>', 18, 2.4), down: svg('<path d="m5 9 7 7 7-7"/>', 18, 2.4) };
 const deltaText = (delta) => (Math.abs(delta) < 0.005 ? 'gleicher Preis' : `${delta > 0 ? '+' : '−'}${eur.format(Math.abs(delta))}`);
 const PICKED = `${I.check(13, 3)}Gewählt`;
@@ -413,9 +413,9 @@ const MAP = {
   //    Land bei 0,1, Wald bei 0,29, Bundesstraßen bei 0,49, Autobahnen bei 0,62.
   // 2. Eine Kurve legt diese Zahl in den Ton der Bühne (Stützpunkte: [Zahl, Helligkeit im Bild]): Land dunkelgrau, Gewässer dunkler,
   //    Wald als leichte Tonfläche, das Straßennetz als hellere Linien, mit leicht kühlem Stich.
-  // 3. Die Beschriftung der Kacheln (graue, schwarze und violette Schrift: dunkler als jede Fläche, wenn Rot stärker zählt als Grün)
-  //    wird als Maske etwas verbreitert und im Landton überdeckt. So bleibt die Struktur, aber fast keine fremde Beschriftung:
-  //    Die wenigen Ortsnamen setzt die Karte selbst. Sehr dünne Schrift kann als kaum sichtbarer Rest bleiben.
+  // 3. Die Ortsnamen der Kacheln (dunkle Schrift: alles, was dunkler ist als jede Fläche und jede Straße) werden als Maske etwas
+  //    verbreitert und im Landton überdeckt. So bleibt die Struktur, aber fast keine fremde Beschriftung: Die wenigen Ortsnamen
+  //    setzt die Karte selbst. Sehr dünne, helle Schrift (Namen von Landkreisen und Wäldern) kann als kaum sichtbarer Rest bleiben.
   // Der Filter steht in jeder Karte, gleiche Kennung, gleicher Inhalt.
   land: 0.155,
   curve: [[0, 0.105], [0.05, 0.122], [0.097, 0.155], [0.13, 0.163], [0.166, 0.168], [0.22, 0.187], [0.285, 0.207], [0.485, 0.27], [0.62, 0.33], [1, 0.33]],
@@ -880,7 +880,7 @@ function scrollDown(smooth = true, anchor = null) {
 
 // Neue Antwort einblenden: Text wortweise, danach Widgets und Chips gestaffelt. Höchstens rund 600 ms,
 // alles ist von Anfang an bedienbar. Das Aussehen der Bewegung steht in styles.css, hier nur die Staffelung.
-function reveal(node) {
+function reveal(node, shown = null) { // shown: was vom Text schon live dastand ({ n Wörter, born Startzeiten }), blendet nicht noch einmal ein
   node.classList.add('is-live');
   if (reducedMotion()) return;
   let textMs = 0;
@@ -902,9 +902,12 @@ function reveal(node) {
       });
       t.replaceWith(frag);
     });
-    const step = Math.min(24, 320 / Math.max(words.length, 1));
-    words.forEach((span, i) => { span.style.animationDelay = `${Math.round(i * step)}ms`; });
-    textMs = words.length * step;
+    const skip = Math.min(shown?.n || 0, words.length);
+    const step = Math.min(24, 320 / Math.max(words.length - skip, 1));
+    const now = performance.now();
+    // Ein negativer Verzug setzt das Einblenden dort fort, wo es im Live-Text gerade war: nichts blendet doppelt ein
+    words.forEach((span, i) => { span.style.animationDelay = `${Math.round(i < skip ? Math.min(0, (shown.born[i] ?? 0) - now) : (i - skip) * step)}ms`; });
+    textMs = (words.length - skip) * step;
   }
   const start = Math.min(textMs * 0.5, 150);
   [...node.querySelectorAll('.msg-body > .widget, .msg-body > .w-offers, .msg-body > .chips')].forEach((part, i) => {
@@ -981,6 +984,8 @@ function renderThread(full) {
   const thread = $('thread');
   const echoed = !!thread.querySelector('.msg-user.is-temp');
   const waiting = !!thread.querySelector('.msg-agent.is-temp');
+  const temp = thread.querySelector('.msg-agent.is-temp.is-saying'); // die Antwort stand schon als Live-Text da: die fertige Nachricht übernimmt ihn ohne Sprung
+  const said = temp ? { text: say.text, n: temp.querySelectorAll('.say .w').length, born: say.born, h: temp.dataset.h } : null;
   if (full) {
     state.seen = new Set();
     thread.innerHTML = '';
@@ -996,10 +1001,15 @@ function renderThread(full) {
     const nodes = msgs.slice(-fresh.length);
     // Live: Antwort auf eine eigene Nachricht oder ein Vorschlag, auf den gerade gewartet wurde. Sonst (Case geöffnet) steht alles sofort da.
     const live = !full || waiting;
-    nodes.forEach((n) => {
+    nodes.forEach((n, i) => {
       const mine = n.classList.contains('msg-user');
+      const kept = said && !mine && i === nodes.length - 1 && (fresh[i].text || '').startsWith(said.text) ? said : null;
+      if (kept?.h) { // gleiche Mindesthöhe wie der Live-Text: am Ende des Chats rutscht nichts
+        n.style.setProperty('--h', `${kept.h}px`);
+        n.classList.add('is-held');
+      }
       if (!live || (mine && echoed)) n.classList.add('is-still');
-      else if (!mine) reveal(n);
+      else if (!mine) reveal(n, kept);
       if (mine && echoed) fx.land(n.querySelector('.bubble')); // eine Blase, die noch vom Chip herüberfliegt, fliegt weiter
     });
     if (!live) {
@@ -1352,13 +1362,16 @@ function pending(label) {
   finishReveal();
   chatEl.classList.add('is-busy');
   thread.querySelectorAll('.msg').forEach((n) => n.classList.add('is-old'));
+  thread.querySelectorAll('.msg.is-held').forEach((n) => n.classList.remove('is-held')); // die Mindesthöhe der letzten Live-Antwort gilt nur, solange sie die letzte ist
+  say.text = '';
+  say.born = [];
   thread.insertAdjacentHTML('beforeend', `${label ? `<div class="msg msg-user is-temp"><div class="bubble">${esc(label)}</div></div>` : ''}${agentMsg(TYPING, 'is-temp')}`);
   fx.fly(thread.querySelector('.msg-user.is-temp .bubble'));
   scrollDown();
   watchActivity(state.selected);
 }
 
-// Live-Protokoll ("Glaskasten"): Solange Orca arbeitet, alle 500 ms nachfragen, was gerade passiert.
+// Live-Protokoll ("Glaskasten"): Solange Orca arbeitet, etwa achtmal pro Sekunde nachfragen, was gerade passiert und was schon geschrieben ist.
 // Der aktuelle Schritt steht deutlich neben den Punkten, die letzten drei erledigten klein mit Haken darüber.
 let watching = 0;
 function watchActivity(id) {
@@ -1367,13 +1380,77 @@ function watchActivity(id) {
     if (token !== watching) return;
     try {
       const a = await loadActivity(id);
-      if (token === watching && a.busy) renderActivity(a.steps || []);
+      if (token === watching && a.busy) {
+        renderActivity(a.steps || []);
+        renderSay(a.text || '', !!a.writing);
+      }
     } catch {
       // Das Protokoll ist Beiwerk: ohne es bleiben die drei Punkte stehen.
     }
-    if (token === watching) setTimeout(poll, 500);
+    if (token === watching) setTimeout(poll, 120); // dicht genug, dass der Text der Antwort fließt, während das Modell schreibt
   };
-  setTimeout(poll, 200);
+  setTimeout(poll, 120);
+}
+
+// Live-Text: Die Antwort wächst an ihrem endgültigen Platz, während das Modell schreibt. Was schon steht, bleibt ruhig,
+// nur neue Wörter blenden ein (born merkt sich je Wort den Start, damit ein laufendes Einblenden beim nächsten Abruf weiterläuft).
+// Das Protokoll rückt unter den Text und zeigt nur noch den laufenden Schritt, solange nicht geschrieben wird.
+const say = { text: '', born: [] };
+const openBold = (t) => { // ein noch offenes **Wort steht schon fett da, statt mit Sternchen zu flackern
+  const s = t.replace(/\*+$/, '');
+  return (s.match(/\*\*/g) || []).length % 2 ? `${s}**` : s;
+};
+function wordSpans(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const texts = [];
+  while (walker.nextNode()) texts.push(walker.currentNode);
+  const words = [];
+  texts.forEach((t) => {
+    const frag = document.createDocumentFragment();
+    t.textContent.split(/(\s+)/).forEach((part) => {
+      if (!part.trim()) return frag.append(part);
+      const span = document.createElement('span');
+      span.className = 'w';
+      span.textContent = part;
+      words.push(span);
+      return frag.append(span);
+    });
+    t.replaceWith(frag);
+  });
+  return words;
+}
+function hold(node) { // die Nachricht wird nie niedriger als schon gezeigt: am Ende des Chats verschiebt sich sonst alles darüber
+  const h = Math.max(Number(node.dataset.h) || 0, Math.ceil(node.getBoundingClientRect().height));
+  node.dataset.h = h;
+  node.style.setProperty('--h', `${h}px`);
+  node.classList.add('is-held');
+}
+function renderSay(text, writing) {
+  const node = $('thread').querySelector('.msg-agent.is-temp');
+  const box = node?.querySelector('.say');
+  if (!box) return;
+  if (text !== say.text) {
+    if (!text.startsWith(say.text)) say.born = []; // Rückfall oder neuer Anlauf: der Text beginnt neu
+    const el = $('thread-scroll');
+    const atEnd = el.scrollHeight - el.clientHeight - el.scrollTop < 40;
+    hold(node);
+    say.text = text;
+    box.innerHTML = text ? rich(openBold(text)) : '';
+    box.hidden = !text;
+    const now = performance.now();
+    let fresh = 0;
+    wordSpans(box).forEach((span, i) => {
+      if (say.born[i] == null) say.born[i] = now + fresh++ * 22;
+      const age = now - say.born[i];
+      if (age >= 260 || reducedMotion()) return;
+      span.classList.add('is-new');
+      span.style.animationDelay = `${Math.round(-age)}ms`;
+    });
+    node.classList.toggle('is-saying', !!text);
+    hold(node);
+    if (atEnd) scrollDown();
+  }
+  node.querySelector('.live').hidden = !!text && writing;
 }
 
 function renderActivity(steps) {

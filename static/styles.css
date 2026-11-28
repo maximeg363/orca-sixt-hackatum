@@ -225,6 +225,12 @@ button { font: inherit; color: inherit; }
 .live-done li.is-new, .live-step { animation: step-in .34s var(--spring) both; }
 .live-now { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 12px; align-items: center; min-height: 26px; color: var(--ink); font-size: 15px; font-weight: 600; line-height: 1.35; }
 .live-step { display: block; }
+/* Live-Text: die Antwort wächst an ihrem endgültigen Platz. Sobald Text da ist, rückt das Protokoll darunter und zeigt leise nur den laufenden Schritt.
+   --h (app.js, hold) hält die Höhe der Nachricht, damit am Ende des Chats nichts springt, wenn das Protokoll geht und Widgets kommen. */
+.msg.is-held { min-height: var(--h, 0); align-content: start; }
+.msg.is-saying .live-done { display: none; }
+.msg.is-saying .live-now { min-height: 22px; color: var(--ink-3); font-size: 13px; font-weight: 400; }
+.msg.is-saying .typing { width: 14px; height: 14px; justify-self: center; border-color: var(--ink-3); border-right-color: transparent; }
 .typing-label { display: inline-grid; color: var(--ink-3); font-weight: 400; }
 .typing-label span { grid-area: 1 / 1; opacity: 0; white-space: nowrap; }
 .typing-label span:first-child { animation: show .4s ease-out 1.4s forwards, hide .3s ease-in 7s forwards; }
@@ -483,6 +489,7 @@ button { font: inherit; color: inherit; }
    .is-done (Klick, Taste, nächste Nachricht) beendet alles sofort. Verzögerung --d setzt app.js je Baustein. */
 @media (prefers-reduced-motion: no-preference) {
   .msg.is-live:not(.is-done) .w { animation: word .26s ease-out backwards; }
+  .say .w.is-new { animation: word .26s ease-out backwards; }
   .msg.is-live:not(.is-done) .msg-body > .widget, .msg.is-live:not(.is-done) .w-offers > .w-head { animation: part .44s var(--spring) backwards; animation-delay: var(--d, 0ms); }
   .msg.is-live:not(.is-done) :is(.chip, .offer) { animation: part .4s var(--spring) backwards; animation-delay: calc(var(--d, 0ms) + var(--k, 0) * 40ms); }
   :is(.chip, .offer):nth-child(2) { --k: 1; }

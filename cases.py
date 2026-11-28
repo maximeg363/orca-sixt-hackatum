@@ -94,17 +94,26 @@ def _step(text: str):
 
 def _begin(c: dict, first: str):
     c["activity"], c["busy"] = [], True
+    c["say"], c["saying"] = "", False  # Live-Text der Antwort, die gerade entsteht (Streaming)
     _cur.case = c
     _step(first)
 
 
 def _end(c: dict):
-    c["busy"] = False
+    c["busy"], c["saying"] = False, False
     _cur.case = None
 
 
 def activity(c: dict) -> dict:
-    return {"busy": bool(c.get("busy")), "steps": [s["text"] for s in c.get("activity") or []]}
+    """Live-Protokoll des laufenden Zugs. text: die Antwort, soweit das Modell sie schon geschrieben hat, writing: es schreibt gerade."""
+    return {"busy": bool(c.get("busy")), "steps": [s["text"] for s in c.get("activity") or []],
+            "text": c.get("say") or "", "writing": bool(c.get("saying"))}
+
+
+def _join(a: str, b: str) -> str:
+    """Text aus mehreren Tool-Runden läuft zu einer Antwort zusammen, ohne Wiederholung."""
+    a, b = (a or "").strip(), (b or "").strip()
+    return a if not b or b in a else b if not a or a in b else f"{a} {b}"
 _pause = {"claude_until": 0.0}
 
 
@@ -183,7 +192,8 @@ def _measure(c: dict, st: dict):
 def _map_places(lines: list, marks: list) -> list[dict]:
     """Größere Orte entlang und um die Strecke für die Karte im Chat. Die Karte blendet die Ortsnamen der Kacheln aus
     und setzt stattdessen wenige eigene: die wichtigsten zuerst, ohne die Orte, an denen schon ein Marker steht.
-    Quelle: demo/orte.json (Name, Breite, Länge, Gewicht), sonst die Orte aus demo/chat.json. Die UI zeigt davon nur, was frei steht."""
+    Quelle: demo/orte.json (Name, Breite, Länge, Gewicht, rund 350 Orte), sonst die Orte aus demo/chat.json.
+    Die UI zeigt davon höchstens acht, und nur, was frei steht."""
     pts = [p for line in lines for p in line[::max(1, len(line) // 60)]]
     if not pts:
         return []
@@ -193,14 +203,16 @@ def _map_places(lines: list, marks: list) -> list[dict]:
         except Exception:
             _map_places.orte = [[k.title(), v[0], v[1], 0.5] for k, v in PLACES.items()]
     lats, lons = [p[0] for p in pts], [p[1] for p in pts]
-    pad = max(max(lats) - min(lats), (max(lons) - min(lons)) * 0.66, 0.15) * 0.6  # Ausschnitt der Karte, großzügig
-    box = (min(lats) - pad, max(lats) + pad, min(lons) - pad * 1.5, max(lons) + pad * 1.5)
+    # Ausschnitt der Karte (Seitenverhältnis 2:1, die Strecke füllt Breite oder Höhe), etwas großzügig gerechnet
+    wide = max((max(lons) - min(lons)) * 0.66 * 1.15, (max(lats) - min(lats)) * 3.8, 0.2)
+    mid = ((max(lats) + min(lats)) / 2, (max(lons) + min(lons)) / 2)
+    box = (mid[0] - wide * 0.3, mid[0] + wide * 0.3, mid[1] - wide / 0.66 / 2, mid[1] + wide / 0.66 / 2)
     out = []
     for name, lat, lon, weight in _map_places.orte:
         if not (box[0] <= lat <= box[1] and box[2] <= lon <= box[3]) or any(_km((lat, lon), mk) / 1.25 < 6 for mk in marks):
             continue
         out.append((-weight, {"name": name, "lat": lat, "lon": lon}))
-    return [p for _, p in sorted(out, key=lambda t: t[0])[:24]]
+    return [p for _, p in sorted(out, key=lambda t: t[0])[:30]]
 
 
 def _city(text: str, skip: str = "") -> str | None:
@@ -2204,7 +2216,7 @@ def _system(c: dict) -> str:
         "Deutsch, per Du, ein bis drei kurze Sätze, freundlich und direkt. Wichtige Namen und Preise darfst du mit **doppelten Sternen** hervorheben. "
         "Keine Listen, keine Überschriften, keine Gedankenstriche, keine Pfeilzeichen, keine Emojis. "
         "Wiederhole nicht, was ein Widget schon zeigt, sondern sag in einem Satz, was daraus folgt. "
-        "Nach Tool-Aufrufen schreibst du immer selbst einen abschließenden Satz. Sprich nie von Widgets, Tools oder Systemen, sag einfach 'hier' oder 'unten'. "
+        "Schreib erst, wenn deine Tool-Aufrufe durch sind: davor kein Text, danach immer selbst ein abschließender Satz. Sprich nie von Widgets, Tools oder Systemen, sag einfach 'hier' oder 'unten'. "
         "Wenn du Autos zeigst, empfiehl genau eins davon mit Grund, statt nur aufzuzählen. "
         "Nenne nur Autos und Preise, die wörtlich im Ergebnis von find_cars aus diesem Zug stehen, nie welche aus dem Gedächtnis oder aus früheren Zügen. "
         "Korrigiere oder entschuldige dich nicht für frühere Antworten, sag einfach, was jetzt gilt. "
@@ -2276,21 +2288,35 @@ def _agent_claude(c: dict, text: str) -> tuple:
                     output_config={"effort": CLAUDE_EFFORT})
         _step("Orca überlegt" if not results_seen else "Orca formuliert die Antwort")
         try:
+            # Streaming: jeder Textschnipsel landet sofort im Live-Puffer des Cases (activity liefert ihn als text an die UI)
             if CLAUDE_MODEL.startswith("claude-haiku"):
-                r = _claude.messages.create(**args)  # Haiku hat kein serverseitiges Ersatzmodell
+                opened = _claude.messages.stream(**args)  # Haiku hat kein serverseitiges Ersatzmodell
             else:  # bei einer Ablehnung übernimmt ein Ersatzmodell
-                r = _claude.beta.messages.create(**args, betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+                opened = _claude.beta.messages.stream(**args, betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+            part = ""
+            with opened as stream:
+                for ev in stream:
+                    if ev.type == "text":
+                        part += ev.text
+                        c["say"], c["saying"] = _join(spoken, part), True
+                r = stream.get_final_message()
+            c["saying"] = False
         except Exception:
+            c["saying"] = False
             if results_seen:  # Tools haben die Buchung schon geändert: nicht noch einmal über den Regel-Agenten anwenden
-                return last or "Ich habe die Buchung angepasst. Schau rechts, ob alles passt.", widgets
+                c["say"] = spoken  # ein abgerissener Satz bleibt nicht stehen
+                return spoken or last or "Ich habe die Buchung angepasst. Schau rechts, ob alles passt.", widgets
+            c["say"] = ""
             raise
         if r.stop_reason == "refusal":
+            c["say"] = ""
             return "Dabei kann ich dir nicht helfen. Bei deiner Mietwagenbuchung aber gern.", widgets
         said = "".join(b.text for b in r.content if b.type == "text").strip()
         if said:
-            spoken = said  # das Modell schreibt seinen Satz oft schon vor den Tool-Aufrufen
+            spoken = _join(spoken, said)  # Text vor und nach den Tool-Aufrufen läuft zu einer Antwort zusammen, so wie er live erschienen ist
+            c["say"] = spoken
         if r.stop_reason != "tool_use":
-            said = said or (spoken if results_seen else "")
+            said = spoken if said or results_seen else ""
             if not said and not nudged and len(msgs) > 1:  # Tools gelaufen, aber kein Satz dazu: einmal nachfassen
                 nudged = True
                 msgs.append({"role": "assistant", "content": r.content or "(keine Antwort)"} if r.content else {"role": "assistant", "content": "(Änderungen ausgeführt)"})
@@ -2312,6 +2338,8 @@ def _agent_claude(c: dict, text: str) -> tuple:
                     results.append({"type": "tool_result", "tool_use_id": blk.id, "content": res or "ok"})
                 except Exception as err:  # auch falsche Argumenttypen vom Modell
                     results.append({"type": "tool_result", "tool_use_id": blk.id, "is_error": True, "content": _restore(c, saved, err)})
+        if said and all(blk.name == "quick_replies" for blk in r.content if blk.type == "tool_use"):
+            return spoken, widgets  # die Antwort steht schon, dazu kamen nur Antwortknöpfe: keine weitere Modellrunde (spart rund eine Sekunde)
         msgs.append({"role": "user", "content": results})
         results_seen = True
     return "Ich habe die Buchung angepasst. Schau rechts, ob alles passt.", widgets

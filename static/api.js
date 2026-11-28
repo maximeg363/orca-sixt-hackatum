@@ -91,7 +91,8 @@ export const decide = (id, decision, comment) => post(`/api/approvals/${encodeUR
 
 export const resetDemo = () => post('/api/demo/reset');
 
-// Live-Protokoll des laufenden Chat-Zugs: { busy, steps: [Text] }. Während eine Nachricht läuft etwa alle 500 ms abfragen.
+// Live-Protokoll des laufenden Chat-Zugs: { busy, steps: [Text], text, writing }. text ist die Antwort, soweit das Modell sie schon
+// geschrieben hat (Streaming), writing: es schreibt gerade. Während eine Nachricht läuft etwa alle 120 ms abfragen.
 export const loadActivity = (id) => json(`/api/cases/${encodeURIComponent(id)}/activity`);
 
 // Demo-Auslöser: Flug fällt aus. Der Agent plant die betroffene Fahrt um und meldet sich von selbst (summary.alert = true).
