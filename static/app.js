@@ -95,7 +95,7 @@ function renderRail() {
   const rows = state.cases.filter((c) => c.status !== 'linked' || !ids.has(c.linked_to));
   const n = state.cases.filter((c) => c.status !== 'linked').length;
   $('count').textContent = n === 1 ? '1 anstehend' : `${n} anstehend`;
-  const html = rows.length ? stackRow() + rows.map(caseRow).join('') : '<p class="rail-loading">In den nächsten vier Wochen steht kein Auswärtstermin an.</p>';
+  const html = rows.length ? (typeof stackRow === 'function' ? stackRow() : '') + rows.map(caseRow).join('') : '<p class="rail-loading">In den nächsten vier Wochen steht kein Auswärtstermin an.</p>';
   if (html !== rail.html) {
     const focus = list.contains(document.activeElement) ? document.activeElement.dataset.id : null;
     rail.html = html;
@@ -777,10 +777,10 @@ function passHtml(d, fresh = false, newAdj = 0) {
       ${row(I.tag(15), 'Vereinbarter Preis', `${eur.format(b.price_total)}<small>${esc(days)}</small>`)}
       ${km ? row(ICO.road, 'Kilometer', `${esc(km.title)}${km.included_km != null && !km.price_total ? '<small>inklusive</small>' : ''}`) : ''}
       ${row(I.back(15), 'Rückgabe spätestens', whenHtml(b.return))}
-      ${risk || prot.title ? row(I.shield(15), 'Im Schadensfall zahlst du', `${esc(risk || prot.title)}${risk && prot.title ? `<small>${esc(prot.title)}</small>` : ''}`, 'pass-risk') : ''}
+      ${risk || prot.title ? row(I.shield(15), 'Im Schadensfall zahlst du', esc(risk || prot.title)) : ''}
     </dl>
     ${changes}
-    <p class="pass-bring">${BRING}<span><b>Mitbringen:</b> Führerschein, Ausweis, Kreditkarte<small>Allgemeiner Hinweis für jede Anmietung. Bezahlt wird bei der Abholung.</small></span></p>
+    <p class="pass-bring">${BRING}<span><b>Mitbringen:</b> Führerschein, Ausweis, Kreditkarte<small>Allgemeiner Hinweis, gilt für jede Anmietung.</small></span></p>
   </div>`;
 }
 
