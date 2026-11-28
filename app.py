@@ -732,7 +732,9 @@ def image(u: str):
     return Response(body, media_type=ctype, headers={"Cache-Control": "public, max-age=86400"})
 
 
-# Kartenkacheln von OpenStreetMap über den eigenen Server: gecacht, damit die Karte im Chat auch bei schwachem WLAN steht.
+# Kartenkacheln über den eigenen Server: gecacht, damit die Karte im Chat auch bei schwachem WLAN steht.
+# Quelle: Esri "World Dark Gray Base" (dunkle Grundkarte ohne Ortsnamen, ohne Schlüssel). Die wenigen Ortsnamen setzt die UI selbst.
+# Die Route kommt weiter von OpenStreetMap (OSRM, cases.road).
 TILE_CACHE: dict[str, bytes] = {}
 
 
@@ -744,10 +746,12 @@ def tile(z: int, x: int, y: int):
     key = f"{z}/{x}/{y}"
     if key not in TILE_CACHE:
         try:
-            r = httpx.get(f"https://tile.openstreetmap.org/{key}.png", timeout=6, headers={"User-Agent": "orca-hackathon-demo"})
+            r = httpx.get(f"https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+                          timeout=6, headers={"User-Agent": "orca-hackathon-demo"})
         except httpx.HTTPError:
             raise HTTPException(502, "Karte nicht verfügbar")
-        if r.status_code != 200:
+        if r.status_code != 200 or not r.headers.get("content-type", "").startswith("image/"):
             raise HTTPException(502, "Karte nicht verfügbar")
         TILE_CACHE[key] = r.content
-    return Response(TILE_CACHE[key], media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+    # die Kacheln sind JPEG, der Pfad endet aus Gewohnheit auf .png: der Browser richtet sich nach dem Inhalt
+    return Response(TILE_CACHE[key], media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})

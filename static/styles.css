@@ -437,6 +437,23 @@ button { font: inherit; color: inherit; }
 .rule-list { list-style: none; margin: 0; padding: 12px 16px 14px; display: grid; gap: 10px; }
 .rule-list li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px; align-items: start; font-size: 15px; line-height: 1.4; }
 .rule-list svg { color: var(--ok); margin-top: 2px; }
+/* Durchmieten: zwei Mieten (grau, mit der Lücke an der Station) gegen eine durchgehende Miete (schwarz) auf derselben Zeitachse.
+   Der Vorschlag trägt das Schwarz, der jetzige Stand tritt zurück. Preise in der Display-Schrift rechts über jeder Spur. */
+.chain { display: grid; gap: 4px; padding: 14px 16px 10px; }
+.chain-cap { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; color: var(--ink-2); font-size: 15px; line-height: 1.3; }
+.chain-cap > b { font-family: var(--display); font-weight: 900; font-stretch: condensed; font-size: 22px; line-height: 1.1; letter-spacing: .012em; white-space: nowrap; }
+.chain-cap.is-one { margin-top: 12px; color: var(--ink); font-weight: 700; }
+.chain-lane, .chain-axis { display: block; width: 100%; overflow: visible; }
+.chain-tick { stroke: var(--line); stroke-width: 1; }
+.chain-two { fill: var(--mark-mid); }
+.chain-one { fill: var(--black); }
+.chain-gap { stroke: var(--ink-3); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 1 6; }
+.chain-label { fill: var(--ink); font-size: 13px; font-weight: 700; }
+.chain-axis text { fill: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
+.chain-points { border-top: 1px solid var(--line); }
+@media (prefers-reduced-motion: no-preference) {
+  .msg.is-live:not(.is-done) .chain-lane.is-one { animation: route-draw .8s cubic-bezier(.45, 0, .25, 1) backwards; animation-delay: calc(var(--d, 0ms) + .3s); }
+}
 
 .w-policy { border-color: color-mix(in srgb, var(--orange) 36%, var(--surface)); }
 .policy-top { background: var(--orange-soft); padding: 14px 16px; display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 12px; color: var(--orange-ink); font-size: 15px; line-height: 1.45; }
@@ -640,8 +657,9 @@ button { font: inherit; color: inherit; }
 .rc-foot { display: flex; align-items: center; gap: 12px; padding: 12px 16px 14px; border-top: 1px solid var(--line); }
 .rc-print { display: inline-flex; align-items: center; gap: 8px; }
 @container (max-width: 460px) {
-  .stats.rc-keys { grid-auto-flow: row; }
-  .stats.rc-keys div + div { border-left: 0; border-top: 1px solid var(--line); }
+  /* schmal: Kostenstelle und Preis nebeneinander, die lange Reservierungsnummer darunter über die ganze Breite */
+  .stats.rc-keys { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stats.rc-keys div:nth-child(2) { grid-area: 2 / 1 / auto / -1; border-left: 0; border-top: 1px solid var(--line); }
   .rc-trail > div { grid-template-columns: 16px minmax(0, 1fr); }
   .rc-trail dd { grid-column: 2; }
 }
@@ -1145,7 +1163,7 @@ button { font: inherit; color: inherit; }
 
 /* ---------- Bewegung: Ergänzungen ---------- */
 /* Leitlinie: jede Bewegung erklärt eine Veränderung oder bestätigt eine Handlung. Kurz (150 bis 450 ms), klein, ohne Überschwingen.
-   Gemessen und ausgelöst wird in app.js (Objekt fx): Zählwerk (roll), Gleiten (glide), Flug der Blase (fly), Auswahl der Schiene (select), Überblenden (swap). */
+   Gemessen und ausgelöst wird in app.js (Objekt fx): Zählwerk (roll), Gleiten (glide), Flug der Blase (fly), Überblenden (swap). */
 
 /* Zählwerk: nur geänderte Ziffern bewegen sich. Die neue Ziffer (.rd-n) steht im Fluss und hält die Breite (Tabellenziffern), die alte liegt als ::after darüber.
    --ry: 1 rollt nach oben (mehr), -1 nach unten (weniger). --rd staffelt von der letzten Stelle her. */
@@ -1155,24 +1173,16 @@ button { font: inherit; color: inherit; }
 @keyframes rd-in { from { opacity: 0; transform: translateY(calc(var(--ry, 1) * min(.36em, 12px))); filter: blur(2px); } }
 @keyframes rd-out { to { opacity: 0; transform: translateY(calc(var(--ry, 1) * -1 * min(.36em, 12px))); filter: blur(2px); } }
 
-/* Schiene: die weiße Auswahl ist eine Fläche (::before der Liste), die zur gewählten Fahrt gleitet, statt zu springen. Lage und Höhe setzt fx.select.
-   Die Höhe geht als Transition mit (wie die Breite des Schiebers im Rollenumschalter), weil die Karten verschieden hoch sind. */
-@media (min-width: 961px) {
-  .rail-list { position: relative; --sel-y: 0px; --sel-h: 0px; }
-  .rail-list::before { content: ""; position: absolute; left: 10px; right: 10px; top: 0; height: var(--sel-h); border-radius: var(--radius); background: var(--surface); box-shadow: 0 10px 28px rgb(0 0 0 / .4); transform: translateY(var(--sel-y)); opacity: 0; pointer-events: none; }
-  .rail-list.has-sel::before { opacity: 1; }
-  .rail-list.sel-live::before { transition: transform .42s var(--spring), height .42s var(--spring); }
-  .rail-list.has-sel .case[aria-current="true"], .rail-list.has-sel .case[aria-current="true"]:hover { background: transparent; box-shadow: none; }
-  .rail-list.is-boot::before { animation: fade .4s ease-out backwards; }
-}
+/* Schiene. Die Auswahl blendet zwischen den Kacheln um (Transition an .case). Eine gleitende weiße Fläche war gebaut, passt aber nicht
+   zu getrennten Kacheln: sie liefe über fremde Karten hinweg. */
 /* Erstes Erscheinen: die Fahrten steigen einmal gestaffelt ein (.is-boot, nur beim ersten Zeichnen). Danach bewegt sich nur, was sich ändert:
    eine neue Fahrt steigt ein, ein neuer Status rückt ein, "Reserviert" setzt seinen Haken, eine neue Meldung tönt die Zeile einmal. */
 .rail-list.is-boot .case { animation: rise .42s var(--out) backwards; animation-delay: calc(var(--n, 0) * 34ms); }
-.rail-list .case:nth-child(2) { --n: 1; }
-.rail-list .case:nth-child(3) { --n: 2; }
-.rail-list .case:nth-child(4) { --n: 3; }
-.rail-list .case:nth-child(5) { --n: 4; }
-.rail-list .case:nth-child(n + 6) { --n: 5; }
+.rail-list > :nth-child(2) { --n: 1; }
+.rail-list > :nth-child(3) { --n: 2; }
+.rail-list > :nth-child(4) { --n: 3; }
+.rail-list > :nth-child(5) { --n: 4; }
+.rail-list > :nth-child(n + 6) { --n: 5; }
 .case.is-new { animation: rise .42s var(--out) backwards; }
 .case-line > .is-shift { animation: step-in .36s var(--spring) backwards; }
 .case-line > .tag-done.is-shift svg { animation: pop .5s var(--out) .08s backwards; }

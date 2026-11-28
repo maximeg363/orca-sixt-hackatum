@@ -218,17 +218,6 @@ const fx = {
     [t.ready, t.finished, t.updateCallbackDone].forEach((p) => p.catch(() => {}));
   },
 
-  // Die weiße Auswahl in der Schiene gleitet zur gewählten Fahrt, statt zu springen: Lage und Höhe als CSS-Variablen,
-  // die Bewegung selbst ist eine Transition und damit jederzeit umlenkbar (wie der Schieber im Rollenumschalter).
-  select(list) {
-    const cur = list.querySelector('.case[aria-current="true"]');
-    if (cur && !cur.offsetHeight) return; // Ansicht ist gerade ausgeblendet
-    list.classList.toggle('has-sel', !!cur);
-    if (!cur) return void list.classList.remove('sel-live');
-    list.style.setProperty('--sel-y', `${cur.offsetTop}px`);
-    list.style.setProperty('--sel-h', `${cur.offsetHeight}px`);
-    if (!list.classList.contains('sel-live')) requestAnimationFrame(() => requestAnimationFrame(() => list.classList.add('sel-live')));
-  },
   // Schiene vor dem Neuzeichnen: wo jede Fahrt steht, welchen Preis und welchen Status sie zeigt.
   railBefore(list) {
     const rows = new Map([...list.querySelectorAll('button.case')].map((n) => [n.dataset.id, {
@@ -258,7 +247,6 @@ const fx = {
     });
   },
 };
-new ResizeObserver(() => fx.select($('list'))).observe($('list')); // Fensterbreite ändert die Zeilenhöhen: die Auswahl sitzt wieder
 
 // ---------- Schiene: Fahrten ----------
 
@@ -328,7 +316,6 @@ function renderRail() {
       cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
   }
-  fx.select(list);
   const pending = state.cases.filter((c) => c.status === 'pending').length;
   fx.badge(pending);
 }
@@ -413,18 +400,19 @@ function kmCheck(w) {
     </div>`;
 }
 
-// Kartenbühne im Chat: dunkle OpenStreetMap-Kacheln (über /api/tile, gecacht), darauf die Route in Orange, ohne Kartenbibliothek.
+// Kartenbühne im Chat: dunkle Kacheln ohne Ortsnamen (über /api/tile, gecacht), darauf die Route in Orange, ohne Kartenbibliothek.
+// Norden ist immer oben. Die Pillen stehen immer über oder unter ihrem Marker.
 // Zwei Ebenen: Kacheln und Route skalieren mit der Breite (viewBox). Marker und Pillen sitzen in Prozent darüber
 // und bleiben bei jeder Breite gleich groß (13px Schrift auch auf dem Beamer). Darunter die Kennzahlen in der Display-Schrift.
 // m = { line: [[lat, lon], ...], real, points: [{ kind, label, lat, lon, time }], legs: [{ line, real }], stops: [{ lat, lon, near, near_km, km, at }] }
 // o = { label (Text für Screenreader), figs: [[Beschriftung, Wert als HTML]], head (HTML über der Karte) }
 const MAP = {
   w: 640, h: 320, side: 36, edge: 26, tag: 78, // Rand seitlich, Rand oben und unten ohne Pille, Platz für eine Pille über oder unter einem Marker
-  // Ton der Kacheln: invertiert und entsättigt, dann über eine Kurve stark gedämpft. Land fast schwarz, Wald und Straßen als feine Struktur,
-  // die Ortsnamen der Kacheln (das Hellste im Bild) nur knapp darüber, mit leicht kühlem Stich. Steht in jeder Karte, gleiche Kennung, gleicher Inhalt.
+  // Ton der Kacheln (dunkle Grundkarte ohne Ortsnamen): entsättigt, dann über eine Kurve in den Ton der Bühne gelegt.
+  // Land dunkelgrau, Gewässer dunkler, Orte und Straßen als feine hellere Struktur, mit leicht kühlem Stich. Steht in jeder Karte, gleiche Kennung, gleicher Inhalt.
   tone: `<defs><filter id="map-tone" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
-    <feColorMatrix type="matrix" values="-.2126 -.7152 -.0722 0 1  -.2126 -.7152 -.0722 0 1  -.2126 -.7152 -.0722 0 1  0 0 0 1 0"/>
-    <feComponentTransfer><feFuncR type="table" tableValues=".064 .13 .174 .2 .22 .236"/><feFuncG type="table" tableValues=".068 .138 .184 .211 .232 .248"/><feFuncB type="table" tableValues=".078 .154 .204 .234 .256 .274"/></feComponentTransfer>
+    <feColorMatrix type="matrix" values=".2126 .7152 .0722 0 0  .2126 .7152 .0722 0 0  .2126 .7152 .0722 0 0  0 0 0 1 0"/>
+    <feComponentTransfer><feFuncR type="table" tableValues=".048 .1 .298 .403 .48 .528"/><feFuncG type="table" tableValues=".05 .105 .31 .42 .5 .55"/><feFuncB type="table" tableValues=".056 .118 .338 .455 .54 .59"/></feComponentTransfer>
   </filter></defs>`,
 };
 const mapDur = (min) => `${min >= 60 ? `${Math.floor(min / 60)}<small>h</small>` : ''}${min >= 60 ? String(min % 60).padStart(2, '0') : min % 60}<small>min</small>`;
@@ -513,26 +501,20 @@ function mapSvg(m, o = {}) {
   let tiles = '';
   for (let tx = Math.max(0, Math.floor(ox / ts)); tx <= Math.min(2 ** z - 1, Math.floor((ox + Wd) / ts)); tx += 1) {
     for (let ty = Math.max(0, Math.floor(oy / ts)); ty <= Math.min(2 ** z - 1, Math.floor((oy + Hd) / ts)); ty += 1) {
-      tiles += `<image href="/api/tile/${z}/${tx}/${ty}.png" x="${(tx * ts - ox).toFixed(2)}" y="${(ty * ts - oy).toFixed(2)}" width="${(ts + 0.4).toFixed(2)}" height="${(ts + 0.4).toFixed(2)}"/>`;
+      tiles += `<image href="/api/tile/${z}/${tx}/${ty}.png?k=grau" x="${(tx * ts - ox).toFixed(2)}" y="${(ty * ts - oy).toFixed(2)}" width="${(ts + 0.4).toFixed(2)}" height="${(ts + 0.4).toFixed(2)}"/>`;
     }
   }
   const dOf = (line) => line.map((p, i) => `${i ? 'L' : 'M'}${X(p[1]).toFixed(1)} ${Y(p[0]).toFixed(1)}`).join('');
   const d = dOf(main);
   const line = (cls) => `<path class="map-line ${cls}" d="${d}" pathLength="1"/>`;
   const more = legs.map((g, i) => `<path class="map-leg${i === legs.length - 1 ? ' is-back' : ''}" d="${dOf(g.line)}"/>`).join('');
-  // Das kleine Auto fährt die Fahrt in Dauerschleife ab (Wunsch des Nutzers): hin und auf demselben Weg zurück, bei mehreren Zielen die Runde.
-  // Seine Spur ist die Route, ausgedünnt (ein Punkt je 7 Einheiten) und geglättet, damit es ruhig fährt und sich nicht an jeder Ecke ruckartig dreht.
-  // orca-map setzt die Spur als offset-path, die Fahrtrichtung dreht das Auto von selbst. In Ruhe steht es am Start.
-  const way = (legs.length ? [...main, ...legs.flatMap((g) => g.line)] : [...main, ...[...main].reverse()]).map((p) => [X(p[1]), Y(p[0])]);
-  const lane = way.reduce((keep, p, i, list) => {
-    const last = keep[keep.length - 1];
-    if (!last || i === list.length - 1 || Math.hypot(p[0] - last[0], p[1] - last[1]) >= 7) keep.push(p);
-    return keep;
-  }, []);
-  const at = (p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`;
-  const dLane = lane.length < 3 ? `M${lane.map(at).join('L')}`
-    : `M${at(lane[0])}${lane.slice(1, -1).map((p, i) => `Q${at(p)} ${at([(p[0] + lane[i + 2][0]) / 2, (p[1] + lane[i + 2][1]) / 2])}`).join('')}L${at(lane[lane.length - 1])}`;
-  const car = `<g class="map-car" data-lane="${dLane}"><g class="map-car-body"><rect x="-11.500" y="-6" width="23" height="12" rx="4.600"/><path d="M2-4.200h3.800q1.700 4.200 0 8.400H2Z"/><path d="M-7.400-3.900h2.500v7.800h-2.500q-.9-3.900 0-7.800Z"/></g></g>`;
+  // Der weiße Punkt fährt die Fahrt in Dauerschleife ab (Wunsch des Nutzers): hin und auf demselben Weg zurück, bei mehreren Zielen die Runde.
+  // Er ist ein Strich der Länge null mit runden Enden auf einer Kopie der Route, darunter zwei weiche orange Höfe. Eigene Ebene,
+  // damit beim Fahren nur der Punkt neu gezeichnet wird. In Ruhe steht er kurz hinter dem Start. Ohne echte Route gibt es ihn nicht.
+  const dRun = dOf(legs.length ? [...main, ...legs.flatMap((g) => g.line)] : [...main, ...[...main].reverse()]);
+  const dot = m.real ? ['is-halo is-wide', 'is-halo', ''].map((cls) => `<path class="map-run ${cls}" d="${dRun}" pathLength="1"/>`).join('') : '';
+  // Wenige eigene Ortsnamen statt der vielen aus den Kacheln: orca-map zeigt davon höchstens fünf, und nur, wo sie frei stehen.
+  const places = (m.places || []).map((p) => `<text class="map-place" x="${((X(p.lon) / Wd) * 100).toFixed(2)}%" y="${((Y(p.lat) / Hd) * 100).toFixed(2)}%" data-x="${X(p.lon).toFixed(1)}" data-y="${Y(p.lat).toFixed(1)}" text-anchor="middle" dominant-baseline="central" visibility="hidden">${esc(p.name)}</text>`).join('');
 
   // Marker: Start (Haus), Termine (Nadel), Ladestopps (Blitz). Dieselben Zeichen wie in der Zeitleiste darunter.
   const marks = [
@@ -562,8 +544,9 @@ function mapSvg(m, o = {}) {
   return `<orca-map class="w-map${m.real ? '' : ' is-guess'}${legs.length ? ' is-loop' : ''}">${o.head || ''}
     <div class="map-view" role="img" aria-label="${esc(o.label || `Karte der Strecke ${m.points.map((p) => p.label).join(' nach ')}`)}">
       <svg class="map-tiles" ${geo}>${MAP.tone}<g filter="url(#map-tone)">${tiles}</g></svg>
-      <svg class="map-geo" ${geo}>${more}${line('is-shadow')}${line('is-glow')}${line('is-ink')}${car}</svg>
-      <svg class="map-marks" aria-hidden="true">${pins}</svg>
+      <svg class="map-geo" ${geo}>${more}${line('is-shadow')}${line('is-glow')}${line('is-ink')}</svg>
+      <svg class="map-live" ${geo}>${dot}</svg>
+      <svg class="map-marks" aria-hidden="true">${places}${pins}</svg>
     </div>${figs ? `<dl class="map-hud">${figs}</dl>` : ''}</orca-map>`;
 }
 
@@ -602,16 +585,11 @@ if (!customElements.get('orca-map')) {
         if (view && 'ResizeObserver' in window) new ResizeObserver(() => this.layout(view.clientWidth)).observe(view);
         // Kachel lädt nicht (kein Netz): weg damit, dann bleibt das ruhige Raster als Grund statt eines Platzhalters
         this.addEventListener('error', (e) => { if (e.target.localName === 'image') e.target.remove(); }, true);
-        // Auto auf seine Spur setzen. Tempo gleichmäßig: rund 44 Karteneinheiten je Sekunde, eine Runde dauert 9 bis 32 Sekunden.
-        const car = this.querySelector('.map-car');
-        if (car && window.CSS?.supports?.('offset-path', 'path("M0 0L1 1")')) {
-          const ruler = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-          ruler.setAttribute('d', car.dataset.lane);
-          const length = ruler.getTotalLength() || 1;
-          car.style.offsetPath = `path("${car.dataset.lane}")`;
-          this.style.setProperty('--lap', `${Math.min(32, Math.max(9, length / 44)).toFixed(1)}s`);
-          this.style.setProperty('--rest', `${Math.min(20, (2400 / length)).toFixed(2)}%`);
-          this.classList.add('has-car');
+        // Tempo des Punkts gleichmäßig: rund 80 Karteneinheiten je Sekunde, eine Runde dauert 7 bis 22 Sekunden. In Ruhe steht er kurz hinter dem Start.
+        const length = this.querySelector('.map-run')?.getTotalLength();
+        if (length) {
+          this.style.setProperty('--lap', `${Math.min(22, Math.max(7, length / 80)).toFixed(1)}s`);
+          this.style.setProperty('--rest', Math.min(0.2, 22 / length).toFixed(4));
         }
         const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
         if (!still) this.classList.add('is-wait');
@@ -761,6 +739,45 @@ const W = {
       <dl class="stats is-fit">${cell('Pro Tag', eur.format(w.price_day))}${w.limit ? cell('Firmenlimit', eur.format(w.limit)) : ''}${w.extra ? cell('Mehrkosten', `+${eur.format(w.extra)}`, 'is-over') : ''}</dl>
       ${w.extra ? `<p class="brief-alt">Mehrkosten gegenüber ${esc(w.alternative)}, dem passenden Auto im Budget.</p>` : ''}
       ${why}
+    </div>`;
+  },
+  // Durchmieten statt Doppelmiete: oben die zwei Mieten mit der Lücke an der Station, darunter die eine durchgehende Miete,
+  // beide auf derselben Zeitachse. Preise sind echte SIXT-Preise (w.two, w.one.price), Positionen in Prozent des Zeitraums.
+  chain: (w) => {
+    const t0 = date(w.one.pickup).getTime();
+    const span = Math.max(date(w.one.return).getTime() - t0, 1);
+    const at = (s) => Math.min(100, Math.max(0, ((date(s).getTime() - t0) / span) * 100));
+    const bar = (cls, from, to, y) => `<rect class="${cls}" x="${at(from).toFixed(2)}%" y="${y}" width="${Math.max(at(to) - at(from), 1.5).toFixed(2)}%" height="16" rx="8"/>`;
+    const short = (s) => (String(s).length > 34 ? `${String(s).slice(0, 33).trimEnd()}…` : String(s));
+    const dayLabel = (d) => `${fmtDow.format(d).replace('.', '')} ${d.getDate()}.`;
+    const days = (n) => (n === 1 ? '1 Tag' : `${n} Tage`);
+    const mids = [];
+    for (let d = new Date(new Date(t0).setHours(24, 0, 0, 0)); d.getTime() < t0 + span; d = new Date(d.getTime() + 864e5)) mids.push(d);
+    const ticks = (y1, y2) => mids.map((d) => `<line class="chain-tick" x1="${at(d.toISOString()).toFixed(2)}%" x2="${at(d.toISOString()).toFixed(2)}%" y1="${y1}" y2="${y2}"/>`).join('');
+    const step = Math.ceil((mids.length + 1) / 6);
+    const axis = [new Date(t0), ...mids].map((d, i) => {
+      const x = i ? at(d.toISOString()) : 0;
+      const next = i < mids.length ? at(mids[i].toISOString()) : 100;
+      return i % step === 0 && next - x >= 9 ? `<text x="${x.toFixed(2)}%" y="14" dx="${i ? 6 : 0}">${esc(dayLabel(d))}</text>` : '';
+    }).join('');
+    const gapFrom = at(w.first.return);
+    const gapTo = at(w.second.pickup);
+    const gap = gapTo - gapFrom > 1.5 ? `<line class="chain-gap" x1="${(gapFrom + 0.9).toFixed(2)}%" x2="${(gapTo - 0.9).toFixed(2)}%" y1="52" y2="52"/>` : '';
+    const label = `Zeitleiste von ${when(w.one.pickup)} bis ${when(w.one.return)}. Zwei Mieten: ${w.first.title} bis ${when(w.first.return)}, dann ${w.second.title} ab ${when(w.second.pickup)}, zusammen ${eur.format(w.two)}. Eine durchgehende Miete: ${eur.format(w.one.price)}.`;
+    return `<div class="widget" role="group" aria-label="Durchmieten statt zwei Mieten">
+      <div class="verdict">${esc(w.verdict)}</div>
+      <div class="chain" role="img" aria-label="${esc(label)}">
+        <div class="chain-cap"><span>Zwei Mieten, wie jetzt geplant</span><b class="num">${eur.format(w.two)}</b></div>
+        <svg class="chain-lane" height="64" aria-hidden="true">${ticks(40, 64)}
+          <text class="chain-label" x="${at(w.first.pickup).toFixed(2)}%" y="13">${esc(short(w.first.title))}</text>
+          <text class="chain-label" x="${at(w.second.return).toFixed(2)}%" y="33" text-anchor="end">${esc(short(w.second.title))}</text>
+          ${bar('chain-two', w.first.pickup, w.first.return, 44)}${gap}${bar('chain-two', w.second.pickup, w.second.return, 44)}</svg>
+        <div class="chain-cap is-one"><span>Eine Miete, durchgehend</span><b class="num">${eur.format(w.one.price)}</b></div>
+        <svg class="chain-lane is-one" height="24" aria-hidden="true">${ticks(0, 24)}${bar('chain-one', w.one.pickup, w.one.return, 4)}</svg>
+        <svg class="chain-axis" height="20" aria-hidden="true">${axis}</svg>
+      </div>
+      <ul class="rule-list chain-points">${(w.points || []).map((p) => `<li>${I.check(16)}<span>${esc(p)}</span></li>`).join('')}</ul>
+      <p class="w-note">Echte Preise von SIXT für den Mietpreis, ohne Schutz und Extras: ${esc(w.first.car)} für ${days(w.first.days)} plus ${esc(w.second.car)} für ${days(w.second.days)} gegen ${esc(w.one.car)} für ${days(w.one.days)}.</p>
     </div>`;
   },
   rules: (w) => `<div class="widget" role="group" aria-label="Firmenregeln"><div class="w-head"><span class="w-title">${esc(w.company)}</span><span class="w-meta">Firmenregeln</span></div><ul class="rule-list">${w.rules.map((r) => `<li>${I.check(16)}<span>${esc(r)}</span></li>`).join('')}</ul></div>`,

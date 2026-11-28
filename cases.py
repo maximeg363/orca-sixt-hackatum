@@ -179,6 +179,24 @@ def _measure(c: dict, st: dict):
         c["route"] = {"line": [list(a), list(b)], "real": False, "from": list(a), "to": list(b)}
 
 
+def _map_places(lines: list, marks: list) -> list[dict]:
+    """Wenige größere Orte entlang der Strecke für die Karte im Chat (die Kacheln haben keine Ortsnamen).
+    Nimmt Orte aus PLACES nahe der Linie, die nächsten zuerst, ohne die Orte, an denen schon ein Marker steht."""
+    pts = [p for line in lines for p in line[::max(1, len(line) // 60)]]
+    if not pts:
+        return []
+    length = sum(_km(p, q) for line in lines for p, q in zip(line, line[1:])) / 1.25
+    reach = min(90, max(30, length * 0.45))
+    out = []
+    for name, pos in PLACES.items():
+        if any(_km(pos, mk) / 1.25 < 6 for mk in marks):
+            continue
+        d = min(_km(pos, p) for p in pts) / 1.25
+        if d <= reach:
+            out.append((d, {"name": name.title(), "lat": pos[0], "lon": pos[1]}))
+    return [p for _, p in sorted(out, key=lambda t: t[0])[:8]]
+
+
 def _city(text: str, skip: str = "") -> str | None:
     """Erster bekannter Ort im Text (Schlüssel aus demo/chat.json)."""
     t = (text or "").lower()
@@ -439,6 +457,7 @@ def ev_plan(title: str, a, b, from_label: str, to_label: str) -> dict:
     return {"type": "ev", "from": from_label, "to": to_label, "car": title, "distance_km": round(dist / 10) * 10, "range_km": rng,
             "leg_km": round(leg / 10) * 10, "stops": stops, "drive_min": round(drive + n * 25), "verdict": verdict,
             "map": {"line": line, "real": bool(r), "km": round(dist), "minutes": round(drive + n * 25), "stops": stops,
+                    "places": _map_places([line], [tuple(a), tuple(b)]),
                     "points": [{"kind": "pickup", "label": from_label, "lat": a[0], "lon": a[1]},
                                {"kind": "meeting", "label": to_label, "lat": b[0], "lon": b[1]}]}}
 
@@ -822,7 +841,8 @@ def _trip_widget(c: dict) -> dict:
                  "minutes": round(r["min"]) if r else None} for p, q in legs for r in [road(p, q)]]
         out["map"] = {"line": rt["line"], "real": rt["real"], "km": round(km) if km else None,
                       "minutes": int(c["drive_min"]) if c.get("drive_min") else None, "points": points, "legs": legs,
-                      "total_km": round(km) + sum(g["km"] for g in legs) if legs else round(km) * 2 if km else None}
+                      "total_km": round(km) + sum(g["km"] for g in legs) if legs else round(km) * 2 if km else None,
+                      "places": _map_places([rt["line"], *[g["line"] for g in legs]], [(p["lat"], p["lon"]) for p in points])}
     return out
 
 
@@ -1211,8 +1231,8 @@ def _chain_widget(a: dict, z: dict, one: dict) -> dict:
     late = _chain_late(z)
     points = [f"Eine Übergabe weniger: die Rückgabe {_when(ba['return'])} und die Abholung {_when(bz['pickup'])} entfallen."]
     if late:
-        points.append(f"Getrennt gebucht wärst du erst gegen {late[0]:%H:%M} bei {z['event']['title']}, weil die Station "
-                      f"{'um ' + late[1] + ' öffnet' if late[1] else 'so früh zu hat'}. So steht das Auto schon bei dir und du fährst rechtzeitig los.")
+        points.append(f"Du bist pünktlich: getrennt gebucht wärst du erst gegen {late[0]:%H:%M} bei {z['event']['title']}, "
+                      f"{'die Station öffnet erst um ' + late[1] if late[1] else 'die Station hat so früh zu'}. So steht das Auto schon bei dir.")
     else:
         points.append(f"Das Auto steht {'morgens ' if _dt(bz['pickup']).hour < 11 else ''}schon bei dir, du fährst zu {z['event']['title']} los, wann du willst.")
     verdict = (f"Eine Miete statt zwei: {eur(saving)} günstiger" if saving >= 0.5 else
@@ -1249,10 +1269,10 @@ def _chain_offer(a: dict, z: dict):
                 w = _chain_widget(a, z, one)
                 a["chain"] = {"with": z["id"], "title": z["event"]["title"], "state": "open", "one": one["price_total"], "two": w["two"]}
                 late = _chain_late(z)
-                text = (f"Mir ist etwas aufgefallen: Für **{a['event']['title']}** gibst du das Auto {_when(ba['return'])} an der Station {ba['station']['title']} zurück, "
-                        f"und für **{z['event']['title']}** holst du {_when(bz['pickup'])} an derselben Station wieder eins ab. Das kann eine Miete sein: "
-                        f"**{one['title']}** durchgehend für {eur(one['price_total'])} statt {eur(w['two'])} für zwei Mieten."
-                        + (f" Und du wärst pünktlich: getrennt gebucht kämst du erst gegen {late[0]:%H:%M} an." if late else "")
+                text = (f"Mir ist etwas aufgefallen: Du gibst das Auto {_when(ba['return'])} an der Station {ba['station']['title']} zurück "
+                        f"und holst dort {_when(bz['pickup'])} für **{z['event']['title']}** wieder eins ab. Als eine Miete kostet der "
+                        f"**{one['title']}** {eur(one['price_total'])} statt {eur(w['two'])}"
+                        + (f", und du kommst pünktlich statt erst gegen {late[0]:%H:%M} an." if late else ".")
                         + " Soll ich durchmieten?")
                 a["messages"].append(_msg("agent", text, [w], _chain_chips()))
                 a["alert"] = True
@@ -1754,6 +1774,7 @@ def _reply(c: dict, before: dict, text: str, widgets: list, chips: list | None =
     after = _snap(b)
     b["changed"] = [k for k in after if after[k] != before[k]]
     real = [k for k in b["changed"] if k != "note"]
+    swap = c.pop("_counter", None)  # Schalter-Check: Tausch am Schalter mit eigenem Text für den Chef
     if real and c["status"] == "declined":
         c["status"] = "open"
     elif real and c["status"] in ("pending", "approved") and not c.pop("_keep_approval", False):  # eine freigegebene Buchung darf sich nicht still ändern
@@ -1765,9 +1786,9 @@ def _reply(c: dict, before: dict, text: str, widgets: list, chips: list | None =
                     "station": f"Station {b['station']['title']}", "return_station": f"Rückgabe an der Station {_rst(b)['title']}",
                     "mileage": f"Kilometer {(b.get('mileage_info') or {}).get('title')}",
                     "extras": "Extras geändert", "protection": f"Schutz {b['protection_info']['title']}"}
-            parts = [what[k] for k in real if k in what] or ["Buchung angepasst"]
+            parts = [swap] if swap else [what[k] for k in real if k in what] or ["Buchung angepasst"]
             c.setdefault("adjustments", []).append({"at": time.time(), "text": ", ".join(parts), "delta": delta})
-            old = a.get("reservation") if a.get("real") else None
+            old = a.get("reservation") if a.get("real") and not swap else None  # am Schalter tauscht SIXT das Auto selbst: die Reservierung bleibt, Orca bucht nicht neu
             a["total"] = b["price_total"]
             if old:  # echte Reservierung: neu anlegen, die alte stornieren (der MCP kann keine Buchung ändern)
                 try:
@@ -3406,7 +3427,7 @@ def _close_questions(c: dict):
     info = c.setdefault("trip_info", {})
     info.setdefault("passengers", 1)
     info.setdefault("project", None)
-    c["questions"] = [q for q in c.get("questions") or [] if q["key"] not in ("passengers", "project")]
+    c["questions"] = []  # eine abgeschlossene Fahrt hat keine offene Frage mehr
 
 
 def _said_returned(c: dict, text: str) -> tuple[str, list] | None:
