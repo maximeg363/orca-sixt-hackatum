@@ -61,8 +61,9 @@ def _trip_answer(c: dict, key: str, value: str, bulky: bool = False) -> tuple[st
     seats, bags = (5 if n >= 4 else n), (4 if bulky else 3 if info["bags"] else 0)
     need = _need(c)  # gemerkte Vorlieben zählen mit (Automatik, Koffer, Sitze)
     seats, bags = max(seats, need["seats"]), max(bags, need["bags"])
+    gear = _wants(c)  # Getriebe: Gewohnheit oder ausdrücklicher Wunsch für diese Fahrt
     o = b["offer"]
-    fits = lambda x: (x["passengers"] or 0) >= seats and (x["bags"] or 0) >= bags and (x["automatic"] or not need["automatic"])  # noqa: E731
+    fits = lambda x: (x["passengers"] or 0) >= seats and (x["bags"] or 0) >= bags and _gear_ok(x, gear)  # noqa: E731
     if o and fits(o):
         _finish(c)
         return f"Fits, the **{o['title']}** has {o['passengers']} seats and {o['bags']} bags, that's enough.", []
@@ -86,4 +87,4 @@ from .offers import _safe, offers_for  # noqa: E402
 from .build import _choose  # noqa: E402
 from .finish import _finish, _snap  # noqa: E402
 from .tools import tool_note  # noqa: E402
-from .prefs import _need  # noqa: E402
+from .prefs import _gear_ok, _need, _wants  # noqa: E402

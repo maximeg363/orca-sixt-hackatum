@@ -98,15 +98,20 @@ def tool_select(c: dict, offer_id: str) -> tuple[str, list]:
     o = next((x for x in pool if x["id"] == offer_id), None)
     if not o:
         return "This offer is no longer available. Here are the current ones.", [_offers_widget(c, offers_for(b), "Current offers")]
+    old = b["offer"] or {}
     b["offer"] = o
     _finish(c)
     ev_text, ev_w = _ev_switch(c)
+    # eindeutig für das Modell und die Vorlage: was vorher drin war und was jetzt gilt (sonst liest es den neuen Stand als "war schon so")
+    gear = lambda x: (x.get("transmission") or "").lower()  # noqa: E731
+    was = (f"Switched from the {old['title']}{f' ({gear(old)})' if gear(old) else ''} to " if old.get("id") and old.get("id") != o["id"] else "")
+    head = f"{was}**{o['title']}**{f' ({gear(o)})' if was and gear(o) else ''}"
     if o["compliant"]:
-        return f"**{o['title']}** is in, {eur(b['price_total'])} in total. Within the company budget.{ev_text}", ev_w
+        return f"{head}, {eur(b['price_total'])} in total. Within the company budget.{ev_text}", ev_w
     alt = _safe(lambda: _alt_in_budget(c))
     w = {"type": "policy", "offer": o, "reason": o["reason"], "rule": G["text"], "alternative": alt,
          "saving": round(o["price_total"] - alt["price_total"], 2) if alt else None, "approver": EMP["approver"]}
-    return (f"**{o['title']}** is in, but {o['reason'][:1].lower() + o['reason'][1:]}.{ev_text} You can still book it, "
+    return (f"{head} is in, but {o['reason'][:1].lower() + o['reason'][1:]}.{ev_text} You can still book it, "
             f"then {EMP['approver']} decides. Tap a reason below or write me your own."), ev_w + [w, _brief_widget(c)]
 
 

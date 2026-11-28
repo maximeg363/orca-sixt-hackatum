@@ -90,6 +90,8 @@ def _system(c: dict) -> str:
         "Only quick_replies and ask_open_question are called in the same turn as your text. Never talk about widgets, tools or systems, just say 'here' or 'below'. "
         "When you show cars, recommend exactly one of them with a reason instead of just listing them, namely the first one in the result. "
         "For relative wishes ('bigger', 'more space', 'sportier', 'more comfortable') always call find_cars with need instead of guessing seats or classes yourself. "
+        "A gearbox wish ('manual instead of automatic', 'Schaltwagen') changes only the car: find_cars with automatic and select=true, nothing else. "
+        "Never change station, times or other things she didn't ask for. "
         "The same for a type wish with a purpose ('a van', 'a Transporter for the equipment', 'something for seven people'): pass group and the wish as need, so the roomiest fitting car comes first, not the cheapest. "
         "SIXT's VAN group means people carriers (Touran, Caddy, Rifter, V-Class), there are no cargo vans like a VW Transporter or Sprinter: if she asks for one, say so honestly and offer the roomiest van. "
         "Only name cars and prices that appear word for word in the result of find_cars in this turn, never any from memory or from earlier turns. "
@@ -290,6 +292,8 @@ def _run_tool(c: dict, name: str, a: dict) -> tuple[str, list]:
             found = [o for o in found if o["compliant"]] or found
         if isinstance(a.get("automatic"), bool):  # Getriebe ist ein hartes Feld von SIXT: kein stiller Rückfall auf Schaltwagen
             found = [o for o in found if o["automatic"] == a["automatic"]]
+            if found and a.get("select"):  # gilt ab jetzt für diese Fahrt: neue Zeiten oder Station wählen wieder dieses Getriebe (_wants, _choose)
+                c.setdefault("trip_info", {})["gearbox"] = "automatic" if a["automatic"] else "manual"
             if not found:
                 return f"No {'automatic' if a['automatic'] else 'manual'} car at this station in this period.", []
         need = str(a.get("need") or "").strip()
@@ -304,7 +308,15 @@ def _run_tool(c: dict, name: str, a: dict) -> tuple[str, list]:
         if not found:
             return "No suitable car at this station.", []
         if a.get("select"):
-            return tool_select(c, found[0]["id"])
+            pick = found[0]
+            if isinstance(a.get("automatic"), bool) and not need and not a.get("query"):
+                # nur das Getriebe soll anders sein: ein vergleichbares Auto (Sitze, Kofferraum, im Budget), nicht einfach das billigste
+                cur, want = c["booking"].get("offer") or {}, _wants(c)
+                fit = [o for o in found if o["compliant"] and (o["passengers"] or 0) >= max(4, want["seats"])
+                       and (o["bags"] or 0) >= max(want["bags"], min(cur.get("bags") or 0, 3))]
+                if fit:
+                    pick = min(fit, key=lambda o: (abs((o["bags"] or 0) - (cur.get("bags") or 0)) + abs((o["passengers"] or 0) - (cur.get("passengers") or 0)), o["price_total"]))
+            return tool_select(c, pick["id"])
         brief = "; ".join(f"{o['title']} (offer_id {o['id']}, €{o['price_day']}/day, {o['passengers']} seats, {o['bags']} bags, {o['transmission']}, {'electric, ' if o['electric'] else ''}"
                           f"{'within budget' if o['compliant'] else 'not compliant: ' + o['reason']})" for o in found[:6])
         why = c.pop("_need_why", "") if need else ""
@@ -359,5 +371,5 @@ from .returns import tool_return, tool_returns  # noqa: E402
 from .options import tool_ev, tool_extra, tool_extras, tool_mileage, tool_protection, tool_savings, tool_show, tool_stop  # noqa: E402
 from .actions import _act, _reply, _restore, _save  # noqa: E402
 from .booking import TOLERANCE  # noqa: E402
-from .prefs import _prefs_line  # noqa: E402
+from .prefs import _prefs_line, _wants  # noqa: E402
 from .llm import UI_TOOLS  # noqa: E402

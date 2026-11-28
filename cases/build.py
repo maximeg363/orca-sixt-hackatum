@@ -191,7 +191,7 @@ def _choose(offers: list[dict], c: dict) -> dict | None:
     ok = [o for o in ok if _pref_ok(o, need)] or ok
     if (c.get("oneway_km") or 0) * 2 > 250:  # lange Strecke: kein Kleinstwagen, lieber fünf Sitze, Kofferraum und Automatik
         roomy = [o for o in ok if (o["passengers"] or 0) >= 5 and (o["bags"] or 0) >= 3]
-        ok = [o for o in roomy if o["automatic"]] or roomy or ok
+        ok = ([o for o in roomy if o["automatic"]] if not need.get("manual") else []) or roomy or ok  # ausdrücklich Schaltwagen: kein Automatik-Vorrang
     if G.get("allow_electric", True):
         ev = [o for o in ok if o["electric"] and _ev_ok(o, c)]
         if ev:

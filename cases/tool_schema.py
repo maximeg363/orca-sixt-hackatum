@@ -17,6 +17,8 @@ TOOLS = [
          "electric": {"type": "boolean"}, "min_seats": {"type": "integer"}, "min_bags": {"type": "integer", "description": "For lots of luggage or equipment: 4 or more"},
          "budget_only": {"type": "boolean", "description": "Only cars within the company budget"},
          "automatic": {"type": "boolean", "description": "true: only automatic, false: only manual. Hard filter on SIXT data. "
+                       "Any gearbox wish ('manual', 'stick shift', 'Schaltwagen', 'Schaltung', 'no automatic') goes here, never into query. "
+                       "With select=true the code picks a comparable car with that gearbox and keeps it for this trip. "
                        "SIXT says nothing about petrol or diesel, only electric (electric) and hybrid: say so instead of guessing the fuel."},
          "group": {"type": "string", "enum": ["SUV", "STATION_WAGON", "CONVERTIBLE", "COUPE", "VAN", "SEDAN"]},
          "need": {"type": "string", "description": "Relative or soft wish in her words, measured against the car in the booking, e.g. 'bigger than the Peugeot E-208, more space', "

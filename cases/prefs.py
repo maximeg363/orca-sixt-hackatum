@@ -1,5 +1,6 @@
 """Wie immer: Gewohnheiten der Reisenden merken, anwenden, vergessen."""
 
+import re
 import time
 import uuid
 import httpx
@@ -14,7 +15,7 @@ from .tool_schema import TOOLS
 # Firmenregeln gehen immer vor: gewählt wird nur unter Autos, die trips.check besteht. State im Speicher wie die Cases.
 
 PREFS: list[dict] = []
-PREF_KINDS = ("automatic", "min_bags", "min_seats", "no_evening_pickup", "note")
+PREF_KINDS = ("automatic", "manual", "min_bags", "min_seats", "no_evening_pickup", "note")
 
 
 def preferences() -> list[dict]:
@@ -24,10 +25,12 @@ def preferences() -> list[dict]:
 
 def _need(c: dict) -> dict:
     """Was die gemerkten Vorlieben von Auto und Ablauf verlangen. Vorlieben nur für diese Fahrt stehen in c['own_prefs']."""
-    need = {"automatic": False, "bags": 0, "seats": 0, "no_eve": False}
+    need = {"automatic": False, "manual": False, "bags": 0, "seats": 0, "no_eve": False}
     for p in [*PREFS, *(c.get("own_prefs") or [])]:
         if p["kind"] == "automatic":
-            need["automatic"] = True
+            need["automatic"], need["manual"] = True, False
+        elif p["kind"] == "manual":
+            need["automatic"], need["manual"] = False, True
         elif p["kind"] == "min_bags":
             need["bags"] = max(need["bags"], p.get("value") or 0)
         elif p["kind"] == "min_seats":
@@ -37,8 +40,14 @@ def _need(c: dict) -> dict:
     return need
 
 
+def _gear_ok(o: dict, need: dict) -> bool:
+    """Getriebe passt zu Gewohnheit oder Wunsch der Fahrt (need aus _need oder _wants)."""
+    return bool((o.get("automatic") or not need["automatic"]) and not (need.get("manual") and o.get("automatic")))
+
+
 def _pref_ok(o: dict, need: dict) -> bool:
-    return bool((o.get("automatic") or not need["automatic"]) and (o.get("bags") or 0) >= need["bags"] and (o.get("passengers") or 0) >= need["seats"])
+    gear = _gear_ok(o, need)
+    return bool(gear and (o.get("bags") or 0) >= need["bags"] and (o.get("passengers") or 0) >= need["seats"])
 
 
 def _wants(c: dict) -> dict:
@@ -47,6 +56,8 @@ def _wants(c: dict) -> dict:
     n = info.get("passengers") or 0
     need["seats"] = max(need["seats"], 5 if n >= 4 else n)
     need["bags"] = max(need["bags"], 4 if info.get("bulky") else 3 if info.get("bags") else 0)  # Messestand oder Musterkoffer: Kombi
+    if info.get("gearbox"):  # Getriebe für diese Fahrt ausdrücklich gewünscht (find_cars automatic): geht einer gemerkten Gewohnheit vor
+        need["automatic"], need["manual"] = info["gearbox"] == "automatic", info["gearbox"] == "manual"
     return need
 
 
@@ -123,6 +134,8 @@ def tool_remember(c: dict, text: str, kind: str = "note", value=None, why: str =
     if not text:
         return "Please tell me in one sentence what I should remember for all trips.", []
     kind = kind if kind in PREF_KINDS else "note"
+    if kind == "automatic" and re.search(r"manual|stick|schalt", text, re.I):  # Schutz gegen verdrehte Art: "Manual gearbox preferred" darf nie Automatik erzwingen
+        kind = "manual"
     val = None
     if kind in ("min_bags", "min_seats"):
         low = 3 if kind == "min_bags" else 2  # wer sich Gepäck merken lässt, braucht Platz: wie "Mit viel Gepäck" mindestens 3 Koffer
@@ -130,7 +143,9 @@ def tool_remember(c: dict, text: str, kind: str = "note", value=None, why: str =
             val = min(9, max(low, int(value)))
         except (TypeError, ValueError):
             val = 3 if kind == "min_bags" else 5
-    PREFS[:] = [x for x in PREFS if not ((x["kind"] == kind and kind != "note") or x["text"].lower() == text.lower())]  # eine Vorliebe je Art, die neue ersetzt die alte
+    gearbox = ("automatic", "manual")
+    PREFS[:] = [x for x in PREFS if not ((x["kind"] == kind and kind != "note") or x["text"].lower() == text.lower()
+                                         or (kind in gearbox and x["kind"] in gearbox))]  # eine Vorliebe je Art (Getriebe ist eine Art), die neue ersetzt die alte
     why = " ".join(str(why or "").split()).strip(" .")[:80]
     p = {"id": uuid.uuid4().hex[:8], "text": text, "kind": kind, "value": val, "why": why,
          "from": c["event"]["title"], "case": c["id"], "at": time.time()}
@@ -168,7 +183,7 @@ def tool_remember(c: dict, text: str, kind: str = "note", value=None, why: str =
         parts.append("I won't change anything on this trip, it's already booked.")
     elif b.get("offer") and not _pref_ok(b["offer"], _need(c)):
         parts.append("For this trip I can't find a car for that within the company rules, the suggestion stays.")
-    elif b.get("offer") and kind in ("automatic", "min_bags", "min_seats"):
+    elif b.get("offer") and kind in ("automatic", "manual", "min_bags", "min_seats"):
         parts.append(f"The {b['offer']['title']} on this trip already fits, nothing changes here.")
     if moved:
         parts.append(f"I've also adjusted {'one more trip' if len(moved) == 1 else f'{len(moved)} more trips'} right away.")
@@ -215,11 +230,11 @@ def _act_pref_once(c: dict, action: dict) -> tuple[str, list]:
 TOOLS.append(
     {"name": "remember", "description": "Remember a habit of the traveller for ALL her trips, so she never has to say it again. Use it right away and without asking "
      "when she says something that generally applies to her ('I only drive automatic', 'we always bring the trade fair case', 'the evening before doesn't work, I have a child in the evenings'). "
-     "Not for one-off wishes for this one trip. The code then adjusts the suggestions of all open trips, company rules come first: "
+     "Not for one-off wishes for this one trip: 'a manual please' or 'Schaltwagen bitte' without 'always' is a wish for this trip (find_cars), not a habit. The code then adjusts the suggestions of all open trips, company rules come first: "
      "take from the result what changed, and don't change the car yourself again for it.",
      "parameters": {"type": "object", "properties": {
          "text": {"type": "string", "description": "The preference as a short English note, at most six words, e.g. 'Automatic only', 'No pickup the evening before', 'Always travels with the trade fair case'"},
-         "kind": {"type": "string", "enum": list(PREF_KINDS), "description": "automatic: only drives automatic. min_bags: always needs room for luggage or equipment (value = how many bags the car must hold at least: "
+         "kind": {"type": "string", "enum": list(PREF_KINDS), "description": "automatic: only drives automatic. manual: only drives manual (stick shift). min_bags: always needs room for luggage or equipment (value = how many bags the car must hold at least: "
                   "3 for lots of luggage, 4 for a trade fair case, sample case, booth or equipment). "
                   "min_seats: always travels with passengers (value = seats). no_evening_pickup: never picks up the evening before. note: anything else, it is then available to you on every trip as a note."},
          "value": {"type": "integer", "description": "Only for min_bags and min_seats"},
