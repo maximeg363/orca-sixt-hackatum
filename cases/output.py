@@ -103,12 +103,13 @@ def reset():
         CASES.clear()
         _offers.clear()
         PREFS.clear()
+        PROTECT["level"] = None
 
 
 # Querverweise am Ende: so dürfen sich Module gegenseitig aufrufen (alle def stehen beim Import schon)
 from .util import _msg  # noqa: E402
 from .build import _build  # noqa: E402
 from .finish import _finish  # noqa: E402
-from .booking import RESERVATIONS, TOLERANCE, _cancel_real  # noqa: E402
+from .booking import PROTECT, RESERVATIONS, TOLERANCE, _cancel_real  # noqa: E402
 from .prefs import PREFS, preferences  # noqa: E402
 from .llm import _voice  # noqa: E402

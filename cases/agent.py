@@ -282,7 +282,7 @@ def _run_tool(c: dict, name: str, a: dict) -> tuple[str, list]:
         if a.get("pickup") or a.get("return"):
             r = tool_times(c, a.get("pickup"), a.get("return"))
             out.append(r[0])
-            ws = r[1]
+            ws = ws + r[1]  # Auswege für die Rückgabe behalten, die neuen Zeiten dazu
         return " ".join(out) or "Nothing changed.", ws
     if name == "find_cars":
         found = _search(c, a.get("query", ""), a.get("electric"), a.get("min_seats") or 0, a.get("group", ""), a.get("sort", "price"), full=bool(a.get("need")))

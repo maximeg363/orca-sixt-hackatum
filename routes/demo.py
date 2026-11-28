@@ -7,6 +7,7 @@ import cases
 import engine
 import rules
 
+from .events import OFFER_CACHE
 from .signals import CALENDAR, DEMO_SIGNALS
 
 router = APIRouter()
@@ -52,5 +53,6 @@ def demo_reset():
     engine.reset()
     DEMO_SIGNALS.reset()
     CALENDAR.reset()
+    OFFER_CACHE.clear()
     return {"ok": True}
 

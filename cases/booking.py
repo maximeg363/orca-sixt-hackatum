@@ -133,6 +133,8 @@ def decide(c: dict, approve: bool, comment: str = "", by: str = "chef") -> dict:
         if c["status"] != "pending":
             raise ValueError("There's no open approval for this booking.")
         a = c["approval"]
+        if a.get("busy"):  # die Reservierung bei SIXT läuft schon: kein zweiter Klick, keine doppelte Testreservierung
+            raise ValueError("This approval is already being processed.")
         if not approve:
             a["decided_at"], a["decision"], a["comment"] = time.time(), "declined", comment or None
             a["snap"] = _snap(c["booking"])  # so wie abgelehnt: "Erneut buchen" geht erst nach einer Änderung oder Begründung
@@ -153,10 +155,12 @@ def decide(c: dict, approve: bool, comment: str = "", by: str = "chef") -> dict:
             c["messages"].append(_msg("agent", f"**{EMP['approver']}** declined the booking.{why}{ask}",
                                       [{"type": "status", "state": "declined", "approver": EMP["approver"]}], chips))
             return c
+        a["busy"] = True
     try:  # die Buchung bei SIXT dauert einige Sekunden: ohne die Sperre, damit die Oberfläche nicht wartet
         _reserve(c, a)
     except PriceChanged as pc:
         with LOCK:
+            a.pop("busy", None)
             old = c["booking"]["price_total"]
             _offers.pop(f"{c['booking']['station']['id']}|{c['booking']['pickup']}|{c['booking']['return']}|full", None)
             _safe(lambda: _refresh(c))
@@ -164,7 +168,15 @@ def decide(c: dict, approve: bool, comment: str = "", by: str = "chef") -> dict:
             a["price_changed"] = {"approved": old, "now": c["booking"]["price_total"]}
             c["seq"] += 1
         return c
+    except Exception:
+        a.pop("busy", None)
+        raise
     with LOCK:
+        a.pop("busy", None)
+        if c["status"] != "pending" or c.get("approval") is not a:  # während der Reservierung geändert: die neue Reservierung nicht stehen lassen
+            if a.get("real"):
+                _cancel_real(a["reservation"])
+            raise ValueError("The booking changed while it was being reserved.")
         a["decided_at"], a["decision"], a["comment"], a["by"] = time.time(), "approved", comment or None, by
         a["total"] = a["approved_total"] = c["booking"]["price_total"]  # approved_total: was der Chef freigegeben hat, Maßstab für den Spielraum
         a.pop("price_changed", None)

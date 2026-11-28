@@ -101,11 +101,16 @@ def _figures(s: str) -> set[float]:
     """Alle Zahlen eines Textes, deutsch (1.234,50), englisch (1,234.50) und wie Python sie schreibt (142.5)."""
     out = set()
     for raw in re.findall(r"\d[\d.,]*\d|\d", s):
-        for form in (raw.replace(",", ""), raw.replace(".", "").replace(",", ".")):
-            try:
-                out.add(float(form))
-            except ValueError:
-                pass
+        if re.fullmatch(r"\d{1,3}(\.\d{3})+(,\d+)?", raw):  # deutsch mit Tausenderpunkt: 1.234,50
+            form = raw.replace(".", "").replace(",", ".")
+        elif "." in raw or re.fullmatch(r"\d{1,3}(,\d{3})+", raw):  # sonst ist der Punkt ein Dezimalpunkt, Komma vor drei Ziffern trennt Tausender
+            form = raw.replace(",", "")
+        else:  # deutsches Dezimalkomma: 57,99
+            form = raw.replace(",", ".")
+        try:
+            out.add(float(form))
+        except ValueError:
+            pass
     return out
 
 
@@ -466,3 +471,10 @@ from .actions import _restore, _save, _soft_seen  # noqa: E402
 from .agent import _run_tool, _system  # noqa: E402
 from .questions import _trip_answer, _who  # noqa: E402
 from .adhoc import WEEKDAYS, WEEKDAYS_EN, _wish_text  # noqa: E402
+
+
+if __name__ == "__main__":  # Selbsttest: PYTHONPATH=. python -m cases.llm
+    assert _figures("€1,250.00 1.234,50 57,99 €57.99 142.5 1,250") == {1250.0, 1234.5, 57.99, 142.5}
+    assert not _grounded("It costs €5799.", "Price €57.99") and not _grounded("It costs €1250.", "Price €12.50")
+    assert _grounded("It costs €1,250.00.", "Total €1250.00") and _grounded("Now 57,99 €.", "Price €57.99")
+    print("ok")

@@ -28,7 +28,7 @@ def _search(c: dict, query: str = "", electric: bool | None = None, min_seats: i
     out = []
     for o in pool:
         t = (o["title"] + " " + (o["subtitle"] or "")).lower()
-        if words and not any(w in t for w in words):
+        if words and not all(w in t for w in words):  # "VW Golf" heißt VW und Golf, nicht jeder VW
             continue
         if electric is not None and o["electric"] != electric:
             continue

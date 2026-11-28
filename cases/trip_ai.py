@@ -35,7 +35,7 @@ def _load(p: Path) -> dict:
 _trips, _geo = _load(TRIP_CACHE), _load(GEO_CACHE)
 
 
-def _save(p: Path, data: dict):
+def _save_cache(p: Path, data: dict):
     data.update({k: v for k, v in _load(p).items() if k not in data})  # andere Prozesse (zweiter Server, Tests) schreiben dieselbe Datei
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False))
@@ -118,7 +118,7 @@ def understand(events: list[dict]) -> list[dict]:
                 if e["id"] in got:
                     _trips[_sig(e)] = got[e["id"]]
             if got:
-                _save(TRIP_CACHE, _trips)
+                _save_cache(TRIP_CACHE, _trips)
     for e in events:
         ai = _trips.get(_sig(e))
         e["ai"] = ai or {"needs_car": False, "kind": "unknown", "destination": None, "flight": None,
@@ -146,7 +146,7 @@ def place(text: str) -> str | None:
         a = (hit or {}).get("address") or {}
         city = a.get("city") or a.get("town") or a.get("village") or a.get("municipality") or a.get("county") or (hit or {}).get("name")
         _geo[q.lower()] = [city.lower(), float(hit["lat"]), float(hit["lon"])] if hit and city else None
-        _save(GEO_CACHE, _geo)
+        _save_cache(GEO_CACHE, _geo)
     got = _geo[q.lower()]
     if not got:
         return None

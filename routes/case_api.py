@@ -21,7 +21,8 @@ def list_cases(request: Request):
     # Entwürfe (noch ohne Tag) oben, danach alle Fahrten nach Datum, Ad-hoc und Kalender gemischt
     items.sort(key=lambda c: (c["status"] != "draft", c["event"]["start"][:16], order.get(c["id"], -1)))
     return {"source": source, "events": len(evs), "employee": COMPANY["employee"], "company": COMPANY["company"],
-            "cases": [cases.summary(c) for c in items], "preferences": cases.preferences()}
+            "cases": [cases.summary(c) for c in items], "preferences": cases.preferences(),
+            "unread": sum((e.get("ai") or {}).get("kind") == "unknown" for e in evs)}  # Termine, die das Modell nicht lesen konnte
 
 
 @router.post("/api/cases/new")
@@ -104,10 +105,13 @@ def list_approvals():
 def decide_approval(case_id: str, body: dict = Body(...)):
     """Body: { decision: 'approve' | 'decline' | 'counter', comment? }. counter: der Chef gibt den Gegenvorschlag
     (approval.counter) statt des gewünschten Autos frei."""
+    decision, comment = body.get("decision"), str(body.get("comment") or "")[:300]
+    if decision not in ("approve", "decline", "counter"):
+        raise HTTPException(400, "decision must be approve, decline or counter")
     try:
-        if body.get("decision") == "counter":
-            return cases.detail(cases.counter(get_case(case_id), (body.get("comment") or "")[:300]))
-        return cases.detail(cases.decide(get_case(case_id), body.get("decision") == "approve", (body.get("comment") or "")[:300]))
+        if decision == "counter":
+            return cases.detail(cases.counter(get_case(case_id), comment))
+        return cases.detail(cases.decide(get_case(case_id), decision == "approve", comment))
     except ValueError as err:
         raise HTTPException(400, str(err))
 
