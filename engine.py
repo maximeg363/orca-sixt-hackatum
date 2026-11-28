@@ -59,8 +59,20 @@ def sink(adapter: sources.Source, sigs: list[dict]):
         _work.submit(_safe_batch, adapter, fresh)
 
 
+def _wait_for_trips(limit: float = 120.0):
+    """Nach einem Neustart fragt Gmail oft ab, bevor der Kalender die Fahrten wieder aufgebaut hat. Ohne Kandidaten
+    würde jede Mail eine neue Fahrt anlegen. Darum warten, bis Kalenderfahrten da und fertig sind (höchstens `limit` Sekunden)."""
+    end = time.time() + limit
+    while time.time() < end:
+        cal = [c for c in list(cases.CASES.values()) if c.get("event") and not c.get("adhoc")]
+        if cal and not any(c["status"] == "preparing" for c in cal):
+            return
+        time.sleep(1)
+
+
 def _safe_batch(adapter, sigs):
     try:
+        _wait_for_trips()
         _batch(adapter, sigs)
     except Exception as err:  # die Engine darf nie den Poller oder die App mitreißen
         print(f"[engine] {type(err).__name__}: {err}")
@@ -144,7 +156,7 @@ def _triage(sigs: list[dict]) -> dict:
               f"Anstehende Fahrten:\n{_trip_lines()}\n\nNachrichten:\n{json.dumps(items, ensure_ascii=False)}\n\n"
               'Antworte nur mit JSON: {"items": [{"id": "...", "relevant": true, "kind": "flight|hotel|people|schedule|project|other", '
               '"why": "kurzer Grund auf Deutsch"}]}')
-    got = _ask(prompt, 120 + 60 * len(sigs))
+    got = _ask(prompt, 300 + 150 * len(sigs))  # knapper bricht das JSON bei längeren Gründen ab
     out = {}
     if got:
         for it in got.get("items") or []:
@@ -233,6 +245,8 @@ def _route(adapter, sig: dict):
               + (f"Strukturierte Daten: {json.dumps(structured, ensure_ascii=False)[:1500]}\n" if structured else "")
               + f"\nKandidaten:\n{json.dumps([_profile(c) for _, _, c in cands], ensure_ascii=False)}\n\n"
               "Regeln: trip_id ist die id eines Kandidaten, \"new\" wenn die Nachricht eine eigene neue Reise ohne Kandidat beschreibt, sonst null. "
+              "Ob der Absender echt ist, prüfst du nicht: weitergeleitete Mails und Testmails von privaten Adressen sind normal. "
+              "Entscheide nur nach dem Inhalt (Ort, Datum, Flug, Kunde). Passen Ort und Datum zu einem Kandidaten, ist das kein neuer Trip. "
               "confidence zwischen 0 und 1. Fakten nur mit diesen Schlüsseln: passengers (Zahl inklusive der Reisenden), bags (true bei viel Gepäck "
               "oder Material), flight ({number, departure: YYYY-MM-DDTHH:MM, arrival: YYYY-MM-DDTHH:MM, estimated: true wenn du die Ankunft aus der üblichen Flugdauer geschätzt hast, weil sie fehlt}), hotel ({city, checkin: YYYY-MM-DDTHH:MM, checkout: YYYY-MM-DDTHH:MM}), "
               "pickup_hint und return_hint (YYYY-MM-DDTHH:MM), project (Text), note (Text). Jeder Fakt mit quote, einem wörtlichen Ausschnitt. "
@@ -254,6 +268,9 @@ def _route(adapter, sig: dict):
             tid = "new" if new_trip else None
     if hard:
         tid, conf = hard["id"], max(conf, 0.95)
+    elif tid in (None, "new") and cands and cands[0][0] >= 6 and (len(cands) < 2 or cands[1][0] < 6):
+        # Datum und Ort passen eindeutig zu einer Fahrt: der Code entscheidet, auch wenn das Modell zögert
+        tid, conf, new_trip = cands[0][2]["id"], max(conf if tid else 0.0, HIGH), None
     summary = summary or _summary(sig, facts)
     if tid == "new" and new_trip:
         return _new_trip(sig, new_trip, summary, facts)
