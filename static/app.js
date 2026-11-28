@@ -1,6 +1,6 @@
 // UI-Schicht: Fahrten (links), Buchungs-Chat (Mitte), Buchung (rechts) und die Freigaben für den Chef.
 // Daten kommen aus api.js, Aussehen aus styles.css. Keine fetch-Aufrufe hier.
-import { loadCases, loadCase, createCase, loadConnectors, disconnectConnector, loadActivity, sendMessage, sendAction, checkout, retryCase, loadApprovals, decide, authError, initialRole,
+import { loadCases, loadCase, createCase, deleteCase, loadConnectors, disconnectConnector, loadActivity, sendMessage, sendAction, checkout, retryCase, loadApprovals, decide, authError, initialRole,
   loadRules, addRule, addRuleText, deleteRule, uploadRulesPdf } from './api.js';
 
 const $ = (id) => document.getElementById(id);
@@ -279,16 +279,19 @@ function caseLine(c) {
 }
 
 // Eine Fahrt. Termine, die über dieselbe Fahrt laufen (status 'linked'), sitzen als Zeile in ihrer Karte.
+const TRASH = svg('<path d="M4.500 7h15M10 11v6M14 11v6M6.500 7l.800 11.200A2 2 0 0 0 9.300 20h5.400a2 2 0 0 0 2-1.800L17.500 7M9.500 7V5.500A1.500 1.500 0 0 1 11 4h2a1.500 1.500 0 0 1 1.500 1.500V7"/>', 15);
+
 function caseRow(c) {
   const d = date(c.start);
   const head = c.status === 'draft' ? `<span class="case-date case-new">${svg('<path d="M12 5v14M5 12h14"/>', 20, 2.6)}<span class="case-month">Neu</span></span>` : `<span class="case-date"><span class="case-dow">${esc(fmtDow.format(d).replace('.', ''))}</span><span class="case-day num">${d.getDate()}</span><span class="case-month">${esc(fmtMonth.format(d).replace('.', ''))}</span></span>`;
+  const del = `<button type="button" class="case-del" data-del="${esc(c.id)}" aria-label="Eintrag löschen: ${esc(c.title)}" title="Aus Orca löschen, dein Kalender bleibt unverändert">${TRASH}<span>Löschen</span></button>`;
   if (c.status === 'linked') {
-    return `<div class="case case-linked">${head}<span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place">Läuft über die Fahrt davor</span></span></div>`;
+    return `<div class="case-item"><div class="case case-linked">${head}<span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place">Läuft über die Fahrt davor</span></span></div>${del}</div>`;
   }
-  return `<button type="button" class="case" data-id="${esc(c.id)}">
+  return `<div class="case-item"><button type="button" class="case" data-id="${esc(c.id)}">
     ${head}
     <span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place">${esc(c.status === 'draft' ? 'Ohne Termin, Details im Chat' : city(c.location))}</span><span class="case-line">${caseLine(c)}</span></span>
-  </button>`;
+  </button>${del}</div>`;
 }
 
 // Zeichnet die Liste nur neu, wenn sich etwas geändert hat: Fokus, Hover und laufende Kreisel bleiben über den 2-Sekunden-Takt erhalten.
@@ -2665,4 +2668,38 @@ $('settings-btn').hidden = false;
 $('settings-nav').addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-section]');
   if (b) openSettings(b.dataset.section);
+});
+
+// ---------- Eintrag löschen: erster Klick fragt nach, zweiter löscht ----------
+$('list').addEventListener('click', async (ev) => {
+  const b = ev.target.closest('.case-del');
+  if (!b) return;
+  ev.stopPropagation();
+  if (!b.classList.contains('is-confirm')) {
+    b.classList.add('is-confirm');
+    b.setAttribute('aria-label', 'Zum Löschen noch einmal klicken');
+    clearTimeout(b._undo);
+    b._undo = setTimeout(() => b.classList.remove('is-confirm'), 3000);
+    return;
+  }
+  const id = b.dataset.del;
+  b.disabled = true;
+  try {
+    await deleteCase(id);
+  } catch (err) {
+    b.disabled = false;
+    console.error(err);
+    return;
+  }
+  state.cases = state.cases.filter((c) => c.id !== id);
+  if (state.selected === id) {
+    state.selected = null;
+    state.detail = null;
+    $('chat-empty').hidden = false;
+    ['chat-head', 'thread-scroll', 'composer'].forEach((x) => { $(x).hidden = true; });
+    $('booking').innerHTML = '';
+    history.replaceState(null, '', `${location.pathname}${location.search}`);
+  }
+  renderRail();
+  tick(); // wählt, wenn nichts ausgewählt ist, die nächste Fahrt
 });

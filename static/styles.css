@@ -1041,6 +1041,28 @@ button { font: inherit; color: inherit; }
 .btn-quiet-ink { background: transparent; color: var(--ink-2); border: 1px solid var(--line); }
 .btn-quiet-ink:hover { color: var(--danger); border-color: var(--danger); background: var(--danger-soft); }
 
+/* ---------- Fahrten-Liste: Kacheln gleicher Höhe, klar getrennt, Löschen pro Eintrag ---------- */
+.rail-list { gap: 8px; padding-top: 4px; }
+.case-item { position: relative; }
+.case + .case::before, .case-item .case::before { content: none; }
+.case { height: 122px; align-items: stretch; background: var(--black-2); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .05); }
+.case:hover { background: var(--black-3); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .09); }
+.case[aria-current="true"] { background: #fff; box-shadow: 0 10px 28px rgb(0 0 0 / .4); }
+.case-linked:hover { background: var(--black-2); }
+.case-body { display: flex; flex-direction: column; min-height: 0; }
+.case-title { padding-right: 26px; flex: none; }
+.case-line { margin-top: auto; }
+.case-del { position: absolute; top: 9px; right: 9px; z-index: 1; height: 28px; min-width: 28px; padding: 0 7px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: var(--pill); background: transparent; color: var(--on-black-3); font-size: 12.5px; font-weight: 700; cursor: pointer; opacity: 0; transition: opacity .15s ease-out, background-color .15s ease-out, color .15s ease-out, transform .1s ease-out; }
+.case-del span { display: none; }
+.case-item:hover .case-del, .case-del:focus-visible, .case-del.is-confirm { opacity: 1; }
+.case-del:hover { background: rgb(255 255 255 / .1); color: #fff; }
+.case-del:active { transform: scale(.92); }
+.case-item:has(.case[aria-current="true"]) .case-del { color: var(--ink-3); }
+.case-item:has(.case[aria-current="true"]) .case-del:hover { background: var(--danger-soft); color: var(--danger); }
+.case-del.is-confirm, .case-item:has(.case[aria-current="true"]) .case-del.is-confirm { background: var(--danger); color: #fff; padding: 0 11px 0 9px; }
+.case-del.is-confirm span { display: inline; }
+@media (hover: none) { .case-del { opacity: .8; } }
+
 /* ---------- Bewegung ---------- */
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
 @keyframes pop { from { transform: scale(.4); opacity: 0; } }
@@ -1303,6 +1325,9 @@ button { font: inherit; color: inherit; }
   .rail-list { flex: none; display: flex; gap: 6px; overflow: auto hidden; padding: 8px 12px 10px; scroll-snap-type: x proximity; scroll-padding: 12px; scrollbar-width: none; overscroll-behavior-x: contain; }
   .case { flex: none; width: auto; min-width: 196px; max-width: 272px; grid-template-columns: 30px minmax(0, 1fr); gap: 10px; padding: 9px 14px 9px 10px; background: var(--black-2); scroll-snap-align: start; }
   .case + .case::before { display: none; }
+  .case-item { flex: none; scroll-snap-align: start; }
+  .case { width: 236px; min-width: 0; max-width: none; height: 68px; } /* schmal: alle Kacheln gleich breit und hoch */
+  .case-del { top: 5px; right: 5px; }
   .case:hover { background: var(--black-3); }
   .case[aria-current="true"] { background: #fff; box-shadow: none; }
   .case-date { gap: 2px; padding-top: 1px; }

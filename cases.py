@@ -450,7 +450,7 @@ def ensure(events: list[dict]):
         return
     try:
         for e in events:
-            if not trips.classify(e, COMPANY)["needs_car"]:
+            if not trips.classify(e, COMPANY)["needs_car"] or e["id"] in DISMISSED:
                 continue
             c = CASES.get(e["id"])
             if c and c["event"]["start"] == e["start"]:
@@ -2780,9 +2780,32 @@ def cancel_reservations() -> dict:
     return {"cancelling": todo, "total": len(RESERVATIONS)}
 
 
+DISMISSED: set[str] = set()  # aus Orca gelöschte Termine: der Kalender-Abgleich legt sie nicht neu an
+
+
+def dismiss(c: dict):
+    """Eintrag aus der Liste löschen. Der Kalender bleibt unverändert, eine echte Testreservierung wird storniert,
+    ein Termin, der über diese Fahrt lief, bekommt wieder einen eigenen Vorschlag."""
+    rebuild = []
+    with LOCK:
+        CASES.pop(c["id"], None)
+        if not c.get("adhoc"):
+            DISMISSED.add(c["id"])
+        for r in RESERVATIONS:
+            if r["case"] == c["id"] and not r["cancelled"]:
+                _cancel_real(r["id"])
+        for o in CASES.values():
+            if o.get("linked_to") == c["id"]:
+                o["linked_to"], o["status"] = None, "preparing"
+                rebuild.append(o)
+    for o in rebuild:
+        _pool.submit(_build, o)
+
+
 def reset():
     cancel_reservations()  # echte Testreservierungen wieder stornieren, wie im Briefing verlangt
     with LOCK:
+        DISMISSED.clear()
         CASES.clear()
         _offers.clear()
         MANDATE["used"] = 0.0

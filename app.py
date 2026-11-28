@@ -316,6 +316,13 @@ def new_case():
     return cases.detail(cases.create_adhoc())
 
 
+@app.delete("/api/cases/{case_id}")
+def delete_case(case_id: str):
+    """Eintrag aus der Fahrten-Liste löschen (Kalender bleibt unverändert)."""
+    cases.dismiss(get_case(case_id))
+    return {"ok": True}
+
+
 @app.get("/api/cases/{case_id}")
 def read_case(case_id: str):
     return cases.detail(get_case(case_id))
