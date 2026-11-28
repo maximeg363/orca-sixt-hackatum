@@ -23,6 +23,8 @@ import trips
 
 TZ = ZoneInfo("Europe/Berlin")
 DEMO = Path(__file__).with_name("demo")
+# Wie oft Gmail gefragt wird (Sekunden). Einziger Ort dafür; unter 0,5 s bringt nichts, die Poller-Schleife schläft 0,5 s.
+GMAIL_POLL_S = 3.0
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
@@ -230,7 +232,7 @@ class CalendarSource(Source):
 
 # ---------- Poller: fragt alle Quellen regelmäßig ab und gibt Signale an einen Eingang ----------
 
-def start_poller(sources: list[Source], sink, every: float = 20.0, fast: float = 1.0):
+def start_poller(sources: list[Source], sink, every: float = GMAIL_POLL_S, fast: float = 1.0):
     """Ein Hintergrund-Thread. Demo und Kalender (billig, lokal) jede Sekunde, Gmail alle `every` Sekunden."""
     last = {s.name: 0.0 for s in sources}
 
