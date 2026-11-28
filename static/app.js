@@ -408,12 +408,24 @@ function kmCheck(w) {
 // o = { label (Text für Screenreader), figs: [[Beschriftung, Wert als HTML]], head (HTML über der Karte) }
 const MAP = {
   w: 640, h: 320, side: 36, edge: 26, tag: 78, // Rand seitlich, Rand oben und unten ohne Pille, Platz für eine Pille über oder unter einem Marker
-  // Ton der Kacheln (dunkle Grundkarte ohne Ortsnamen): entsättigt, dann über eine Kurve in den Ton der Bühne gelegt.
-  // Land dunkelgrau, Gewässer dunkler, Orte und Straßen als feine hellere Struktur, mit leicht kühlem Stich. Steht in jeder Karte, gleiche Kennung, gleicher Inhalt.
-  tone: `<defs><filter id="map-tone" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+  // Ton der Kacheln (dunkle Grundkarte): entsättigt, dann über eine Kurve in den Ton der Bühne gelegt. Land dunkelgrau, Gewässer dunkler,
+  // Orte und Straßen als feine hellere Struktur, mit leicht kühlem Stich. Stützpunkte: [Helligkeit der Kachel, Helligkeit im Bild].
+  // "wide" gilt für weite Ausschnitte (Zoomstufe 9 und kleiner): Dort tragen die Kacheln Ländernamen, die Kurve deckelt deshalb alles Helle
+  // (Namen, Autobahnen) auf den Ton der Orte, bis es kaum noch zu sehen ist. Die Filter stehen in jeder Karte, gleiche Kennung, gleicher Inhalt.
+  curve: { near: [[0, 0.075], [0.18, 0.095], [0.26, 0.14], [0.278, 0.155], [0.306, 0.19], [0.34, 0.235], [0.4, 0.275], [1, 0.32]], wide: [[0, 0.075], [0.18, 0.095], [0.26, 0.14], [0.278, 0.155], [0.306, 0.195], [1, 0.195]] },
+  tone(kind) {
+    const pts = MAP.curve[kind];
+    const table = (tint) => Array.from({ length: 101 }, (_, i) => {
+      const v = i / 100;
+      const k = Math.max(1, pts.findIndex((p) => p[0] >= v));
+      const [a, b] = [pts[k - 1], pts[k]];
+      return ((a[1] + ((b[1] - a[1]) * (v - a[0])) / (b[0] - a[0])) * tint).toFixed(3);
+    }).join(' ');
+    return `<defs><filter id="map-tone-${kind}" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
     <feColorMatrix type="matrix" values=".2126 .7152 .0722 0 0  .2126 .7152 .0722 0 0  .2126 .7152 .0722 0 0  0 0 0 1 0"/>
-    <feComponentTransfer><feFuncR type="table" tableValues=".048 .1 .298 .403 .48 .528"/><feFuncG type="table" tableValues=".05 .105 .31 .42 .5 .55"/><feFuncB type="table" tableValues=".056 .118 .338 .455 .54 .59"/></feComponentTransfer>
-  </filter></defs>`,
+    <feComponentTransfer><feFuncR type="table" tableValues="${table(0.96)}"/><feFuncG type="table" tableValues="${table(1)}"/><feFuncB type="table" tableValues="${table(1.1)}"/></feComponentTransfer>
+  </filter></defs>`;
+  },
 };
 const mapDur = (min) => `${min >= 60 ? `${Math.floor(min / 60)}<small>h</small>` : ''}${min >= 60 ? String(min % 60).padStart(2, '0') : min % 60}<small>min</small>`;
 const mapText = (() => {
@@ -496,7 +508,11 @@ function mapSvg(m, o = {}) {
   const X = (lon) => wx(lon) * S - ox;
   const Y = (lat) => wy(lat) * S - oy;
   // Kacheln: die Zoomstufe, bei der ein Kachelpixel etwa ein Gerätepixel trifft. So bleibt die Karte auf Retina und auf dem Beamer scharf.
-  const z = Math.max(3, Math.min(14, Math.round(Math.log2(S / 256) + Math.log2(Math.min(2, window.devicePixelRatio || 1)))));
+  // Ab Zoomstufe 10 sind die Kacheln frei von Namen: Wo es die Zahl der Kacheln erlaubt, wird deshalb mindestens Stufe 10 geladen.
+  const zf = Math.log2(S / 256);
+  const zr = Math.round(zf + Math.log2(Math.min(2, window.devicePixelRatio || 1)));
+  const z = Math.max(3, Math.min(14, zr < 10 && zf >= 8.6 ? 10 : zr));
+  const kind = z < 10 ? 'wide' : 'near';
   const ts = S / 2 ** z;
   let tiles = '';
   for (let tx = Math.max(0, Math.floor(ox / ts)); tx <= Math.min(2 ** z - 1, Math.floor((ox + Wd) / ts)); tx += 1) {
@@ -544,7 +560,7 @@ function mapSvg(m, o = {}) {
   const figs = (o.figs || []).map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join('');
   return `<orca-map class="w-map${m.real ? '' : ' is-guess'}${legs.length ? ' is-loop' : ''}">${o.head || ''}
     <div class="map-view" role="img" aria-label="${esc(o.label || `Karte der Strecke ${m.points.map((p) => p.label).join(' nach ')}`)}">
-      <svg class="map-tiles" ${geo}>${MAP.tone}<g filter="url(#map-tone)">${tiles}</g></svg>
+      <svg class="map-tiles" ${geo}>${MAP.tone(kind)}<g filter="url(#map-tone-${kind})">${tiles}</g></svg>
       <svg class="map-geo" ${geo}>${more}${line('is-shadow')}${line('is-glow')}${line('is-ink')}</svg>
       <svg class="map-live" ${geo}>${dot}</svg>
       <svg class="map-marks" aria-hidden="true">${places}${pins}</svg>
@@ -1590,7 +1606,7 @@ function approvalCard(d, limit, was = '', newAdj = 0) {
     </div>`;
   if (!open) {
     const result = a.decision === 'approved'
-      ? `<div class="approval-result">${I.check(18)}<span>Freigegeben · Reservierung ${esc(a.reservation)}</span></div>`
+      ? `<div class="approval-result">${I.check(18)}<span>${a.by === 'orca' ? 'Von Orca im Rahmen deiner Vollmacht gebucht' : 'Freigegeben'} · Reservierung ${esc(a.reservation)}</span></div>`
       : `<div class="approval-result is-no">${I.x(18)}<span>Abgelehnt${a.comment ? `: ${esc(a.comment)}` : ''}</span></div>`;
     return `<article class="approval is-done${was === 'fresh' ? ' is-fresh' : ''}" data-id="${esc(d.id)}">${stage}<div class="approval-main">${top}${result}${a.decision === 'approved' ? adjustLines(d, newAdj) : ''}</div></article>`;
   }
@@ -1618,6 +1634,7 @@ function approvalCard(d, limit, was = '', newAdj = 0) {
 function renderApprovals(data) {
   const key = data.approvals.map((d) => `${d.id}:${d.status}:${d.seq}:${(d.adjustments || []).length}`).join('|');
   protectTick();
+  mandateTick();
   if (key === state.approvalsKey) return;
   state.approvalsKey = key;
   const open = data.approvals.filter((d) => d.status === 'pending');
@@ -1710,6 +1727,7 @@ function renderRulesMain() {
     <header class="rules-head"><h2>${esc(p.name)}</h2><p class="row-sub">${isCompany ? `Gilt für alle bei ${esc(d.company)}` : `${esc(p.role)} · persönliche Regeln`}</p></header>
     <div class="widget rules-card"><div class="w-head"><span class="w-title">${isCompany ? 'Firmenregeln' : 'Persönliche Regeln'}</span><span class="row-sub num">${own.length}</span></div>${list}</div>
     ${eff}
+    ${isCompany ? MANDATE_SLOT : ''}
     <div class="widget rules-card">
       <div class="w-head"><span class="w-title">Regel hinzufügen</span></div>
       <div class="w-body add-rule">
@@ -1734,6 +1752,8 @@ function renderRulesMain() {
     </div>`;
   // Bewegung: mehrere neue Regeln (etwa aus dem PDF) erscheinen nacheinander statt alle auf einmal
   $('rules-main').querySelectorAll('.rule-row.is-changed').forEach((n, i) => n.style.setProperty('--k', Math.min(i, 8)));
+  renderMandate(); // Vollmacht: sofort aus dem letzten Stand, die Zahlen kommen frisch nach (geänderte Regeln ändern, was ohne Chef läuft)
+  if (isCompany) refreshMandate();
 }
 
 function renderRules() {
@@ -1911,6 +1931,164 @@ $('approval-list').addEventListener('click', async (ev) => {
   renderProtect();
   protect.set = '';
 });
+
+// ---------- Vollmacht mit Deckel (Chef) ----------
+// Sitzt bei den Firmenregeln der ganzen Firma (Einstellungen): eine stehende Regel, keine Entscheidung zu einer einzelnen Buchung.
+// In der Chef-Ansicht steht nur ihr Stand als Pille im Kopf, ein Klick führt hierher. Schalter und Beträge speichern sofort,
+// der Server rechnet die Wirkung auf die anstehenden Fahrten neu. Der Pegel zählt ab dem Start, eine Historie gibt es nicht.
+import { loadMandate, setMandate } from './api.js';
+const mandate = { data: null, note: '', timer: 0, n: 0 };
+const MANDATE_SLOT = '<div class="mandate-slot" id="mandate-slot"></div>';
+const euro0 = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+const money = (v) => (Number.isInteger(Number(v)) ? euro0.format(v) : eur.format(v));
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+// Die Wirkung in zwei Sätzen: wie viele anstehende Fahrten ohne den Chef laufen, und warum die übrigen weiter zu ihm kommen.
+// Solange die Vollmacht aus ist, steht der erste Satz in der Möglichkeitsform.
+function mandateEffect(m) {
+  if (!m.open) return ['Gerade steht keine Fahrt an.', 'Die Vollmacht gilt für jede Fahrt, die neu dazukommt.'];
+  const sum = m.covered ? `, ${m.covered > 1 ? 'zusammen ' : ''}${eur.format(m.covered_total)}` : '';
+  const end = m.on ? '' : ' laufen';
+  const verb = (one) => (m.on ? (one ? 'läuft' : 'laufen') : (one ? 'würde' : 'würden'));
+  let lead;
+  if (m.open === 1) lead = m.covered ? `Die anstehende Fahrt ${verb(true)} ohne dich${end}${sum}.` : `Die anstehende Fahrt ${m.on ? 'kommt' : 'käme'} weiter zu dir.`;
+  else if (!m.covered) lead = `Von ${m.open} anstehenden Fahrten ${verb(true)} keine ohne dich${end}.`;
+  else if (m.covered === m.open) lead = `Alle ${m.open} anstehenden Fahrten ${verb(false)} ohne dich${end}${sum}.`;
+  else lead = `Von ${m.open} anstehenden Fahrten ${verb(m.covered === 1)} ${m.covered} ohne dich${end}${sum}.`;
+  const why = [m.exceptions && `${m.exceptions} über den Firmenregeln`, m.over_trip && `${m.over_trip} über ${money(m.per_trip)} pro Fahrt`,
+    m.over_month && `${m.over_month} über dem Rest des Monatsbetrags`].filter(Boolean);
+  const rest = `${why.length ? `Weiter zu dir: ${why.join(', ')}. ` : ''}${m.on ? 'Über jede Buchung von Orca wirst du informiert.' : 'Solange die Vollmacht aus ist, landet jede Buchung bei dir.'}`;
+  return [lead, rest];
+}
+
+function mandateHtml(m) {
+  const cap = (id, key, label, max, step) => `<label class="mandate-cap" for="${id}"><span>${label}</span><span class="budget-input"><input id="${id}" type="number" min="1" max="${max}" step="${step}" inputmode="numeric" value="${esc(m[key])}" data-cap="${key}"><span>€</span></span></label>`;
+  return `<section class="widget rules-card mandate" id="mandate" aria-label="Vollmacht">
+    <div class="w-head"><span class="w-title">Vollmacht</span><span class="w-meta mandate-state" id="mandate-state"></span></div>
+    <button type="button" class="mandate-switch" id="mandate-on" role="switch" aria-checked="${m.on === true}">
+      <span><span class="row-title">Orca darf im Rahmen selbst buchen</span><span class="row-sub">Was zu den Firmenregeln passt und unter beiden Beträgen bleibt, reserviert Orca sofort. Ausnahmen kommen weiter zu dir.</span></span>
+      <span class="switch" aria-hidden="true"></span>
+    </button>
+    <div class="mandate-caps">${cap('mandate-trip', 'per_trip', 'Pro Fahrt bis', 5000, 10)}${cap('mandate-month', 'per_month', 'Pro Monat bis', 100000, 50)}</div>
+    <div class="mandate-live">
+      <p class="mandate-effect num" id="mandate-effect"></p>
+      <p class="mandate-rest num" id="mandate-rest"></p>
+      <div class="mandate-level">
+        <div class="mandate-level-head"><span class="mandate-level-label">Vollmacht diesen Monat</span><span class="mandate-level-num num" id="mandate-num"></span></div>
+        <div class="meter" id="mandate-meter" role="meter" aria-label="Genutzte Vollmacht diesen Monat" aria-valuemin="0"><i></i></div>
+        <p class="mandate-level-sub" id="mandate-sub"></p>
+      </div>
+      <p class="mandate-note" id="mandate-note" role="status"></p>
+    </div>
+    <p class="w-note">Der Pegel startet bei null: Orca kennt noch keine Buchungshistorie eurer Firma und zählt, was es seit dem Start selbst gebucht hat. Die Beträge der anstehenden Fahrten sind echte Preise vom SIXT-Testserver.</p>
+  </section>`;
+}
+
+// Schreibt den Stand in die stehende Karte: Schalter, Wirkung, Pegel. Die Betragsfelder bleiben unberührt, solange jemand darin tippt.
+function paintMandate() {
+  const m = mandate.data;
+  if (!m || !$('mandate')) return;
+  const [lead, rest] = mandateEffect(m);
+  $('mandate').classList.toggle('is-on', m.on === true);
+  $('mandate-on').setAttribute('aria-checked', m.on === true);
+  $('mandate-state').innerHTML = m.on ? '<i class="live-dot" aria-hidden="true"></i>Erteilt' : 'Aus';
+  $('mandate-effect').textContent = lead;
+  $('mandate-rest').textContent = rest;
+  $('mandate-num').innerHTML = `<b>${esc(money(m.used))}</b> von ${esc(money(m.per_month))}`;
+  const meter = $('mandate-meter');
+  meter.setAttribute('aria-valuemax', m.per_month);
+  meter.setAttribute('aria-valuenow', m.used);
+  meter.setAttribute('aria-valuetext', `${money(m.used)} von ${money(m.per_month)}`);
+  meter.style.setProperty('--fill', m.per_month > 0 ? Math.min(1, m.used / m.per_month).toFixed(4) : 0);
+  $('mandate-sub').textContent = m.booked_by_orca
+    ? `${plural(m.booked_by_orca, 'Fahrt', 'Fahrten')} hat Orca im Rahmen der Vollmacht gebucht.`
+    : 'Noch keine Fahrt über die Vollmacht gebucht.';
+  $('mandate-note').textContent = mandate.note;
+  document.querySelectorAll('#mandate [data-cap]').forEach((n) => {
+    if (n !== document.activeElement) n.value = m[n.dataset.cap];
+  });
+}
+
+function renderMandate() {
+  const slot = $('mandate-slot');
+  if (!slot) return;
+  if (mandate.data && !slot.firstChild) slot.innerHTML = mandateHtml(mandate.data);
+  paintMandate();
+}
+
+// Stand in der Chef-Ansicht: eine Pille im Kopf, die zu den Firmenregeln führt.
+function paintMandateLink() {
+  const m = mandate.data;
+  const el = $('mandate-link');
+  if (!el || !m) return;
+  el.hidden = false;
+  el.classList.toggle('is-on', m.on === true);
+  el.innerHTML = m.on
+    ? `<i class="live-dot" aria-hidden="true"></i><span>Vollmacht erteilt</span><small class="num">${esc(money(m.used))} von ${esc(money(m.per_month))}</small>`
+    : '<span>Vollmacht aus</span><small>Einrichten</small>';
+}
+
+async function refreshMandate() {
+  try {
+    mandate.data = await loadMandate();
+  } catch {
+    return; // die Vollmacht ist ein Zusatz: ohne Antwort bleibt der letzte Stand stehen
+  }
+  renderMandate();
+  paintMandateLink();
+}
+// Chef-Ansicht: beim ersten Takt und danach bei jedem fünften (rund zehn Sekunden) nachfragen.
+function mandateTick() {
+  if (!mandate.n) refreshMandate();
+  mandate.n = (mandate.n + 1) % 5;
+}
+
+async function saveMandate(change, note) {
+  try {
+    mandate.data = await setMandate(change);
+    mandate.note = note ? note(mandate.data) : '';
+  } catch (err) {
+    mandate.note = `Das hat nicht geklappt: ${err.message}`;
+  }
+  paintMandate();
+  paintMandateLink();
+}
+
+$('rules-main').addEventListener('click', (ev) => {
+  const sw = ev.target.closest('#mandate-on');
+  if (!sw) return;
+  const on = sw.getAttribute('aria-checked') !== 'true';
+  sw.setAttribute('aria-checked', on); // sofort umlegen, die Zahlen kommen mit der Antwort
+  saveMandate({ on }, (m) => (m.on ? 'Vollmacht erteilt. Ab der nächsten Buchung reserviert Orca im Rahmen selbst.' : 'Vollmacht entzogen. Jede Buchung kommt wieder zu dir.'));
+});
+// Beträge: beim Tippen neu rechnen, kurz entprellt. Gespeichert wird der Betrag, sobald er gültig ist.
+$('rules-main').addEventListener('input', (ev) => {
+  const key = ev.target.dataset?.cap;
+  if (!key) return;
+  clearTimeout(mandate.timer);
+  const v = Number(ev.target.value);
+  const max = Number(ev.target.max);
+  if (!(v >= 1 && v <= max)) {
+    mandate.timer = 0;
+    mandate.note = ev.target.value === '' ? '' : `Bitte einen Betrag zwischen 1 € und ${money(max)} eintragen.`;
+    if ($('mandate-note')) $('mandate-note').textContent = mandate.note;
+    return;
+  }
+  mandate.timer = setTimeout(() => {
+    mandate.timer = 0;
+    saveMandate({ [key]: v });
+  }, 300);
+});
+$('mandate-link').addEventListener('click', () => {
+  state.person = 'company';
+  state.fresh = new Set();
+  state.ruleNote = '';
+  openSettings('rules');
+});
+// Solange die Karte offen ist, ändern sich die Zahlen mit den Fahrten des Teams: alle vier Sekunden nachfragen.
+setInterval(() => {
+  if (!$('settings').hidden && $('mandate') && !mandate.timer) refreshMandate();
+}, 4000);
 
 // Chef-Ansicht: nur Freigaben. Firmenregeln liegen in den Einstellungen.
 function setBossView() {
@@ -2343,6 +2521,29 @@ document.addEventListener('keydown', (ev) => {
     demoReturned(state.selected).then(tick).catch((err) => console.warn(`Rückgabe nicht ausgelöst: ${err.message}`));
   }
 });
+
+// ---------- Schalter-Check ----------
+// Am Schalter wird ein anderes Auto oder ein Aufpreis angeboten: oben das Urteil (aus Code-Regeln, nie vom Modell) und ein Satz zum Vorlesen,
+// darunter gebucht gegen angeboten in zwei Spalten. Was am angebotenen Auto schlechter ist, trägt den Warnton, was besser ist, Grün.
+W.compare = (w) => {
+  const head = (x, label) => `<th scope="col"><span class="cmp-col">${esc(label)}</span><span class="policy-car${x.image ? '' : ' is-noimg'}">${x.image ? `<img src="${esc(x.image)}" alt="">` : I.car(28)}</span><span class="cmp-name">${esc(x.title)}</span>${x.sub ? `<span class="cmp-sub">${esc(x.sub)}</span>` : ''}</th>`;
+  const mark = { worse: I.alert(14), better: I.check(14, 3) };
+  const rows = (w.rows || []).map((r) => `<tr><th scope="row">${esc(r.label)}</th><td>${esc(r.booked)}</td><td${r.flag ? ` class="is-${esc(r.flag)}"` : ''}><span class="cmp-val">${mark[r.flag] || ''}<span>${esc(r.offered)}</span></span>${r.hint ? `<small>${esc(r.hint)}</small>` : ''}</td></tr>`).join('');
+  // Die empfohlene Antwort steht vorn und ist schwarz, die andere bleibt als ruhige Pille daneben.
+  const button = (x, lead) => `<button type="button" class="${lead ? 'w-action' : 'chip'}" ${act(x.action, x.label)}>${esc(x.label)}</button>`;
+  const acts = w.ok ? `${button(w.take, true)}${button(w.keep, false)}` : `${button(w.keep, true)}${button(w.take, false)}`;
+  return `<div class="widget w-compare is-${w.ok ? 'ok' : 'no'}" role="group" aria-label="Schalter-Check">
+      <div class="cmp-top"><span class="status-ico">${w.ok ? I.check(20) : I.x(20)}</span><p class="verdict">${esc(w.verdict)}</p></div>
+      <div class="cmp-say"><span class="row-sub">Zum Vorlesen am Schalter</span><p>„${esc(w.say)}“</p></div>
+      ${(w.notes || []).map((n) => `<p class="cmp-hint">${I.alert(16)}<span>${esc(n)}</span></p>`).join('')}
+      <table class="cmp"><caption class="sr-only">${esc(w.booked_label)} gegen angeboten</caption>
+        <thead><tr><td></td>${head(w.booked, w.booked_label)}${head(w.offered, 'Angeboten')}</tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      <div class="cmp-acts">${acts}</div>
+      <p class="w-note">Das angebotene Auto stammt aus den heutigen Angeboten von SIXT an der Station ${esc(w.station)}. Der Wagen am Schalter kann in der Ausstattung abweichen. Das Urteil folgt festen Regeln: dein Bedarf, die Firmenregeln, der Preis.</p>
+    </div>`;
+};
 
 // ---------- Versteckte Demo-Steuerung und Sprungmarken ----------
 // Strg+Umschalt+F: Flug fällt aus. Der Agent plant die betroffene Fahrt um und meldet sich von selbst im Chat.

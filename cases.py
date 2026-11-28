@@ -2208,6 +2208,7 @@ def _system(c: dict) -> str:
         "Nennt sie eine Gewohnheit, die über diese eine Fahrt hinaus gilt ('ich fahre nur Automatik', 'wir haben immer den Messekoffer dabei', "
         "'Vorabend geht nicht, ich habe abends ein Kind'), ruf sofort remember auf, ohne zu fragen, ob du es dir merken sollst. Der Code passt danach alle offenen Fahrten an. "
         "Was unten unter 'Gemerkte Vorlieben' steht, hat sie schon einmal gesagt: halte dich daran und frag nie erneut danach. "
+        "Wird ihr am Schalter ein anderes Auto oder ein Aufpreis angeboten, entscheidet counter_check: übernimm das Urteil und ändere die Buchung nicht selbst. "
         "Buchen kannst du nicht selbst: wenn alles passt, verweise auf den Knopf rechts.\n\n"
         "So schreibst du:\n"
         "Deutsch, per Du, ein bis drei kurze Sätze, freundlich und direkt. Wichtige Namen und Preise darfst du mit **doppelten Sternen** hervorheben. "
@@ -3434,7 +3435,7 @@ def _rules_pre(c: dict, text: str) -> tuple | None:
     if h:
         with LOCK:  # ändert auch andere Fahrten
             return tool_remember(c, *h)
-    return None
+    return _counter_said(c, text)  # Angebot am Schalter: der Vergleich, bevor die Autosuche unten das genannte Auto einfach übernimmt
 
 
 TOOLS.append(
@@ -3569,6 +3570,240 @@ def returned(case_id: str = "") -> dict | None:
         c["alert"] = True
         c["seq"] += 1
     return c
+
+
+# ---------- Schalter-Check: am Schalter wird ein anderes Auto oder ein Aufpreis angeboten ----------
+# Orca sagt in fünf Sekunden: nehmen oder nicht. Das Urteil fällt der Code (Sitze und Koffer gegen den Bedarf, Getriebe, Firmenregel über
+# trips.check, Antrieb, Spielraum nach der Freigabe), nie das Modell. Das angebotene Auto kommt aus den echten Angeboten der Station.
+
+COUNTER_SAID = re.compile(r"am schalter|aufpreis|upgrade|geben mir|gibt mir|bieten mir|bietet mir|angeboten|bekomme\b", re.I)
+CAR_KINDS = (("suv", "SUV"), ("kombi", "STATION_WAGON"), ("cabrio", "CONVERTIBLE"), ("coup", "COUPE"), ("van", "VAN"), ("bus", "VAN"), ("limousine", "SEDAN"))
+CAR_FILLER = {"den", "dem", "der", "die", "das", "ein", "eine", "einen", "einem", "statt", "auto", "wagen", "und", "oder", "mit", "für", "fuer", "euro", "eur",
+              "aufpreis", "pro", "tag", "am", "schalter", "mir", "geben", "gibt", "bieten", "bietet", "darf", "ich", "es", "ist", "nicht", "da", "an", "upgrade",
+              "diesel", "benziner", "benzin", "verbrenner", "automatik", "elektro", "elektrisch", "suv", "kombi", "van", "bus", "cabrio", "limousine", "neuen", "anderen"}
+_lowfirst = lambda s: s[:1].lower() + s[1:] if s[1:2].islower() else s  # noqa: E731  ("Über dem Budget" ja, "SUVs sind" nein)
+
+
+def _counter_find(c: dict, car: str) -> tuple[dict | None, bool, bool]:
+    """Das am Schalter genannte Auto in den echten Angeboten von SIXT: (Angebot, geraten, im Zeitraum der Buchung).
+    Erst nach dem Namen: im Zeitraum der Buchung, dann in den Angeboten derselben Station für andere Tage, dann an anderen Stationen
+    (Sitze, Koffer, Antrieb und Getriebe gelten unabhängig vom Tag). Sonst nach der Art (SUV, Kombi, elektrisch): das günstigste dieser Art, als Beispiel gekennzeichnet."""
+    b = c["booking"]
+    cur = b["offer"]
+    t = (car or "").lower().replace("volkswagen", "vw")
+    other = lambda o: o["title"] != cur["title"]  # noqa: E731
+    here = [o for o in (_safe(lambda: offers_for(b, full=True)) or offers_for(b)) if other(o)]
+    cached = sorted(_offers.items(), key=lambda kv: not kv[0].startswith(b["station"]["id"] + "|"))  # dieselbe Station zuerst
+    elsewhere = [o for _, (_, lst) in cached for o in lst if other(o)]
+    own = set(re.findall(r"[a-zäöüß0-9]+", cur["title"].lower()))
+    words = [w for w in re.findall(r"[a-zäöüß0-9]+", t) if len(w) >= 2 and w not in CAR_FILLER and w not in own]
+
+    def score(o: dict) -> int:
+        title = o["title"].lower()
+        return sum(1 for w in words if re.search(rf"\b{re.escape(w)}\b", title))
+
+    for pool, slot in ((here, True), (elsewhere, False)):
+        best = max((score(o) for o in pool), default=0)
+        if best:
+            hits = [o for o in pool if score(o) == best]
+            return hits[0], len({o["title"] for o in hits}) > 1, slot
+    group = next((g for k, g in CAR_KINDS if k in t), "")
+    electric = True if re.search(r"elektr|e-?auto|stromer", t) else False if re.search(r"diesel|benzin|verbrenner", t) else None
+    if group or electric is not None:
+        for pool, slot in ((here, True), (elsewhere, False)):
+            hits = [o for o in pool if (not group or group in o["group"]) and (electric is None or o["electric"] == electric)]
+            if hits:
+                return hits[0], True, slot
+    return None, False, True
+
+
+def tool_counter(c: dict, car: str, per_day=None, total=None, reason: str = "") -> tuple[str, list]:
+    """Schalter-Check: vergleicht das gebuchte Auto mit dem am Schalter angebotenen und fällt das Urteil aus Code-Regeln. Ändert nichts an der Buchung."""
+    b = c["booking"]
+    cur = b.get("offer")
+    if not cur:
+        return "Dafür brauche ich erst ein Auto in der Buchung.", []
+    num = lambda x: max(0.0, float(x)) if isinstance(x, (int, float)) and not isinstance(x, bool) else 0.0  # noqa: E731
+    days = b["days"]
+    up_day = round(num(per_day) or num(total) / days, 2)  # Aufpreis pro Tag
+    up = round(up_day * days, 2)
+    new_day = round(cur["price_day"] + up_day, 2)  # ohne genannten Aufpreis gilt der reservierte Preis
+    st, limit, want = b["station"]["title"], G.get("max_price_per_day"), _wants(c)
+    need_seats, need_bags = max(want["seats"], 1), want["bags"]
+    booked = c["status"] in ("pending", "approved")
+    nr = (c.get("approval") or {}).get("reservation") if booked else None
+    off, guess, slot = _counter_find(c, car)
+    if not off:
+        chk = trips.check({**cur, "price_day": new_day}, G)
+        money = "" if not up_day else (f" Mit {eur(up_day)} Aufpreis läge der Tagespreis bei {eur(new_day)}: "
+                                        + ("das passt zu den Firmenregeln." if chk["compliant"] else f"{_lowfirst(chk['reason'])}."))
+        needs = (f"mindestens {need_seats} {'Sitz' if need_seats == 1 else 'Sitze'}" + (f" und {need_bags} Koffer" if need_bags else "")
+                 + (" und Automatik" if want["automatic"] else ""))
+        name = f"„{car.strip()}“" if 0 < len(car.strip()) <= 30 else "Das angebotene Auto"
+        return (f"{name} finde ich in den Angeboten von SIXT nicht, Sitze und Koffer kann ich deshalb nicht prüfen. "
+                f"Frag am Schalter danach: du brauchst {needs}.{money} Im Zweifel bleib beim **{cur['title']}**."), []
+    _step(f"{off['title']} gegen {cur['title']} geprüft")
+    chk = trips.check({**off, "price_day": new_day}, G)  # Firmenregel: Budget mit Aufpreis, E-Auto, ausgeschlossene Fahrzeuggruppen
+    seats, bags = off.get("passengers") or 0, off.get("bags") or 0
+    had_seats, had_bags = cur.get("passengers") or 0, cur.get("bags") or 0
+    over_total = chk["compliant"] and bool(limit) and (b["price_total"] + up) / days > limit + 0.005
+    no: list[tuple[str, str]] = []  # (Grund fürs Urteil, Grund für den Satz am Schalter)
+    if seats < need_seats:
+        n = need_seats - seats
+        no.append((f"{n} {'Sitz' if n == 1 else 'Sitze'} zu wenig", f"er hat nur {seats} Sitze, ich brauche {need_seats}"))
+    if bags < need_bags:
+        no.append((f"{need_bags - bags} Koffer zu wenig", f"er fasst nur {bags} Koffer, ich brauche Platz für {need_bags}"))
+    if want["automatic"] and not off.get("automatic"):
+        no.append(("keine Automatik", "ich fahre nur Automatik"))
+    if not chk["compliant"]:
+        over = bool(limit) and new_day > limit
+        no.append((_lowfirst(chk["reason"]), f"{eur(new_day)} pro Tag liegen über dem Budget meiner Firma von {limit:g} €" if over else _lowfirst(chk["reason"])))
+    elif over_total:
+        no.append(("mit Aufpreis über dem Budget", f"mit Schutz und Extras liegt das über dem Budget meiner Firma von {limit:g} € pro Tag"))
+    if bool(off["electric"]) != bool(cur["electric"]):
+        if off["electric"]:
+            far = bool(c.get("oneway_km")) and not _ev_ok(off, c)
+            no.append(("Elektro statt Verbrenner", "ich habe einen Verbrenner gebucht" + (", und meine Strecke geht elektrisch nicht ohne Laden" if far else "")))
+        else:
+            no.append(("Verbrenner statt Elektro", "ich habe elektrisch gebucht"))
+    if c["status"] == "approved" and chk["compliant"] and not over_total and up > TOLERANCE:
+        no.append((f"Aufpreis über deinem Spielraum von {TOLERANCE:.0f} €", f"{eur(up)} Aufpreis muss {EMP['approver']} erst freigeben"))
+    ok = not no
+    if ok:
+        smaller = seats < had_seats or bags < had_bags
+        bigger = not smaller and (seats > had_seats or bags > had_bags)
+        size = "kleiner, reicht für dich" if smaller else "mehr Platz" if bigger else "gleiche Klasse" if off["acriss"][:1] == cur["acriss"][:1] else "gleich viel Platz"
+        verdict = f"Passt: {size}, {'im Budget' if limit else 'ohne Aufpreis' if not up_day else 'passt zu den Firmenregeln'}"
+        say = (f"Einverstanden, ich nehme den {off['title']} "
+               + (f"für {eur(up_day)} Aufpreis pro Tag, also {eur(new_day)} pro Tag." if up_day else f"ohne Aufpreis, zum reservierten Preis von {eur(cur['price_day'])} pro Tag.")
+               + " Bitte tragen Sie den Tausch in den Mietvertrag ein.")
+        text = f"**{verdict}.** Du kannst den **{off['title']}** nehmen. Unten stehen der Vergleich und ein Satz für den Schalter."
+    else:
+        verdict = "Nicht nehmen: " + ", ".join(x[0] for x in no[:2])
+        say = (f"Danke, ich bleibe bei meiner Reservierung{' ' + nr if nr else ''}: {cur['title']}. "
+               f"Der {off['title']} passt für mich nicht: {' und '.join(x[1] for x in no[:2])}.")
+        text = f"**{verdict}.** Bleib beim **{cur['title']}**. Unten stehen der Vergleich und ein Satz für den Schalter."
+    notes = []
+    if guess:
+        notes.append(f"Welches Auto genau gemeint ist, weiß ich nicht: verglichen habe ich mit dem günstigsten passenden an der Station, {off['title']}.")
+    diff = round(off["price_day"] - cur["price_day"], 2)  # Unterschied der regulären Tagespreise von SIXT heute
+    if not slot:  # Preise eines anderen Tages sagen nichts über heute: nur Sitze, Koffer, Antrieb und Getriebe zählen
+        notes.append(f"Für deinen Zeitraum steht der {off['title']} nicht in den Angeboten der Station {st}. Sitze, Koffer, Antrieb und Getriebe stammen aus SIXT-Angeboten für einen anderen Tag.")
+    elif not up_day and diff <= -1:
+        notes.append(f"Der {off['title']} kostet heute regulär {eur(off['price_day'])} pro Tag, {eur(-diff)} weniger als dein Auto. Wenn du ihn nimmst, frag nach dem niedrigeren Preis.")
+    elif up_day > max(diff, 0) + 1:
+        notes.append(f"Regulär kostet der {off['title']} heute " + (f"nur {eur(diff)} mehr pro Tag als dein Auto" if diff > 0 else "nicht mehr als dein Auto")
+                     + f". {eur(up_day)} Aufpreis pro Tag sind verhandelbar.")
+    flag = lambda a, z: "worse" if z < a else "better" if z > a else ""  # noqa: E731
+    drive = lambda o: "Elektro" if o["electric"] else "Verbrenner"  # noqa: E731
+    rows = [
+        {"label": "Sitze", "booked": str(had_seats or "?"), "offered": str(seats or "?"), "flag": flag(had_seats, seats), "hint": f"du brauchst {need_seats}" if seats < need_seats else ""},
+        {"label": "Koffer", "booked": str(had_bags or "?"), "offered": str(bags or "?"), "flag": flag(had_bags, bags), "hint": f"du brauchst {need_bags}" if bags < need_bags else ""},
+        {"label": "Antrieb", "booked": drive(cur), "offered": drive(off), "flag": "worse" if off["electric"] != cur["electric"] else "", "hint": ""},
+        {"label": "Getriebe", "booked": cur.get("transmission") or "?", "offered": off.get("transmission") or "?",
+         "flag": "worse" if cur.get("automatic") and not off.get("automatic") else "better" if off.get("automatic") and not cur.get("automatic") else "", "hint": ""},
+        {"label": "Pro Tag", "booked": eur(cur["price_day"]), "offered": eur(new_day), "flag": "worse" if up_day else "",
+         "hint": f"mit {eur(up_day)} Aufpreis" if up_day else "kein Aufpreis genannt"},
+        {"label": "Firmenregel", "booked": b["check"]["reason"], "offered": "Mit Schutz und Extras über dem Budget" if over_total else chk["reason"],
+         "flag": "" if chk["compliant"] and not over_total else "worse", "hint": ""},
+    ]
+    reopen = booked and (c["status"] == "pending" or not chk["compliant"] or over_total or up > TOLERANCE)  # dann braucht der Tausch eine neue Freigabe
+    w = {"type": "compare", "ok": ok, "verdict": verdict, "say": say, "notes": notes, "station": st, "guess": guess, "in_slot": slot,
+         "booked_label": "Gebucht" if booked else "Gewählt",
+         "booked": {"title": cur["title"], "image": cur.get("image"), "sub": f"Reservierung {nr}" if nr else ""},
+         "offered": {"title": off["title"], "image": off.get("image"), "sub": "Beispiel für diese Art" if guess else ""},
+         "rows": rows,
+         "keep": {"label": "Beim gebuchten Auto bleiben" if booked else f"Beim {cur['title']} bleiben", "action": {"type": "counter_keep"}},
+         "take": {"label": ("Angebot nehmen" if ok else "Trotzdem nehmen") + (", mit neuer Freigabe" if reopen else ""),
+                  "action": {"type": "counter_take", "offer_id": off["id"], "title": off["title"], "surcharge_day": up_day, "verdict": verdict,
+                             "reason": " ".join(str(reason or "").split())[:140]}}}
+    return text, [w]
+
+
+def _act_counter_keep(c: dict, action: dict) -> tuple[str, list]:
+    cur = c["booking"].get("offer") or {}
+    nr = (c.get("approval") or {}).get("reservation")
+    return f"Gut, du bleibst beim **{cur.get('title')}**" + (f", Reservierung {nr}" if nr else "") + ". An der Buchung ändert sich nichts.", []
+
+
+def _act_counter_take(c: dict, action: dict) -> tuple[str, list]:
+    """'Trotzdem nehmen': der Tausch am Schalter steht in der Buchung, zum reservierten Preis plus Aufpreis. Die Abweichung geht mit Grund an den Chef:
+    im Spielraum als Änderung ohne neue Freigabe (Regel wie in _reply, die Reservierung bleibt, den Wagen tauscht der Schalter), sonst als Notiz in der neuen Anfrage."""
+    b = c["booking"]
+    cur = b.get("offer")
+    oid = action.get("offer_id")
+    pool = (_safe(lambda: offers_for(b, full=True)) or []) + (_safe(lambda: offers_for(b)) or [])
+    off = next((x for x in pool if x["id"] == oid), None)  # im Zeitraum der Buchung bei SIXT buchbar: das Auto wechselt auch in der Buchung
+    seen = off or next((x for _, lst in list(_offers.values()) for x in lst if x["id"] == oid), None)  # sonst nur aus Angeboten für einen anderen Tag bekannt
+    name = (seen or {}).get("title") or " ".join(str(action.get("title") or "").split())[:60]
+    if not cur or not name or name == cur["title"]:
+        return "Dieses Angebot finde ich nicht mehr. Sag mir noch einmal, welches Auto dir angeboten wird.", []
+    try:
+        up_day = max(0.0, float(action.get("surcharge_day") or 0))
+    except (TypeError, ValueError):
+        up_day = 0.0
+    price = f", {eur(up_day)} Aufpreis pro Tag" if up_day else ", ohne Aufpreis"
+    why = " ".join(str(action.get("reason") or "").split())[:140]
+    verdict = " ".join(str(action.get("verdict") or "").split())[:140]
+    note = f"Am Schalter getauscht: {name} statt {cur['title']}{price}" + (f". Grund: {why}" if why else "") + (f". Urteil von Orca: {verdict}" if verdict else "")
+    before = _snap(b)
+    base = {"price_day": round(cur["price_day"] + up_day, 2), "price_total": round(cur["price_total"] + up_day * b["days"], 2), "counter": name}  # reservierter Preis plus Aufpreis
+    if off and c["status"] not in ("pending", "approved"):
+        swap = {**off, **base}  # noch nichts gebucht: das Angebot wechselt ganz
+    else:
+        # Gebucht (oder das Auto ist im Zeitraum nicht buchbar): Reservierung, Kilometer und Schutz bleiben die des gebuchten Angebots,
+        # gezeigt und geprüft wird das Auto, das sie am Schalter nimmt.
+        look = {k: seen[k] for k in ("title", "subtitle", "image", "image_large", "electric", "passengers", "bags", "transmission", "automatic", "group", "acriss")
+                if k in seen} if seen else {"title": name}
+        swap = {**cur, **look, **base}
+    swap.update(trips.check(swap, G))  # Firmenregel für das Auto, das sie nimmt, zum Preis mit Aufpreis
+    b["offer"] = swap
+    _finish(c)
+    a = c.get("approval") or {}
+    delta = round(b["price_total"] - (a.get("total") or b["price_total"]), 2)
+    if c["status"] == "approved" and b["check"]["compliant"] and delta <= TOLERANCE:  # dieselbe Regel wie der Spielraum in _reply
+        text = f"Eingetragen: **{name}** statt {cur['title']}{price}. Die Reservierung {a.get('reservation')} bleibt, den Wagen tauscht der Schalter."
+        after = _snap(b)
+        if any(after[k] != before[k] for k in after if k != "note"):
+            c["_counter"] = note  # _reply trägt die Änderung im Spielraum ein und informiert den Chef
+            return text, []
+        # nichts an Preis oder Auto in den Daten geändert: _reply sieht keine Änderung, die Abweichung steht trotzdem für den Chef fest
+        c.setdefault("adjustments", []).append({"at": time.time(), "text": note, "delta": 0.0})
+        return f"{text} Das liegt in deinem Spielraum von {TOLERANCE:.0f} € (ohne Mehrkosten), {EMP['approver']} ist informiert und muss nichts tun.", []
+    c["note"] = b["note"] = (f"{c['note']} " if c.get("note") else "") + note
+    _finish(c)  # die Notiz steht: eine Begründung wird nicht noch einmal gefragt
+    return f"**{name}** steht jetzt in der Buchung, {eur(b['price_total'])} gesamt. Die Abweichung steht als Notiz für {EMP['approver']} in der Anfrage.", []
+
+
+def _counter_said(c: dict, text: str) -> tuple | None:
+    """Einfache Erkennung im Regel-Agenten: 'die geben mir einen Kona statt dem Octavia', 'Diesel-SUV für 15 Euro Aufpreis, darf ich das?'."""
+    t = text.lower()
+    if not (COUNTER_SAID.search(t) or (re.search(r"\bstatt\b", t) and c["status"] in ("pending", "approved"))) or not c["booking"].get("offer"):
+        return None
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:€|euro|eur)\b", t)
+    amount = float(m.group(1).replace(",", ".")) if m else None
+    whole = bool(m and re.search(r"insgesamt|gesamt|einmalig|für die ganze", t))
+    if not amount and not _counter_find(c, text)[0]:
+        return None  # weder Auto noch Aufpreis erkannt: der Regel-Agent macht weiter wie bisher
+    return tool_counter(c, text, None if whole else amount, amount if whole else None)
+
+
+TOOLS.append(
+    {"name": "counter_check", "description": "Schalter-Check: am SIXT-Schalter wird ihr ein anderes Auto als das gebuchte oder ein Upgrade mit Aufpreis angeboten "
+     "('die geben mir einen Kona statt dem Octavia', 'Diesel-SUV für 15 Euro Aufpreis, darf ich das?'). Der Code vergleicht gebucht gegen angeboten "
+     "(Sitze, Koffer, Antrieb, Getriebe, Preis, Firmenregel) und fällt das Urteil. Ruf es sofort auf, ohne Rückfrage, und rate nicht selbst: "
+     "übernimm das Urteil aus dem Ergebnis in einem kurzen Satz. Ändert nichts an der Buchung, sie entscheidet danach selbst über die Knöpfe unter dem Vergleich. "
+     "Wähle danach nicht selbst ein anderes Auto.",
+     "parameters": {"type": "object", "properties": {
+         "car": {"type": "string", "description": "Das angebotene Auto, wie sie es nennt: Modell ('Hyundai Kona') oder Art ('Diesel-SUV', 'Kombi', 'E-Auto')"},
+         "surcharge_per_day": {"type": "number", "description": "Aufpreis pro Tag in Euro, falls genannt"},
+         "surcharge_total": {"type": "number", "description": "Aufpreis für die ganze Miete in Euro, falls sie ihn so nennt"},
+         "reason": {"type": "string", "description": "Warum getauscht werden soll, falls sie es sagt, z. B. 'gebuchtes Auto nicht da'"}},
+         "required": ["car"]}})
+MORE_TOOLS["counter_check"] = lambda c, a: tool_counter(c, str(a.get("car") or ""), a.get("surcharge_per_day"), a.get("surcharge_total"), str(a.get("reason") or ""))
+MORE_ACTS["counter_keep"] = _act_counter_keep
+MORE_ACTS["counter_take"] = _act_counter_take
+STEP_LABELS["counter_check"] = "Angebot am Schalter gegen deine Buchung prüfen"
 
 
 # ---------- Nachfrage-Vorschau für SIXT ----------
