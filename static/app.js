@@ -679,14 +679,14 @@ const W = {
     const many = m?.legs?.length > 0;
     // Kennzahlen auf der Kartenbühne: Strecke, Fahrzeit, ganze Fahrt. Ohne echte Route nur die geschätzte Strecke.
     const ch = m?.charge;
-    const chargeFig = ch && (ch.stops ? ['Laden unterwegs', `${ch.stops}<small>${ch.stops === 1 ? 'Stopp' : 'Stopps'}</small>${mapDur(ch.minutes)}`] : ['Akku bei Rückgabe', `${ch.arrive_pct}<small>%</small>`]);
+    const chargeFig = ch?.stops ? ['Laden unterwegs', mapDur(ch.minutes)] : null;
+    // Weniger ist mehr: Strecke, Fahrzeit und, nur wenn nötig, die Ladezeit. Die ganze Strecke steht rechts in der Buchung.
     const figs = !m ? [] : m.real
-      ? [[many ? 'Bis zum ersten Termin' : 'Einfache Strecke', km(m.km)], m.minutes && ['Fahrzeit', mapDur(m.minutes)], m.total_km && [many ? 'Ganze Fahrt' : 'Hin und zurück', km(m.total_km)], chargeFig].filter(Boolean)
+      ? [[many ? 'Ganze Fahrt' : 'Strecke', km(many ? m.total_km : m.km)], m.minutes && ['Fahrzeit', mapDur(m.minutes)], chargeFig].filter(Boolean)
       : [['Einfache Strecke, geschätzt', km(w.distance_km ?? m.km ?? '')], chargeFig].filter(Boolean);
     const label = m ? `Karte der Fahrt: ${m.points.map((p) => p.label).join(', ')}${m.km ? `. ${m.km} Kilometer einfache Strecke` : ''}` : '';
-    const evNote = ch ? ` Laden: Schätzung mit rund ${ch.range_km} km echter Reichweite (Winter, Autobahn), Ladesäulen aus OpenStreetMap.` : '';
-    const note = (w.note ? `${w.note} ` : '') + (!m ? (w.distance_km ? `Rund ${w.distance_km} km einfache Strecke (Schätzung über die Luftlinie).` : '')
-      : (m.real ? 'Route: OpenStreetMap, Fahrzeit ohne Verkehr. Karte: Esri.' : 'Schätzung über die Luftlinie, die Route war gerade nicht abrufbar. Karte: Esri.') + evNote);
+    const note = !m ? (w.distance_km ? 'Strecke geschätzt.' : '')
+      : (m.real ? 'Karte: Esri, Route: OpenStreetMap.' : 'Strecke geschätzt. Karte: Esri.') + (ch?.stops ? ' Ladestopps geschätzt.' : '');
     return `<div class="widget w-trip" role="group" aria-label="Tagesablauf">${m ? mapSvg(m, { label, figs }) : ''}${timeline(w.stops.map((s) => ({ time: s.time, label: s.label, sub: s.sub, cls: s.kind === 'meeting' ? 'is-stop' : s.kind === 'charge' ? 'is-charge' : '', icon: s.kind === 'pickup' ? I.home(13) : s.kind === 'return' ? I.back(13) : s.kind === 'charge' ? I.bolt(13) : I.pin(13) })))}${note ? `<p class="w-note">${esc(note)}</p>` : ''}</div>`;
   },
   offers: (w, d) => {
@@ -1114,7 +1114,7 @@ const specsHtml = (o) => [
 
 // Fakten der Buchung, zweispaltig. Für die Buchungsspalte und die Freigabe-Karte des Chefs. changed(...) markiert vom Chat geänderte Zeilen.
 function factsHtml(b, changed = () => '') {
-  const [kst, ...kstName] = String(b.cost_center || '').split(' ');
+  const [kst] = String(b.cost_center || '').split(' ');
   const km = b.mileage_info;
   const over = km?.included_km != null && b.trip_km != null && km.included_km < b.trip_km ? b.trip_km - km.included_km : 0;
   const extras = b.extras_info || [];
@@ -1124,7 +1124,7 @@ function factsHtml(b, changed = () => '') {
     <div class="fact${changed('protection')}"><dt>${I.shield(15)}Schutz</dt><dd>${esc(b.protection_info.title)}<small>${esc(b.protection_info.text || '')}</small></dd></div>
     ${km ? `<div class="fact${changed('mileage')}"><dt>${ICO.road}Kilometer</dt><dd>${esc(km.title)}<small>${b.trip_km != null ? `Strecke rund ${esc(b.trip_km)} km` : esc(km.text || '')}${over ? ` <b class="fact-warn">${esc(over)} km darüber</b>` : ''}</small></dd></div>` : ''}
     ${extras.length ? `<div class="fact${changed('extras')}"><dt>${ICO.plus}Extras</dt><dd>${extras.map((x) => esc(x.title || x.label)).join(', ')}</dd></div>` : ''}
-    <div class="fact"><dt>${I.tag(15)}Kostenstelle</dt><dd>${esc(kst)}<small>${esc(kstName.join(' '))}${b.project ? ` · Projekt: ${esc(b.project)}` : ''}</small></dd></div>
+    <div class="fact"><dt>${I.tag(15)}Kostenstelle</dt><dd>${esc(kst)}${b.project ? `<small>${esc(b.project)}</small>` : ''}</dd></div>
   </dl>`;
 }
 
@@ -1256,7 +1256,7 @@ function bookingFoot(d, prev = null) {
   // Der Knopf heißt immer nach der Aktion. Gesperrt trägt er ein Schloss, der Grund steht als offene Punkte direkt darüber.
   const label = d.status === 'declined' ? 'Erneut buchen' : b.check.compliant ? 'Jetzt buchen' : 'Buchen und Freigabe anfragen';
   const why = n === 1 ? 'Gesperrt, eine Frage ist noch offen' : `Gesperrt, ${n} Fragen sind noch offen`;
-  const fine = b.can_checkout ? `<p class="b-fine">Ein Klick genügt. Danach gibt ${esc(b.approver)} frei, bezahlt wird bei der Abholung.</p>` : '';
+  const fine = b.can_checkout ? `<p class="b-fine">${esc(b.approver)} gibt frei, bezahlt wird bei Abholung.</p>` : '';
   const ready = prev && !prev.can && b.can_checkout ? ' is-ready' : '';
   return `${head}${declined}${asks}${total}<button type="button" class="cta${ready}" id="cta" ${b.can_checkout ? '' : `disabled${n ? ` title="${why}"` : ''}`}>${b.can_checkout ? '' : ICO.lock}<span>${esc(label)}</span></button>${fine}`;
 }
@@ -1685,7 +1685,7 @@ function renderApprovals(data) {
   const moved = fx.places($('approval-list'), '.approval, .approvals-sub, .protect-slot');
   $('approval-list').innerHTML = (open.length || done.length)
     ? `${open.map(card).join('')}${PROTECT_SLOT}${done.length ? `<h2 class="approvals-sub">Entschieden</h2>${done.map(card).join('')}` : ''}`
-    : `<div class="empty">Sobald jemand aus deinem Team bucht, erscheint die Anfrage hier.</div>${PROTECT_SLOT}`;
+    : PROTECT_SLOT;
   renderProtect(); // Schutz-Entscheid: sofort aus dem letzten Stand, die Zahlen kommen frisch nach
   fx.glide($('approval-list'), '.approval, .approvals-sub, .protect-slot', moved);
   refreshProtect();
@@ -1985,22 +1985,22 @@ function protectHtml(p) {
     const busy = o.key === protect.busy;
     const pick = busy ? `${SPIN}Wird gesetzt` : on ? `${I.check(13, 3)}Firmenstandard` : 'Als Standard wählen';
     const sum = Number(o.total) > 0.005
-      ? `<b class="num">${eur.format(o.total)}</b><small class="num">für ${n(p.days, 'Miettag', 'Miettage')}<br>im Schnitt ${eur.format(o.per_day)} pro Tag</small>`
+      ? `<b class="num">${eur.format(o.total)}</b><small class="num">${eur.format(o.per_day)} pro Tag</small>`
       : `<b class="num">${eur.format(0)}</b><small>ohne Aufpreis</small>`;
     return `<button type="button" class="protect-opt${o.key === protect.set ? ' is-set' : ''}" data-protect="${esc(o.key)}" aria-pressed="${on}"${busy ? ' aria-busy="true"' : ''}>
       <span class="protect-name">${esc(o.title)}</span><span class="protect-text">${esc(o.text || '')}</span><span class="protect-sum">${sum}</span><span class="protect-pick">${pick}</span>
     </button>`;
   };
   const source = p.real === true
-    ? `Echte SIXT-Preise aus den Entwürfen der anstehenden Fahrten: pro Tag im Schnitt, die Summe über alle ${n(p.days, 'Miettag', 'Miettage')}.`
+    ? 'Echte SIXT-Preise.'
     : 'Die Preise sind Demo-Werte, keine SIXT-Preise.';
   return `<div class="widget protect">
-    <div class="w-head"><span class="w-title">Schutz für anstehende Fahrten</span>${p.approver ? `<span class="w-meta">Entscheidet ${esc(p.approver)}</span>` : ''}</div>
+    <div class="w-head"><span class="w-title">Schutz für anstehende Fahrten</span></div>
     <div class="verdict">${esc(claim)}</div>
     ${lede ? `<p class="protect-lede">${esc(lede)}</p>` : ''}
     <div class="protect-opts" role="group" aria-label="Firmenstandard für den Schutz wählen">${p.options.map(opt).join('')}</div>
     <p class="protect-note" role="status">${esc(protect.note)}</p>
-    <p class="w-note">${source} Dein Klick setzt den Firmenstandard und gilt sofort für alle offenen Fahrten.</p>
+    <p class="w-note">${source} Gilt sofort für alle offenen Fahrten.</p>
   </div>`;
 }
 
@@ -2304,7 +2304,7 @@ function drawDemand(fresh = new Set()) {
   });
 
   $('demand-claim').innerHTML = `<span>${T.trips} Fahrten erkannt,</span> <span>${T.detected} davon noch nicht gebucht</span>`;
-  $('demand-lede').innerHTML = `${T.lead_days != null ? `<b>Im Schnitt ${T.lead_days} Tage vor der Abholung.</b> ` : ''}Genug Vorlauf, um die Flotte je Station zu planen und früh ein Angebot zu machen.`;
+  $('demand-lede').innerHTML = T.lead_days != null ? `Im Schnitt ${T.lead_days} Tage vor der Abholung erkannt.` : '';
   $('demand-keys').innerHTML = [...D_STATES].reverse().map(([k, long]) => `<span class="d-key"><i class="mk is-${k}"></i>${long}<b class="num">${T[k]}</b></span>`).join('');
   $('demand-origin').innerHTML = `<span class="d-key"><i class="mk is-pending is-live"></i><span><b>Echt und live:</b> ${dCount(T.real)} von ${esc(d.company)}</span></span>
     <span class="d-key"><i class="mk is-pending"></i><span><b>Simuliert:</b> ${dCount(T.simulated)} von ${T.simulated_companies} erfundenen Firmenkunden</span></span>`;
@@ -2328,7 +2328,7 @@ function drawDemand(fresh = new Set()) {
   if (focus?.day) [...grid.querySelectorAll('button.d-cell')].find((b) => b.dataset.station === focus.station && b.dataset.day === focus.day)?.focus({ preventScroll: true });
 
   // Mögliche Engpässe: reine Ableitung aus den Marken darüber (die Tage mit den meisten Abholungen an einer Station), als Sprungmarken.
-  $('demand-hot').innerHTML = d.hotspots.length ? `<p class="d-hots-label"><b>Mögliche Engpässe:</b> die Tage mit den meisten Abholungen an einer Station, abgeleitet aus den gezeigten Fahrten.</p>
+  $('demand-hot').innerHTML = d.hotspots.length ? `<p class="d-hots-label"><b>Mögliche Engpässe</b></p>
     <div class="d-hots-row">${d.hotspots.map((h) => `<button type="button" class="d-hot" data-station="${esc(h.station)}" data-day="${esc(h.day)}" aria-pressed="${dSame(demand.sel, h)}"><span class="num">${esc(fmtShort.format(date(h.day)))}</span><b>${esc(h.station)}</b><span class="d-hot-n num">${h.trips}<span class="sr-only"> Abholungen</span></span></button>`).join('')}</div>` : '';
   fx.rollAll($('demand'), numSel, nums);
   demand.panel = '';
@@ -2549,7 +2549,7 @@ function renderPrefs(list) {
     el.innerHTML = `<div class="prefs-head"><h2>Wie immer</h2>${n ? `<span class="rail-count">${n} gemerkt</span>` : ''}</div>${n
       ? `<ul class="prefs-list">${list.map((p) => `<li class="pref${fresh.has(p.id) ? ' is-new' : ''}" title="${esc([p.from && `Gesagt bei: ${p.from}`, p.why && `Grund: ${p.why}`].filter(Boolean).join('. '))}"><span>${esc(cap(p.text))}</span><button type="button" class="pref-del" data-forget="${esc(p.id)}" aria-label="Vergessen: ${esc(p.text)}">${I.x(12)}</button></li>`).join('')}</ul>`
       : '<p class="prefs-empty">Sag Orca einmal, was für dich immer gilt. Es steht dann hier und gilt für jede Fahrt.</p>'}`;
-    el.hidden = false;
+    el.hidden = !n;
   }
   syncMemory();
 }
@@ -2866,9 +2866,9 @@ function renderStack(how = '') {
     : asking ? `${total === 1 ? 'Eine Entscheidung' : `${total} Entscheidungen`}, dann ${d.trips === 1 ? 'ist eine Fahrt' : `sind ${d.trips} Fahrten`} fertig`
       : `${trips(d.ready.count)} fertig`;
   const prep = d.preparing ? `<span class="stack-prep">${SPIN}${d.preparing === 1 ? 'Ein Vorschlag wird' : `${d.preparing} Vorschläge werden`} noch gebaut</span>` : '';
-  const sub = (mode === 'booked' ? `<span>Die Anfragen liegen bei ${esc(who)}. Jede Antwort von eben steht im Chat der Fahrt.</span>`
-    : asking ? `<span>Alles andere hat Orca schon vorbereitet. Ein Tipp je Karte, die Buchung zeigt sofort, was sich ändert.</span>${prep}`
-      : '<span>Alle Fragen sind geklärt. Jede Antwort steht im Chat der Fahrt.</span>')
+  const sub = (mode === 'booked' ? `<span>Liegt zur Freigabe bei ${esc(who)}.</span>`
+    : asking ? `<span>Den Rest hat Orca vorbereitet.</span>${prep}`
+      : '<span>Alles geklärt.</span>')
     + (stack.error ? `<span class="stack-error" role="alert">${esc(stack.error)}</span>` : '');
   if ($('stack-title').textContent !== title) $('stack-title').textContent = title;
   if ($('stack-sub').innerHTML !== sub) $('stack-sub').innerHTML = sub;
@@ -2887,7 +2887,7 @@ function renderStack(how = '') {
   }
   if ($('stack-wait')) $('stack-wait').textContent = stackWaitText();
   const foot = mode === 'card'
-    ? `<div class="stack-keys" aria-hidden="true"><span><span class="key">Enter</span>nimmt die Empfehlung</span><span>Zahlen wählen direkt</span></div><button type="button" class="btn btn-text stack-chat" data-open="${esc(item.case_id)}">${CHAT_ICON}Fahrt im Chat öffnen</button>`
+    ? `<button type="button" class="btn btn-text stack-chat" data-open="${esc(item.case_id)}">${CHAT_ICON}Fahrt im Chat öffnen</button>`
     : '';
   if ($('stack-foot').innerHTML !== foot) $('stack-foot').innerHTML = foot;
   if (mode === 'card') stackBooking(item.case_id);
@@ -3139,9 +3139,8 @@ function connectorTile(c) {
   else if (c.status === 'demo' && c.connect) action = `<a class="btn btn-line conn-btn" href="${esc(c.connect)}">Echten Kalender verbinden</a>`;
   return `<article class="conn${c.status === 'soon' ? ' is-soon' : ''}">
     <div class="conn-top"><span class="conn-ico">${connLogo(c.id)}</span><span class="conn-state ${cls}">${c.status === 'connected' ? I.check(13, 3) : ''}${esc(label)}</span></div>
-    <h2 class="conn-name">${esc(c.name)}</h2><p class="conn-kind">${esc(c.kind)}${c.account ? ` · ${esc(c.account)}` : ''}</p>
+    <h2 class="conn-name">${esc(c.name)}</h2>${c.account ? `<p class="conn-kind">${esc(c.account)}</p>` : ''}
     <p class="conn-text">${esc(c.text)}</p>
-    ${c.note ? `<p class="conn-note">${esc(c.note)}</p>` : ''}
     ${action ? `<div class="conn-foot">${action}</div>` : ''}
   </article>`;
 }

@@ -586,7 +586,7 @@ def _questions(c: dict) -> list[dict]:
     m = c.get("merge")
     if m and m["state"] == "open" and b["return"] < m["return"]:
         qs.append({"key": "merge", "label": "Zweiten Termin klären",
-                   "text": f"Am selben Tag steht noch **{m['title']}** um {_dt(m['start']):%H:%M} an. Soll der Wagen dafür gleich mitlaufen?",
+                   "text": f"Um {_dt(m['start']):%H:%M} folgt noch **{m['title']}**. Auto gleich behalten?",
                    "chips": [{"label": f"Ja, bis {_dt(_fit(st, m['return'], 'return')):%H:%M} behalten", "action": {"type": "answer", "key": "merge", "value": "yes"}},
                              {"label": "Nein, getrennt buchen", "action": {"type": "answer", "key": "merge", "value": "no"}}]})
     chain = m if m and m["state"] == "yes" and m.get("chain") else None  # durchgemietet: die Rückgabe richtet sich nach dem zweiten Termin
@@ -778,29 +778,24 @@ def _intro(c: dict) -> dict:
     o = b["offer"]
     if not o:
         return _msg("agent", f"Für **{e['title']}** habe ich an der Station {b['station']['title']} gerade kein Angebot gefunden. Sag mir, ab wo oder wann du fahren willst.")
-    why = "Elektrisch, wie es die Firmenregeln bevorzugen, und im Budget." if o["electric"] else "Das günstigste passende Auto im Firmenbudget."
-    km = c.get("oneway_km")
-    if km and o["electric"]:
+    # Kurz halten: Auto, Preis und Zeiten stehen rechts in der Buchung, hier nur das Warum und was auffällt
+    why = "Elektrisch und im Budget." if o["electric"] else "Das günstigste passende Auto im Budget."
+    if c.get("oneway_km") and o["electric"]:
         ch = ((_trip_widget(c).get("map") or {}).get("charge")) or {}
         if ch.get("stops"):
-            why += (f" Hin und zurück sind es rund {round(km * 2 / 10) * 10} km. Dafür plane ich {ch['stops']} Ladestopp{'s' if ch['stops'] > 1 else ''} "
-                    f"an Schnellladern auf der Strecke ein, zusammen etwa {ch['minutes']} Minuten. Du siehst sie auf der Karte.")
-        else:
-            why += f" Hin und zurück sind es rund {round(km * 2 / 10) * 10} km, das geht ohne Laden."
-            if ch.get("arrive_pct") is not None:
-                why += f" Du gibst das Auto mit etwa {ch['arrive_pct']} Prozent Akku zurück."
-    where = c["plan"]["note"] if c.get("flight") else f"Abholung {_when(b['pickup'])} an der Station {b['station']['title']}."
-    text = (f"Für **{e['title']}** steht dein Vorschlag: **{o['title']}** für {eur(b['price_total'])} gesamt. "
-            f"{where} {why}")
+            n = ch["stops"]
+            why += f" Unterwegs {'ein Ladestopp' if n == 1 else f'{n} Ladestopps'}, zusammen etwa {ch['minutes']} Minuten."
+    text = f"**{o['title']}** für {eur(b['price_total'])}. {why}"
+    if c.get("flight"):
+        text += f" {c['plan']['note']}"
     qs = c.get("questions") or []
     plan, km = b.get("mileage_info"), b.get("trip_km")
     more = next((m for m in b["options"]["mileage"] if m["included_km"] is None), None)
     km_chip = None
     if plan and km and plan.get("included_km") and km > plan["included_km"] and more:
         fee = round((km - plan["included_km"]) * (plan.get("extra_km") or 0), 2)
-        text += (f" Im Preis sind {plan['included_km']} km, deine Strecke hat hin und zurück rund {km} km: "
-                 + (f"das wären rund {eur(fee)} Nachzahlung, " if fee else "")
-                 + f"unbegrenzte Kilometer kosten einmalig {eur(more['price_total'])}.")
+        text += (f" Deine Strecke hat rund {km} km, im Preis sind {plan['included_km']} km"
+                 + (f" (rund {eur(fee)} Nachzahlung)." if fee else "."))
         km_chip = {"label": f"Unbegrenzte Kilometer für {eur(more['price_total'])}", "action": {"type": "set_mileage", "id": more["id"]}}
     chips = ([km_chip] if km_chip else []) + [{"label": "Andere Autos zeigen", "action": {"type": "show", "what": "offers"}},
              {"label": "Geht das elektrisch?" if not o["electric"] else "Lieber ein Verbrenner", "action": {"type": "show", "what": "ev" if not o["electric"] else "plain"}},
@@ -810,8 +805,6 @@ def _intro(c: dict) -> dict:
     if qs:
         text += "\n\n" + qs[0]["text"]
         chips = qs[0]["chips"] + ([km_chip] if km_chip else [])
-    else:
-        text += "\n\nWenn das passt, buchst du rechts mit einem Klick."
     return _msg("agent", text, widgets, chips)
 
 
@@ -902,11 +895,8 @@ def _add_charging(c: dict, out: dict, rt: dict, legs: list, points: list):
     before = [s for s in stops if s["km"] < km]
 
     def item(s, t):
-        sub = f"{s['kw']} kW, " if s["kw"] else ""
-        sub += f"{s['arrive_pct']} auf {s['leave_pct']} Prozent, etwa {s['minutes']} Minuten"
-        if s.get("estimate"):
-            sub += " (Lage geschätzt)"
-        return {"kind": "charge", "time": t, "label": f"Laden: {s['label']}", "sub": sub}
+        sub = f"{s['minutes']} min, {s['arrive_pct']} auf {s['leave_pct']} %" + (" (geschätzt)" if s.get("estimate") else "")
+        return {"kind": "charge", "time": t, "label": s["label"], "sub": sub}
     t0, waited = _dt(b["pickup"]), 0
     for i, s in enumerate(before):
         line.insert(1 + i, item(s, _when(_iso(t0 + timedelta(minutes=s["km"] * per_km + waited)))))
@@ -918,7 +908,7 @@ def _add_charging(c: dict, out: dict, rt: dict, legs: list, points: list):
         waited += s["minutes"]
     line.append(ret)
     if out_min:
-        out["note"] = f"Auf dem Hinweg kommen rund {out_min} Minuten Laden dazu. Plane die Abfahrt entsprechend früher ein."
+        pass  # steht schon im Chat-Text
 
 
 # ---------- Tools: was Chips, Widgets und der Agent an der Buchung tun können ----------
@@ -979,14 +969,11 @@ def _ev_switch(c: dict) -> tuple[str, list]:
     if not ch:
         return "", []
     if not ch["stops"]:
-        return f" Der Akku reicht für die ganze Fahrt, du gibst das Auto mit etwa {ch['arrive_pct']} Prozent zurück.", []
+        return " Der Akku reicht ohne Laden.", []
     n = ch["stops"]
-    text = (f" Für die ganze Fahrt reicht der Akku nicht ganz. Ich habe {'einen Ladestopp' if n == 1 else f'{n} Ladestopps'} an Schnellladern "
-            f"direkt an der Strecke eingeplant, zusammen etwa {ch['minutes']} Minuten.")
+    text = f" Unterwegs {'ein Ladestopp' if n == 1 else f'{n} Ladestopps'}, zusammen etwa {ch['minutes']} Minuten."
     if ch["outbound_min"]:
-        text += f" Davon {ch['outbound_min']} Minuten auf dem Hinweg, plane die Abfahrt etwas früher ein."
-    else:
-        text += " Geladen wird erst auf dem Rückweg, dein Termin ist davon nicht betroffen."
+        text += f" {ch['outbound_min']} Minuten davon auf dem Hinweg, also etwas früher los."
     return text, [w]
 
 
@@ -1365,11 +1352,9 @@ def _chain_offer(a: dict, z: dict):
                 w = _chain_widget(a, z, one)
                 a["chain"] = {"with": z["id"], "title": z["event"]["title"], "state": "open", "one": one["price_total"], "two": w["two"]}
                 late = _chain_late(z)
-                text = (f"Mir ist etwas aufgefallen: Du gibst das Auto {_when(ba['return'])} an der Station {ba['station']['title']} zurück "
-                        f"und holst dort {_when(bz['pickup'])} für **{z['event']['title']}** wieder eins ab. Als eine Miete kostet der "
-                        f"**{one['title']}** {eur(one['price_total'])} statt {eur(w['two'])}"
-                        + (f", und du kommst pünktlich statt erst gegen {late[0]:%H:%M} an." if late else ".")
-                        + " Soll ich durchmieten?")
+                text = (f"Am {_when(bz['pickup'])[:-6]} brauchst du für **{z['event']['title']}** wieder ein Auto. "
+                        f"Durchmieten kostet {eur(one['price_total'])} statt {eur(w['two'])}"
+                        + (f" und du bist pünktlich." if late else ".") + " Soll ich?")
                 a["messages"].append(_msg("agent", text, [w], _chain_chips()))
                 a["alert"] = True
                 a["seq"] += 1
@@ -2788,17 +2773,17 @@ def _trip_questions(c: dict) -> list[dict]:
     if "passengers" not in info:
         # soft: Orca nimmt "allein, normales Gepäck" an. Die Frage steht im Chat, sperrt aber den Buchen-Knopf nicht.
         qs.append({"key": "passengers", "label": "Mitfahrer und Gepäck klären", "soft": True,
-                   "text": "Fährst du allein, oder nimmst du Kollegen oder viel Gepäck mit? Danach richte ich die Größe des Autos.",
+                   "text": "Fährst du allein?",
                    "chips": [{"label": label, "action": {"type": "answer", "key": "passengers", "value": v}}
                              for label, v in (("Allein", "1"), ("Zu zweit", "2"), ("Zu dritt oder mehr", "4"), ("Mit viel Gepäck", "bags"))]})
     if "project" not in info:
         qs.append({"key": "project", "label": "Projekt oder Kunde angeben", "soft": True,
-                   "text": f"Auf welches Projekt oder welchen Kunden läuft die Fahrt? Schreib es mir, sonst läuft sie nur über deine Kostenstelle {EMP['cost_center']}.",
+                   "text": "Auf welches Projekt läuft die Fahrt?",
                    "chips": [{"label": "Nur Kostenstelle", "action": {"type": "answer", "key": "project", "value": ""}},
                              {"label": "Interne Fahrt", "action": {"type": "answer", "key": "project", "value": "Intern"}}]})
     if b.get("offer") and not b["check"]["compliant"] and not c.get("note"):
         qs.append({"key": "reason", "label": "Begründung für die Freigabe",
-                   "text": f"Das Auto liegt über den Firmenregeln ({b['check']['reason']}). Warum brauchst du genau dieses? {EMP['approver']} sieht deine Begründung bei der Freigabe.",
+                   "text": f"Das Auto liegt über den Firmenregeln. Warum brauchst du genau dieses? {EMP['approver']} sieht die Begründung.",
                    "chips": [{"label": label, "action": {"type": "answer", "key": "reason", "value": label}}
                              for label in ("Wichtiger Kundentermin", "Viel Gepäck oder Material", "Nichts anderes frei")]})
     return qs

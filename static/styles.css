@@ -1743,3 +1743,20 @@ button.d-trip:focus-visible { outline-offset: -3px; border-radius: var(--radius-
 .msg-source-who::before { content: "·"; margin-right: 6px; }
 .msg-source-demo { padding: 2px 8px; border-radius: var(--pill); border: 1px solid var(--line); font-size: 13px; }
 .msg-quote { margin: -6px 0 0; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--line); color: var(--ink-2); font-size: 15px; line-height: 1.45; max-width: 62ch; overflow-wrap: anywhere; }
+
+/* ---------- Ruhig und einheitlich ----------
+   Eine Seitenüberschrift, ein Einleitungssatz, eine Fußnote: gleich groß auf jeder Seite (Fahrten, Freigaben, SIXT, Einstellungen).
+   Kleine Zusatzbeschriftungen, die nichts entscheiden, sind ausgeblendet. Weniger ist mehr. */
+:root { --title: 40px; --lede: 16px; }
+:is(.approvals-head h1, .settings h1, .demand-head h1, .stack-head h2, .chat-empty h2) {
+  font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase;
+  font-size: var(--title); line-height: .96; letter-spacing: .008em; text-wrap: balance;
+}
+:is(.approvals-head .lede, .settings .lede, .demand-lede, .stack-sub, .chat-empty p) {
+  margin-top: 8px; color: var(--ink-2); font-size: var(--lede); font-weight: 400; line-height: 1.45; letter-spacing: 0; max-width: 60ch;
+}
+.w-note { font-size: 12px; padding: 8px 16px 10px; }
+/* Kopfzeile: nur Namen im Rollen-Umschalter, keine Unterzeilen */
+.brand-sub, .role-job, .rail-count { display: none; }
+.settings-nav button small { display: none; }
+@media (max-width: 600px) { .role-job { display: inline; } }
