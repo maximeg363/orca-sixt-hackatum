@@ -63,7 +63,10 @@ export const disconnectConnector = (id) => post(`/api/connectors/${encodeURIComp
 export const sendMessage = (id, text) => post(`/api/cases/${encodeURIComponent(id)}/messages`, { text });
 
 // Aktion aus Chip oder Widget, z. B. { type: 'select_offer', offer_id }. label erscheint als eigene Nachricht.
-export const sendAction = (id, action, label) => post(`/api/cases/${encodeURIComponent(id)}/messages`, { action, label });
+// voice (nur der Chat): Die Aktion wirkt sofort, den Antworttext schreibt das Modell danach. Die Nachricht kommt dann mit
+// { text: '', draft (Vorlage des Codes), writing: true }, der Text wächst in loadActivity().voices[Nachricht-ID] und steht am Ende in text.
+// Ohne Modell, bei Zeitlimit oder für reine Anzeigen kommt wie bisher sofort der fertige Text. Nachrichten vom Modell tragen by: 'model'.
+export const sendAction = (id, action, label, voice = false) => post(`/api/cases/${encodeURIComponent(id)}/messages`, voice ? { action, label, voice: true } : { action, label });
 
 // One-Click-Checkout: bucht und schickt die Freigabe an den Chef.
 export const checkout = (id) => sendAction(id, { type: 'checkout' });
@@ -91,8 +94,9 @@ export const decide = (id, decision, comment) => post(`/api/approvals/${encodeUR
 
 export const resetDemo = () => post('/api/demo/reset');
 
-// Live-Protokoll des laufenden Chat-Zugs: { busy, steps: [Text], text, writing }. text ist die Antwort, soweit das Modell sie schon
-// geschrieben hat (Streaming), writing: es schreibt gerade. Während eine Nachricht läuft etwa alle 120 ms abfragen.
+// Live-Protokoll des laufenden Chat-Zugs: { busy, steps: [Text], text, writing, voices }. text ist die Antwort, soweit das Modell sie schon
+// geschrieben hat (Streaming), writing: es schreibt gerade. voices { Nachricht-ID: Text bisher }: Nachrichten, deren Text das Modell
+// nachträglich schreibt (siehe sendAction, proaktive Meldungen). Während eine Nachricht läuft oder geschrieben wird etwa alle 120 ms abfragen.
 export const loadActivity = (id) => json(`/api/cases/${encodeURIComponent(id)}/activity`);
 
 // Demo-Auslöser: Flug fällt aus. Der Agent plant die betroffene Fahrt um und meldet sich von selbst (summary.alert = true).

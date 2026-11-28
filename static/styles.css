@@ -227,7 +227,13 @@ button { font: inherit; color: inherit; }
 .live-step { display: block; }
 /* Live-Text: die Antwort wächst an ihrem endgültigen Platz. Sobald Text da ist, rückt das Protokoll darunter und zeigt leise nur den laufenden Schritt.
    --h (app.js, hold) hält die Höhe der Nachricht, damit am Ende des Chats nichts springt, wenn das Protokoll geht und Widgets kommen. */
-.msg.is-held { min-height: var(--h, 0); align-content: start; }
+.msg.is-held, .msg-text.is-held { min-height: var(--h, 0); align-content: start; }
+/* Nachträglich geschriebener Text (Antwort auf einen Klick, proaktive Meldung): der unsichtbare Entwurf hält den Platz, der Text des Modells wächst darüber */
+.msg-text.is-writing { display: grid; }
+.msg-text.is-writing > * { grid-area: 1 / 1; min-width: 0; }
+.msg-ghost { visibility: hidden; }
+.msg-ink .typing { width: 14px; height: 14px; margin-top: 6px; border-color: var(--ink-3); border-right-color: transparent; }
+.msg.is-live .msg-ink .w:not(.is-new) { animation: none; }
 .msg.is-saying .live-done { display: none; }
 .msg.is-saying .live-now { min-height: 22px; color: var(--ink-3); font-size: 13px; font-weight: 400; }
 .msg.is-saying .typing { width: 14px; height: 14px; justify-self: center; border-color: var(--ink-3); border-right-color: transparent; }
@@ -489,7 +495,7 @@ button { font: inherit; color: inherit; }
    .is-done (Klick, Taste, nächste Nachricht) beendet alles sofort. Verzögerung --d setzt app.js je Baustein. */
 @media (prefers-reduced-motion: no-preference) {
   .msg.is-live:not(.is-done) .w { animation: word .26s ease-out backwards; }
-  .say .w.is-new { animation: word .26s ease-out backwards; }
+  .say .w.is-new, .msg .msg-ink .w.is-new { animation: word .26s ease-out backwards; }
   .msg.is-live:not(.is-done) .msg-body > .widget, .msg.is-live:not(.is-done) .w-offers > .w-head { animation: part .44s var(--spring) backwards; animation-delay: var(--d, 0ms); }
   .msg.is-live:not(.is-done) :is(.chip, .offer) { animation: part .4s var(--spring) backwards; animation-delay: calc(var(--d, 0ms) + var(--k, 0) * 40ms); }
   :is(.chip, .offer):nth-child(2) { --k: 1; }
@@ -1840,6 +1846,8 @@ button.d-trip:focus-visible { outline-offset: -3px; border-radius: var(--radius-
 .roles.is-away button[aria-selected="true"] { color: var(--on-black); }
 .roles.is-away:not(.has-thumb) button[aria-selected="true"] { background: rgb(255 255 255 / .16); }
 
+/* Die Einstellungen sind ihr eigener Bezugsrahmen: unsichtbare Felder (PDF-Auswahl) scrollen mit ihnen und verlängern nicht die Seite unter der Kopfzeile */
+.settings { position: relative; }
 /* Navigation der Einstellungen: oben der Rückweg, darunter zwei Gruppen (für mich, für die Firma) */
 .settings-nav .settings-back { display: inline-flex; align-items: center; justify-self: start; gap: 6px; padding: 8px 14px 8px 8px; border-radius: var(--pill); color: var(--ink-2); font-size: 15px; }
 .settings-nav .settings-back:hover { color: var(--ink); }
@@ -1914,4 +1922,19 @@ button.d-trip:focus-visible { outline-offset: -3px; border-radius: var(--radius-
 @media (max-width: 960px) {
   .settings-inner { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .settings-nav { position: static; }
+}
+/* Beamer (1280x720): der Kopf der Chef-Ansicht wird flacher, damit "Freigeben" ohne Scrollen zu sehen ist.
+   Die Vorgaben rücken rechts neben Titel und Einleitungssatz, ihre Beschriftung bleibt nur für Screenreader. Die Karte rückt enger zusammen. */
+@media (max-height: 800px) and (min-width: 961px) {
+  .approvals { padding-top: 20px; }
+  .approval:not(.is-done) .approval-actions .btn { min-height: 48px; }
+  .approval:not(.is-done) .approval-actions .approval-counter { min-height: 58px; padding-block: 8px; }
+  .approvals-head { grid-template-columns: auto minmax(0, 1fr); }
+  .approvals-head .lede { grid-area: 2 / 1; }
+  .standing { grid-area: 1 / 2 / 3 / 3; align-self: end; justify-content: flex-end; margin-top: 0; }
+  .standing h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  #approval-list > :first-child { margin-top: 16px; }
+  .approval:not(.is-done) .approval-main { padding: 14px 22px 18px; gap: 12px; }
+  .approval:not(.is-done) .approval-note { padding: 8px 14px; }
+  .approval:not(.is-done) .facts { gap: 10px 20px; padding-top: 12px; }
 }

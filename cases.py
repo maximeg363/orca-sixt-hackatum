@@ -1793,8 +1793,11 @@ def act(c: dict, action: dict, say: str | None = None) -> dict:
                 text, widgets = _restore(c, saved, err), []
                 say = None  # eine Fehlermeldung formuliert niemand um
             m = _reply(c, before, text, widgets, c.pop("_chips", None))  # _chips: Aktion will eigene Antwortknöpfe (engine.py)
-            if say is not None and t in VOICED:
-                _voice(c, m, "click", say)
+            # Vom Modell formuliert wird, was die Buchung ändert oder einordnet. Reine Anzeigen (show) und Quittungen ("Passt so", Projekt, Begründung)
+            # behalten die Vorlage: dort gibt es nichts einzuordnen, und der Text steht ohne Wartezeit da.
+            if say is not None and t in VOICED and not (t == "answer" and action.get("key") in ("pickup_late", "return_early", "project", "reason")):
+                was, now = before.get("price") or 0, c["booking"].get("price_total") or 0
+                _voice(c, m, "click", say, f"Gesamtpreis vorher {eur(was)}, jetzt {eur(now)}." if abs(was - now) > 0.005 else "Der Gesamtpreis ist gleich geblieben.")
             return m
     finally:
         _end(c)
@@ -4126,6 +4129,7 @@ _minds = ThreadPoolExecutor(max_workers=8)  # Modellaufrufe im Hintergrund, para
 MIND_VERSION = "3"  # hochzählen, wenn sich die Aufgaben unten ändern: alte Cache-Einträge gelten dann nicht mehr
 INTRO_LIMIT = float(os.environ.get("ORCA_INTRO_LIMIT", "12"))  # Sekunden je Vorschlag, danach gilt die Vorlage
 VOICE_LIMIT = float(os.environ.get("ORCA_VOICE_LIMIT", "6"))   # Sekunden je Antworttext, danach gilt die Vorlage
+VOICE_FIRST = 3.0  # kommt bis dahin kein erstes Wort, gilt die Vorlage: niemand wartet auf einen Satz
 LLM_CACHE = Path(__file__).with_name(".llm_cache.json")
 _cache_lock = threading.Lock()
 _cache_mem: dict = {}
@@ -4214,7 +4218,7 @@ def _state(c: dict) -> str:
     return _system(c).split("\n\nFirmenregeln:", 1)[1]
 
 
-def _mind(c: dict, msgs: list, allowed: tuple = (), rounds: int = 3, limit: float = 10.0, live=None) -> tuple[str, list, str]:
+def _mind(c: dict, msgs: list, allowed: tuple = (), rounds: int = 3, limit: float = 10.0, live=None, first: float = 0, think: bool = True) -> tuple[str, list, str]:
     """Begrenzter Modelllauf neben dem Chat: derselbe Systemblock und dieselbe Tool-Liste wie im Chat (ein gemeinsamer Prompt-Cache),
     ausgeführt werden aber nur die Tools aus allowed. live(text) bekommt den wachsenden Text. Liefert (Text, Tool-Aufrufe, Tool-Ergebnisse).
     Wirft bei Zeitlimit, Fehler oder Ablehnung: der Aufrufer nimmt dann die Vorlage des Codes."""
@@ -4230,10 +4234,12 @@ def _mind(c: dict, msgs: list, allowed: tuple = (), rounds: int = 3, limit: floa
                             {"type": "text", "text": "Firmenregeln:" + state_part}])
         if not allowed:
             args["tool_choice"] = {"type": "none"}  # nur formulieren: ändert den Cache von Tools und Systemblock nicht
+        if not think:
+            args["thinking"] = {"type": "disabled"}  # ein Satz zum Umformulieren braucht kein Nachdenken: das erste Wort kommt früher
         part = ""
         with _claude.with_options(timeout=left, max_retries=0).messages.stream(**args) as stream:
             for ev in stream:
-                if time.time() - t0 > limit:
+                if time.time() - t0 > limit or (first and not part and not text and time.time() - t0 > first):
                     raise TimeoutError("Zeitlimit für das Modell überschritten")
                 if ev.type == "text":
                     part += ev.text
@@ -4387,7 +4393,7 @@ def _open(c: dict):
 
 # ----- 2. Antworten auf Klicks und proaktive Meldungen: der Code liefert sofort, das Modell formuliert danach -----
 
-def _voice(c: dict, m: dict, why: str, label: str = ""):
+def _voice(c: dict, m: dict, why: str, label: str = "", more: str = ""):
     """Lässt das Modell den Text einer Nachricht schreiben, die der Code schon mit Widgets, Chips und Vorlagentext angehängt hat.
     Die Nachricht geht sofort raus (text leer, draft = Vorlage, writing = true), der Text wächst danach in activity().voices[id].
     Am Ende steht in text der Modelltext oder, bei Zeitlimit, Fehler oder erfundenen Zahlen, die Vorlage."""
@@ -4395,10 +4401,10 @@ def _voice(c: dict, m: dict, why: str, label: str = ""):
         return
     m["draft"], m["text"], m["writing"] = m["text"], "", True
     c.setdefault("voices", {})[m["id"]] = ""
-    _minds.submit(_voice_run, c, m, why, label)
+    _minds.submit(_voice_run, c, m, why, label, more)
 
 
-def _voice_run(c: dict, m: dict, why: str, label: str):
+def _voice_run(c: dict, m: dict, why: str, label: str, more: str = ""):
     draft, text = m["draft"], ""
     try:
         with LOCK:
@@ -4409,20 +4415,28 @@ def _voice_run(c: dict, m: dict, why: str, label: str):
         if not msgs or msgs[0]["role"] != "user":
             msgs.insert(0, {"role": "user", "content": f"(Neuer Kalendertermin erkannt: {c['event']['title']})"})
         if why == "click":
-            task = (f"(Sie hat gerade „{label}“ angetippt. Der Code hat das schon ausgeführt, die Buchung rechts zeigt es. Ergebnis laut Code: «{draft}»\n"
+            task = (f"(Sie hat gerade „{label}“ angetippt. Der Code hat das schon ausgeführt, die Buchung rechts zeigt es. Ergebnis laut Code: «{draft}» {more}\n"
                     "Schreib jetzt deine Antwort an sie, höchstens zwei kurze Sätze: was sich dadurch geändert hat und was daraus für genau diese Fahrt folgt. "
-                    "Steht im Ergebnis am Ende eine Frage, bleibt genau diese Frage dein letzter Satz, in deinen Worten. "
+                    "Steht im Ergebnis am Ende eine Frage, bleibt genau diese Frage dein letzter Satz, in deinen Worten. Steht dort keine Frage, stellst du auch keine "
+                    "und bietest nichts Neues an. "
                     "Beträge und Uhrzeiten nur aus dem Ergebnis oder dem Stand, nichts dazuerfinden, kein Tool.)")
         else:
             task = (f"(Du meldest dich von selbst, sie hat nichts gefragt. Anlass: {why}. Meldung des Codes mit allen Fakten: «{draft}»\n"
                     "Schreib diese Meldung in deinen Worten, höchstens drei kurze Sätze: zuerst, was passiert ist, dann, was du schon getan hast oder vorschlägst. "
-                    "Steht in der Meldung eine Frage, bleibt sie dein letzter Satz. Beträge, Uhrzeiten und Namen nur aus der Meldung, nichts dazuerfinden, kein Tool.)")
+                    "Steht in der Meldung eine Frage, bleibt sie dein letzter Satz, sonst stellst du keine. Beträge, Uhrzeiten und Namen nur aus der Meldung, "
+                    "nichts dazuerfinden, kein Tool.)")
         msgs.append({"role": "user", "content": task})
-        said, _, _ = _mind(c, msgs, (), rounds=1, limit=VOICE_LIMIT, live=lambda t: c["voices"].__setitem__(m["id"], t) if m["id"] in c.get("voices", {}) else None)
+        said, _, _ = _mind(c, msgs, (), rounds=1, limit=VOICE_LIMIT, first=VOICE_FIRST, think=False, live=lambda t: c["voices"].__setitem__(m["id"], t) if m["id"] in c.get("voices", {}) else None)
         said = _tidy(said)
-        if said and len(said) <= max(420, 2 * len(draft)) and _grounded(said, draft + " " + state) and ("?" in said or "?" not in draft):
+        # Der Code behält das letzte Wort: belegte Zahlen, und genau dann eine Frage, wenn auch die Vorlage eine stellt (an ihr hängen die Antwortknöpfe)
+        why = ("kein Text" if not said else "zu lang" if len(said) > max(420, 2 * len(draft)) else "Betrag, Uhrzeit oder Wochentag nicht belegt" if not _grounded(said, " ".join([draft, more, state]))
+               else "Frage dazuerfunden oder weggelassen" if ("?" in said) != ("?" in draft) else "")
+        if why:
+            print(f"[orca] Antworttext {c['id']}: Vorlage statt Modell ({why})")  # nur der Grund, nie Inhalte oder Schlüssel
+        else:
             text = said
     except Exception as err:
+        print(f"[orca] Antworttext {c['id']}: Vorlage statt Modell ({type(err).__name__})")
         _mind_failed(err)
     finally:
         with LOCK:

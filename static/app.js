@@ -844,7 +844,10 @@ function messageHtml(m, d) {
   if (m.role === 'user') return `<div class="msg msg-user" data-mid="${esc(m.id)}"><div class="bubble">${esc(m.text)}</div></div>`;
   const chips = m.chips?.length ? `<div class="chips">${m.chips.map((c) => `<button type="button" class="chip ${c.action?.type === 'checkout' ? 'chip-go' : ''}" ${act(c.action, c.label)}>${esc(c.label)}</button>`).join('')}</div>` : '';
   const widgets = (m.widgets || []).map((w) => (W[w.type] ? W[w.type](w, d) : '')).join('');
-  return agentMsg(`${sourceHtml(m.source)}${m.text ? `<div class="msg-text">${rich(m.text)}</div>` : ''}${widgets}${chips}`, '', m.id);
+  // writing: Das Modell schreibt den Text gerade erst (watchWriting). Der unsichtbare Entwurf hält den Platz frei, damit Widgets und Chips nicht rutschen.
+  const text = m.writing ? `<div class="msg-text is-writing" data-writing><div class="msg-ghost" aria-hidden="true">${rich(m.draft || '')}</div><div class="msg-ink"><span class="typing" aria-hidden="true"></span></div></div>`
+    : m.text ? `<div class="msg-text">${rich(m.text)}</div>` : '';
+  return agentMsg(`${sourceHtml(m.source)}${text}${widgets}${chips}`, '', m.id);
 }
 
 // Herkunft einer Nachricht aus der Quellen-Engine: Quelle, Absender und das Zitat, auf dem die Info beruht.
@@ -1024,6 +1027,7 @@ function renderThread(full) {
   if (d.status === 'error') thread.innerHTML = agentMsg(`<div class="msg-text"><p>Für diesen Termin konnte ich bei SIXT kein Angebot holen: ${esc(d.error || 'unbekannter Fehler')}.</p></div><div class="chips"><button type="button" class="chip" data-retry>Erneut versuchen</button></div>`, 'is-temp');
   syncSelection(d);
   renderSuggest(d);
+  watchWriting(); // eine Nachricht, deren Text das Modell gerade erst schreibt, wächst live weiter
   $('message').placeholder = d.status === 'preparing' ? 'Gleich kannst du schreiben' : d.status === 'pending' || d.status === 'approved' ? 'Noch eine Frage zu dieser Fahrt?' : $('message').clientWidth < 560 ? 'Was soll anders sein?' : PLACEHOLDER;
 }
 
@@ -1453,6 +1457,79 @@ function renderSay(text, writing) {
   node.querySelector('.live').hidden = !!text && writing;
 }
 
+// Nachträglich geschriebener Text (Antwort auf einen Klick, proaktive Meldung): Die Nachricht steht schon mit Widgets und Chips da,
+// die Buchung rechts ist längst umgestellt. Ihr Text wächst aus loadActivity().voices und landet am Ende fest in der Nachricht.
+const inks = new Map(); // Nachricht-ID auf { text, born, since }
+let inkTimer = 0;
+function inkWords(box, mid, text, final = false) {
+  const st = inks.get(mid) || { text: '', born: [] };
+  inks.set(mid, st);
+  if (text === st.text && !final) return;
+  if (!text.startsWith(st.text)) st.born = [];
+  st.text = text;
+  const el = $('thread-scroll');
+  const atEnd = el.scrollHeight - el.clientHeight - el.scrollTop < 40;
+  const ink = box.querySelector('.msg-ink');
+  ink.innerHTML = rich(final ? text : openBold(text));
+  const now = performance.now();
+  let fresh = 0;
+  wordSpans(ink).forEach((span, i) => {
+    if (st.born[i] == null) st.born[i] = now + fresh++ * 22;
+    const age = now - st.born[i];
+    if (age >= 260 || reducedMotion()) return;
+    span.classList.add('is-new');
+    span.style.animationDelay = `${Math.round(-age)}ms`;
+  });
+  if (final) { // fertig: der Platzhalter geht, die Höhe bleibt, damit unter dem Text nichts springt
+    box.style.setProperty('--h', `${Math.ceil(box.getBoundingClientRect().height)}px`);
+    box.classList.add('is-held');
+    box.querySelector('.msg-ghost')?.remove();
+    box.removeAttribute('data-writing');
+    inks.delete(mid);
+  }
+  if (atEnd) scrollDown();
+}
+function watchWriting() {
+  if (inkTimer || !$('thread').querySelector('[data-writing]')) return;
+  const id = state.selected;
+  const tick = async () => {
+    const boxes = [...$('thread').querySelectorAll('[data-writing]')];
+    if (!boxes.length || state.selected !== id) return stop();
+    const a = await loadActivity(id).catch(() => null);
+    if (state.selected !== id) return stop();
+    const done = [];
+    boxes.forEach((box) => {
+      const mid = box.closest('.msg')?.dataset.mid;
+      const st = inks.get(mid) || { text: '', born: [], since: Date.now() };
+      inks.set(mid, st);
+      const text = a?.voices?.[mid];
+      if (a && text == null) done.push([box, mid]); // nicht mehr in Arbeit: der fertige Text steht in der Nachricht
+      else if (Date.now() - st.since > 15000) inkWords(box, mid, box.querySelector('.msg-ghost')?.textContent || '', true); // Notanker: die Vorlage
+      else if (text) inkWords(box, mid, text);
+    });
+    if (done.length) {
+      const d = await loadCase(id).catch(() => null);
+      if (d && state.selected === id) {
+        done.forEach(([box, mid]) => {
+          if (!box.isConnected) return;
+          const m = d.messages.find((x) => x.id === mid);
+          if (m?.writing) return;
+          inkWords(box, mid, m?.text || box.querySelector('.msg-ghost')?.textContent || '', true);
+          const mine = state.detail?.id === id && state.detail.messages.find((x) => x.id === mid);
+          if (mine && m) Object.assign(mine, { text: m.text, writing: false, draft: '', by: m.by });
+        });
+      }
+    }
+    if (state.selected === id && $('thread').querySelector('[data-writing]')) inkTimer = setTimeout(tick, 120);
+    else stop();
+  };
+  const stop = () => {
+    inkTimer = 0;
+    if (state.selected !== id) watchWriting(); // inzwischen ist eine andere Fahrt offen: dort weiterschauen, falls auch sie gerade geschrieben wird
+  };
+  inkTimer = setTimeout(tick, 100);
+}
+
 function renderActivity(steps) {
   const live = $('thread').querySelector('.msg-agent.is-temp .live');
   if (!live || !steps.length || Number(live.dataset.n) === steps.length) return;
@@ -1506,7 +1583,7 @@ $('thread').addEventListener('click', (ev) => {
   const id = state.selected;
   fx.from(el); // Antwort-Chip: die eigene Blase kommt von dort
   if (action.type === 'checkout') run('', () => checkout(id));
-  else run(el.dataset.label, () => sendAction(id, action, el.dataset.label));
+  else run(el.dataset.label, () => sendAction(id, action, el.dataset.label, true)); // true: die Aktion wirkt sofort, den Antworttext schreibt das Modell danach
 });
 
 // Auf schmalen Schirmen ist die Buchung eine Leiste: Tipp auf das Auto klappt die Details auf, Tipp daneben oder Escape schließt sie.
@@ -1579,7 +1656,7 @@ $('suggest').addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-act]');
   if (!el) return;
   const id = state.selected;
-  run(el.dataset.label, () => sendAction(id, JSON.parse(el.dataset.act), el.dataset.label));
+  run(el.dataset.label, () => sendAction(id, JSON.parse(el.dataset.act), el.dataset.label, true));
 });
 
 // Der Abstand über der ersten Nachricht folgt der echten Höhe des Kopfes.
@@ -1699,8 +1776,10 @@ function counterButton(o, k) {
 function counterNeeds(k) {
   const n = k?.needs;
   const parts = n ? [n.seats && `mindestens ${n.seats} Sitze`, n.bags && `${n.bags} Koffer`, n.automatic && 'Automatik'].filter(Boolean) : [];
-  return parts.length ? ` Passend heißt hier: ${esc(parts.join(', '))}${n.from?.length ? ` (${esc(n.from.join(', '))})` : ''}.` : '';
+  return parts.length ? ` Passend: ${esc(parts.join(', '))}.` : '';
 }
+// Woher die Anforderungen stammen (Antworten zur Fahrt, gemerkte Vorlieben, Begründung): steht als Hinweis beim Überfahren, damit die Karte kurz bleibt.
+const counterFrom = (k) => (k?.needs?.from?.length ? ` title="Erkannt aus: ${esc(k.needs.from.join(', '))}"` : '');
 
 // Entschieden per Gegenvorschlag: was statt des Wunsches freigegeben wurde.
 const counteredLine = (k) => (k ? `<p class="approval-adj">${I.car(16)}<span><b>Dein Gegenvorschlag:</b> ${esc(k.to)} statt ${esc(k.from)}, <span class="num">${eur.format(k.saving)}</span> weniger als angefragt.</span></p>` : '');
@@ -1732,7 +1811,7 @@ function approvalCard(d, limit, was = '', newAdj = 0) {
     <div class="approval-main">
       ${top}
       ${checkHtml(b, b.check.notes.join('. ') || b.check.reason)}
-      ${a.alternative ? `<p class="approval-note"><b>Mehrkosten ${eur.format(a.alternative.extra)}</b> gegenüber dem günstigsten passenden Auto im Budget (${esc(a.alternative.title)}, ${eur.format(a.alternative.price_total)}).${counterNeeds(a.counter)}</p>` : ''}
+      ${a.alternative ? `<p class="approval-note"${counterFrom(a.counter)}><b>Mehrkosten ${eur.format(a.alternative.extra)}</b> gegenüber dem günstigsten passenden Auto im Budget (${esc(a.alternative.title)}, ${eur.format(a.alternative.price_total)}).${counterNeeds(a.counter)}</p>` : ''}
       ${d.note ? `<p class="approval-note"><b>Begründung von ${first}:</b> ${esc(d.note)}</p>` : ''}
       ${factsHtml(b)}
       <div class="approval-actions">
@@ -2475,7 +2554,11 @@ function jump(at) {
   const target = sec && $(sec);
   if (!target) return;
   const lit = target.querySelector(mark) || target;
-  (block === 'center' ? lit : target).scrollIntoView({ block });
+  // Nur die Einstellungen scrollen (kein scrollIntoView: das würde auch die Seite unter der Kopfzeile verschieben)
+  const pane = $('settings');
+  const box = (block === 'center' ? lit : target).getBoundingClientRect();
+  const top = box.top - pane.getBoundingClientRect().top + pane.scrollTop;
+  pane.scrollTop = block === 'center' ? top - (pane.clientHeight - box.height) / 2 : top - 24;
   lit.classList.remove('is-landed');
   requestAnimationFrame(() => fx.once(lit, 'is-landed', 2400));
   $(focus)?.focus({ preventScroll: true });
