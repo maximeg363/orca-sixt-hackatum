@@ -286,8 +286,11 @@ def offers_for(b: dict, full: bool = False) -> list[dict]:
     first = sixt.call("GetOffers", base)
     pages = [first]
     if full:
-        rest = range(2, min(first.get("total_pages", 1), 8) + 1)
+        total = first.get("total_pages", 1)
+        rest = range(2, min(total, 12) + 1)
         pages += list(_pages.map(lambda n: sixt.call("GetOffers", {**base, "page": n}), rest))  # parallel: spart mehrere Sekunden
+        if total > 12:  # große Stationen: die teuersten gezielt dazuholen, die Liste ist nach Preis sortiert
+            pages += list(_pages.map(lambda n: sixt.call("GetOffers", {**base, "show_most_expensive": True, "page": n}), range(1, 4)))
     else:
         pages.append(sixt.call("GetOffers", {**base, "show_electric_only": True}))
     seen, out = set(), []
@@ -316,9 +319,11 @@ def _safe(fn):
 
 # ---------- E-Auto: Reichweite und Ladestopps (Schätzung) ----------
 
-def _range(title: str) -> int:
+def _range(title: str, when: str | None = None) -> int:
+    """Geschätzte Reichweite. In den Wintermonaten 20 Prozent weniger."""
     t = title.lower()
-    return next((v for k, v in CHAT["ev_range_km"].items() if k in t), CHAT["ev_range_km"]["default"])
+    km = next((v for k, v in CHAT["ev_range_km"].items() if k in t), CHAT["ev_range_km"]["default"])
+    return int(km * 0.8) if when and int(when[5:7]) in (11, 12, 1, 2, 3) else km
 
 
 def ev_plan(title: str, a, b, from_label: str, to_label: str) -> dict:
@@ -416,11 +421,14 @@ def retry(c: dict):
 def _ev_ok(o: dict, c: dict) -> bool:
     """E-Auto nur vorschlagen, wenn Hin- und Rückweg ohne Laden drin sind."""
     km = c.get("oneway_km")
-    return bool(km) and km * 2 <= _range(o["title"]) * 0.75
+    return bool(km) and km * 2 <= _range(o["title"], c["event"]["start"]) * 0.75
 
 
 def _choose(offers: list[dict], c: dict) -> dict | None:
     ok = [o for o in offers if o["compliant"] and (o["passengers"] or 0) >= 4]
+    if (c.get("oneway_km") or 0) * 2 > 250:  # lange Strecke: kein Kleinstwagen, lieber fünf Sitze, Kofferraum und Automatik
+        roomy = [o for o in ok if (o["passengers"] or 0) >= 5 and (o["bags"] or 0) >= 3]
+        ok = [o for o in roomy if o["automatic"]] or roomy or ok
     if G.get("allow_electric", True):
         ev = [o for o in ok if o["electric"] and _ev_ok(o, c)]
         if ev:
@@ -1160,11 +1168,18 @@ def _act(c: dict, t: str, action: dict) -> tuple[str, list]:
             b["station"], b["pickup"], b["return"], b["offer"] = r["station"], r["pickup"], r["return"], r["offer"]
             c["flight"] = False
             c["oneway_km"] = r.get("oneway_km") or c.get("oneway_km")
+            if r.get("merge") and c.get("merge"):
+                c["merge"]["state"] = "yes"
+            c["acks"] = {}
             _finish(c)
             again = ""
             if c["status"] in ("pending", "approved"):
-                c["status"], c["approval"] = "open", None
-                again = f" Weil sich die Buchung geändert hat, braucht sie eine neue Freigabe von {EMP['approver']}."
+                if b["check"]["compliant"] and b["price_total"] <= (r.get("old_total") or 0) + 0.005:
+                    c["_keep_approval"] = True  # im Budget und nicht teurer: die Freigabe bleibt gültig
+                    again = f" Die Buchung bleibt im Budget und wird nicht teurer, {EMP['approver']} wird nur informiert."
+                else:
+                    c["status"], c["approval"] = "open", None
+                    again = f" Weil die Buchung teurer geworden ist, braucht sie eine neue Freigabe von {EMP['approver']}."
             return (f"Umgeplant: Abholung {_when(b['pickup'])} an der Station **{b['station']['title']}**, "
                     f"**{b['offer']['title']}** für {eur(b['price_total'])}.{again}"), [_trip_widget(c)]
         if t == "answer" and action.get("key") == "replan" and c.get("replan"):
@@ -1195,7 +1210,8 @@ def _act(c: dict, t: str, action: dict) -> tuple[str, list]:
             m["state"] = action.get("value", "no")
             if m["state"] == "yes":
                 text, widgets = tool_times(c, None, m["return"])
-                text = f"Gut, der Wagen läuft bis nach **{m['title']}** weiter. " + text.split(". ", 1)[-1]
+                b = c["booking"]
+                text = f"Gut, der Wagen läuft bis nach **{m['title']}** weiter: Rückgabe {_when(b['return'])}, der Preis liegt bei {eur(b['price_total'])}."
             else:
                 other = CASES.get(m["event_id"])
                 if other and other["status"] == "linked":
@@ -1216,13 +1232,13 @@ def _reply(c: dict, before: dict, text: str, widgets: list, chips: list | None =
     real = [k for k in b["changed"] if k != "note"]
     if real and c["status"] == "declined":
         c["status"] = "open"
-    elif real and c["status"] in ("pending", "approved"):  # eine freigegebene Buchung darf sich nicht still ändern
+    elif real and c["status"] in ("pending", "approved") and not c.pop("_keep_approval", False):  # eine freigegebene Buchung darf sich nicht still ändern
         c["status"], c["approval"] = "open", None
         text = (text + " " if text else "") + f"Weil sich die Buchung geändert hat, braucht sie eine neue Freigabe von {EMP['approver']}."
     c["seq"] += 1
     qs = c.get("questions") or []
     if by_model:
-        if not chips and qs:  # das Modell hat keine Vorschläge gesetzt: die Antwortknöpfe zur offenen Grundfrage zeigen
+        if not chips and qs and "?" not in (text or ""):  # keine eigene Frage des Modells: Antwortknöpfe zur offenen Grundfrage zeigen
             chips = qs[0]["chips"]
         elif not chips and b["changed"] and b["can_checkout"] and c["status"] == "open":
             chips = [{"label": "Jetzt buchen", "action": {"type": "checkout"}}]
@@ -1488,7 +1504,14 @@ def _system(c: dict) -> str:
         "Keine Listen, keine Überschriften, keine Gedankenstriche, keine Pfeilzeichen, keine Emojis. "
         "Wiederhole nicht, was ein Widget schon zeigt, sondern sag in einem Satz, was daraus folgt. "
         "Nach Tool-Aufrufen schreibst du immer selbst einen abschließenden Satz. Sprich nie von Widgets, Tools oder Systemen, sag einfach 'hier' oder 'unten'. "
-        "Wenn du Autos zeigst, empfiehl genau eins davon mit Grund, statt nur aufzuzählen.\n\n"
+        "Wenn du Autos zeigst, empfiehl genau eins davon mit Grund, statt nur aufzuzählen. "
+        "Nenne nur Autos und Preise, die wörtlich im Ergebnis von find_cars aus diesem Zug stehen, nie welche aus dem Gedächtnis oder aus früheren Zügen. "
+        "Korrigiere oder entschuldige dich nicht für frühere Antworten, sag einfach, was jetzt gilt. "
+        "Sag nie, was du nicht getan hast ('ich habe noch nichts geändert'). Bei einem eindeutigen Wunsch ('nimm den Tesla', 'mit Kindersitz', 'den günstigsten') "
+        "führst du ihn direkt aus: find_cars mit select=true, set_extra, set_mileage. Nur bei einer echten Auswahlfrage ('was gibt es Sportliches?') zeigst du erst und empfiehlst eins. "
+        "'Gebucht' oder 'reserviert' sagst du nie, solange der Knopf rechts nicht gedrückt wurde: bis dahin ist ein Auto 'gewählt' oder 'in der Buchung'. "
+        "Nenne Preise so, wie sie im Tool-Ergebnis stehen, und sag 'bleibt' nur, wenn sich der Preis wirklich nicht geändert hat. "
+        "Antworte in der Sprache, in der die Reisende schreibt.\n\n"
         f"Firmenregeln: {G['text']} E-Autos sind {'erlaubt und bevorzugt' if G.get('allow_electric', True) else 'nicht erlaubt'}. "
         f"Kostenstelle {EMP['cost_center']}. Jede Buchung gibt {EMP['approver']} frei.\n"
         f"Termin: {e['title']}, {'ganztägig ab ' + e['start'] if e.get('all_day') else _when(e['start']) + ' bis ' + _dt(e['end']).strftime('%H:%M')}, Ort: {e.get('location')}.\n"
@@ -1525,10 +1548,14 @@ def _agent_claude(c: dict, text: str) -> tuple:
     msgs = _history(c, text)
     widgets: list = []
     last = ""
+    spoken = ""
     nudged = False
     results_seen = False
     for _ in range(7):
-        args = dict(model=CLAUDE_MODEL, max_tokens=8000, system=_system(c), tools=tools, messages=msgs,
+        rules_part, state_part = _system(c).split("\n\nFirmenregeln:", 1)
+        system = [{"type": "text", "text": rules_part, "cache_control": {"type": "ephemeral"}},
+                  {"type": "text", "text": "Firmenregeln:" + state_part}]
+        args = dict(model=CLAUDE_MODEL, max_tokens=8000, system=system, tools=tools, messages=msgs,
                     output_config={"effort": CLAUDE_EFFORT})
         _step("Orca überlegt" if not results_seen else "Orca formuliert die Antwort")
         try:
@@ -1542,8 +1569,11 @@ def _agent_claude(c: dict, text: str) -> tuple:
             raise
         if r.stop_reason == "refusal":
             return "Dabei kann ich dir nicht helfen. Bei deiner Mietwagenbuchung aber gern.", widgets
+        said = "".join(b.text for b in r.content if b.type == "text").strip()
+        if said:
+            spoken = said  # das Modell schreibt seinen Satz oft schon vor den Tool-Aufrufen
         if r.stop_reason != "tool_use":
-            said = "".join(b.text for b in r.content if b.type == "text").strip()
+            said = said or (spoken if results_seen else "")
             if not said and not nudged and len(msgs) > 1:  # Tools gelaufen, aber kein Satz dazu: einmal nachfassen
                 nudged = True
                 msgs.append({"role": "assistant", "content": r.content or "(keine Antwort)"} if r.content else {"role": "assistant", "content": "(Änderungen ausgeführt)"})
@@ -1723,34 +1753,52 @@ def flight_cancelled() -> dict | None:
     km = _km((home["lat"], home["lon"]), PLACES[dest]) if dest and home.get("lat") else None
     drive = int(km / 85 * 60) + 10 if km else 120
     e, m = c["event"], c.get("merge")
+    also = m if m and m["state"] != "no" else None  # zweiter Termin derselben Fahrt zählt mit, solange er nicht abgewählt ist
     start = _dt(e["start"])
-    end = _dt(m["end"]) if m and m["state"] == "yes" else _dt(e["end"])
+    end = max(_dt(e["end"]), _dt(also["end"])) if also else _dt(e["end"])
     want = start - timedelta(minutes=drive + 15)
     want = want.replace(minute=want.minute - want.minute % 15)
+    pickup = _fit(home, _iso(want), "pickup")
+    eve = None
+    if _dt(pickup) + timedelta(minutes=drive) > start + timedelta(minutes=5):  # Station öffnet zu spät: Vorabend
+        prev = _open_day(home, _dt(pickup), -1) if home["hours"] else None
+        if prev:
+            eve = prev[1]
+            pickup = f"{prev[0]:%Y-%m-%d}T{_before(prev[1][1])}"
     back = end + timedelta(minutes=drive + 15)
     back += timedelta(minutes=(15 - back.minute % 15) % 15)
-    pickup, ret = _fit(home, _iso(want), "pickup"), _fit(home, _iso(back), "return")
+    ret = _fit(home, _iso(back), "return")
+    morning = False
+    if _dt(ret) < end + timedelta(minutes=drive):  # Station schließt vor der Rückkehr: nächster Morgen
+        nxt = _open_day(home, _dt(ret), 1) if home["hours"] else None
+        if nxt:
+            ret, morning = f"{nxt[0]:%Y-%m-%d}T{nxt[1][0]}", True
     trial = {"station": home, "pickup": pickup, "return": ret}
     offers = offers_for(trial)
     cur = c["booking"]["offer"] or {}
-    o = next((x for x in offers if x["title"] == cur.get("title")), None) or _choose(offers, {**c, "oneway_km": km})
+    same = next((x for x in offers if x["title"] == cur.get("title")), None)
+    o = same or _choose(offers, {**c, "oneway_km": km})
     if not o:
         return None
-    arrive = _dt(pickup) + timedelta(minutes=drive)
-    late = arrive > start + timedelta(minutes=5)
     with LOCK:
         old = c["booking"]
-        c["replan"] = {"station": home, "pickup": pickup, "return": ret, "offer": o, "state": "open", "oneway_km": km}
+        c["replan"] = {"station": home, "pickup": pickup, "return": ret, "offer": o, "state": "open", "oneway_km": km,
+                       "old_total": old["price_total"], "merge": bool(also)}
         title = c["flight_event"]["title"]
         text = (f"**{title} fällt aus** (Demo-Meldung). Ich habe sofort umgeplant, damit dein Termin steht: "
-                f"Abholung {_when(pickup)} an der Station **{home['title']}** statt am Flughafen, dann rund {drive // 60} Stunden {drive % 60:02d} Fahrt. "
-                f"**{o['title']}** kostet dort {eur(o['price_total'])} statt bisher {eur(old['price_total'])}.")
-        if late:
-            text += f" Früher öffnet die Station nicht, du wärst gegen {arrive:%H:%M} da. Das klären wir direkt danach."
+                f"du fährst ab der Station **{home['title']}** statt zu fliegen, rund {drive // 60} Stunden {drive % 60:02d} Minuten Fahrt. ")
+        if eve:
+            text += f"Abholung schon {_when(pickup)}, weil die Station morgens erst um {_window(home, start)[0] if _window(home, start) else 'später'} öffnet und du sonst zu spät wärst. "
+        else:
+            text += f"Abholung {_when(pickup)}, damit bist du pünktlich. "
+        if morning:
+            text += f"Rückgabe {_when(ret)}, weil die Station bei deiner Rückkehr schon geschlossen hat. "
+        car = f"**{o['title']}**" if same else f"Den {cur.get('title')} gibt es dort nicht, stattdessen **{o['title']}**"
+        text += f"{car} für {eur(o['price_total'])}, bisher waren es {eur(old['price_total'])}."
         stops = [{"kind": "pickup", "time": _when(pickup), "label": "Abholung", "sub": home["title"]},
                  {"kind": "meeting", "time": _when(e["start"]), "label": e["title"], "sub": e.get("location") or ""}]
-        if m and m["state"] == "yes":
-            stops.append({"kind": "meeting", "time": _when(m["start"]), "label": m["title"], "sub": ""})
+        if also:
+            stops.append({"kind": "meeting", "time": _when(also["start"]), "label": also["title"], "sub": ""})
         stops.append({"kind": "return", "time": _when(ret), "label": "Rückgabe", "sub": home["title"]})
         widget = {"type": "trip", "stops": stops, "distance_km": round(km / 5) * 5 if km else None}
         chips = [{"label": "Umplanung übernehmen", "action": {"type": "apply_replan"}},
