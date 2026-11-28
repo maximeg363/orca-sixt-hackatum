@@ -683,11 +683,20 @@ def _choose(offers: list[dict], c: dict) -> dict | None:
 
 
 def _drive(c: dict) -> int:
-    """Fahrzeit einfache Strecke in Minuten, grob. Ohne bekanntes Ziel zwei Stunden."""
+    """Fahrzeit einfache Strecke in Minuten, grob. Ohne bekanntes Ziel zwei Stunden. Beim E-Auto zählen die Ladestopps dazu."""
     if c.get("drive_min"):
-        return int(c["drive_min"]) + 10  # echte Fahrzeit plus Puffer fürs Parken
+        return int(c["drive_min"]) + 10 + _charge_out(c)  # echte Fahrzeit plus Puffer fürs Parken
     km = c.get("oneway_km")
-    return int(km / 85 * 60) + 10 if km else 120
+    return int(km / 85 * 60) + 10 + _charge_out(c) if km else 120
+
+
+def _charge_out(c: dict) -> int:
+    """Ladezeit auf dem Hinweg in Minuten (0 beim Verbrenner oder wenn der Akku reicht). Gleicher Plan wie auf der Karte."""
+    b, km, line = c.get("booking") or {}, c.get("oneway_km"), (c.get("route") or {}).get("line")
+    if not (b.get("offer") or {}).get("electric") or not km or not line:
+        return 0
+    p = _safe(lambda: _trip_charge(c, line + line[::-1], km * 2, [(0, "Outbound"), (km, "Return trip")]))
+    return sum(x["minutes"] for x in (p or {}).get("stops", []) if x["km"] < km)
 
 
 def _dur(minutes: float) -> str:
@@ -931,7 +940,7 @@ def _intro(c: dict, said: dict | None = None) -> dict:
         ch = ((_trip_widget(c).get("map") or {}).get("charge")) or {}
         if ch.get("stops"):
             n = ch["stops"]
-            why += f" {'One charging stop' if n == 1 else f'{n} charging stops'} on the way, about {ch['minutes']} minutes in total."
+            why += " " + _charge_text(ch)
     info = c.get("trip_info") or {}
     if info.get("from_event") and (info.get("passengers", 1) > 1 or info.get("bags")):  # Mitfahrer oder Material stehen im Termin
         n = info["passengers"]
@@ -1032,9 +1041,15 @@ def _add_charging(c: dict, out: dict, rt: dict, legs: list, points: list):
     stops = [_stop_out(s) for s in p["stops"]]
     out_min = sum(s["minutes"] for s in stops if s["km"] < km)
     m["charge"] = {"needed": p["needed"], "stops": len(stops), "minutes": sum(s["minutes"] for s in stops), "outbound_min": out_min,
+                   "outbound_stops": len([s for s in stops if s["km"] < km]),
                    "arrive_pct": p["arrive_pct"], "range_km": p["range_km"], "source": p["source"]}
     if not stops:
         return
+    before = [s for s in stops if s["km"] < km]
+    after = [s for s in stops if s["km"] >= km]
+    if not legs:  # einfaches Hin und Zurück: die Karte zeigt den Hinweg, also nur dessen Ladestopps; der Rückweg ist eine Zeile in der Zeitleiste
+        m["charge"]["fig"] = (["Charging on the way", out_min] if before else ["Charging on the way back", sum(s["minutes"] for s in after)])
+        stops = before
     # Karte: dieselbe Säule auf Hin- und Rückweg ist ein Marker mit beiden Ladezeiten
     shown: dict = {}
     for s in stops:
@@ -1044,13 +1059,13 @@ def _add_charging(c: dict, out: dict, rt: dict, legs: list, points: list):
         else:
             shown[k] = dict(s)
     m["stops"] = list(shown.values())
+    if not m["stops"]:
+        m.pop("stops")
     # Zeitleiste: Ladestopps an ihrer Stelle, mit ungefährer Uhrzeit (Fahrzeit anteilig, ohne Verkehr)
     b, e = c["booking"], c["event"]
     per_km = (c.get("drive_min") or km / 85 * 60) / km
     line = out["stops"]
     ret = line.pop()  # Rückgabe kommt ans Ende
-    after = [s for s in stops if s["km"] >= km]
-    before = [s for s in stops if s["km"] < km]
 
     def item(s, t):
         sub = f"{s['minutes']} min, {s['arrive_pct']} to {s['leave_pct']} %" + (" (estimated)" if s.get("estimate") else "")
@@ -1060,6 +1075,11 @@ def _add_charging(c: dict, out: dict, rt: dict, legs: list, points: list):
         line.insert(1 + i, item(s, _when(_iso(t0 + timedelta(minutes=s["km"] * per_km + waited)))))
         waited += s["minutes"]
     t1, waited = (_dt(e["end"]) if e.get("end") and not e.get("all_day") and not legs else None), 0
+    if after and not legs:
+        n, mins = len(after), sum(s["minutes"] for s in after)
+        line.append({"kind": "charge", "time": _when(_iso(t1 + timedelta(minutes=(after[0]["km"] - km) * per_km))) if t1 else "On the way back",
+                     "label": "Charging on the way back", "sub": f"{'One stop' if n == 1 else f'{n} stops'}, about {mins} min"})
+        after = []
     for s in after:
         when = _when(_iso(t1 + timedelta(minutes=(s["km"] - km) * per_km + waited))) if t1 else "On the way"
         line.append(item(s, when))
@@ -1183,17 +1203,40 @@ def _ev_switch(c: dict) -> tuple[str, list]:
     """Wechsel auf ein E-Auto: reicht der Akku für die ganze Fahrt? Wenn nicht, Karte mit den geplanten Ladestopps."""
     if not (c["booking"].get("offer") or {}).get("electric"):
         return "", []
+    moved = _early_for_charging(c)
     w = _trip_view(c)
     ch = (w.get("map") or {}).get("charge")
     if not ch:
         return "", []
     if not ch["stops"]:
         return " The battery lasts without charging.", []
-    n = ch["stops"]
-    text = f" {'One charging stop' if n == 1 else f'{n} charging stops'} on the way, about {ch['minutes']} minutes in total."
-    if ch["outbound_min"]:
-        text += f" {ch['outbound_min']} minutes of that on the way there, so leave a bit earlier."
-    return text, [w]
+    return " " + _charge_text(ch) + moved, [w]
+
+
+def _early_for_charging(c: dict) -> str:
+    """Ladepausen auf dem Hinweg verlängern die Fahrt: die Abholung rückt so weit vor, dass sie pünktlich ankommt.
+    Nur am selben Tag und zu Öffnungszeiten, sonst bleibt es bei der Frage nach der Abholzeit (_questions)."""
+    b, e = c["booking"], c["event"]
+    if e.get("all_day") or c.get("flight_event") or c.get("depart_fixed") or not _charge_out(c):
+        return ""
+    go = _dt(e["start"]) - timedelta(minutes=_drive(c) + 15)
+    go -= timedelta(minutes=go.minute % 15)
+    new = _fit(b["station"], _iso(go), "pickup")
+    if new >= b["pickup"] or new[:10] != b["pickup"][:10] or _dt(new) > go + timedelta(minutes=5):
+        return ""  # Station öffnet zu spät oder es wäre der Vortag: das entscheidet sie selbst
+    b["pickup"] = new
+    _refresh(c)
+    _finish(c)
+    return f" I moved the pickup to {_dt(new):%H:%M} so you still arrive on time with the charging stops."
+
+
+def _charge_text(ch: dict) -> str:
+    """Ein Satz zu den Ladestopps, getrennt nach Hin- und Rückweg, mit denselben Zahlen wie Karte und Zeitleiste."""
+    n_out, n_back = ch.get("outbound_stops", 0), ch["stops"] - ch.get("outbound_stops", 0)
+    stops = lambda n: "one charging stop" if n == 1 else f"{n} charging stops"  # noqa: E731
+    parts = ([f"{stops(n_out)} on the way there (about {ch['outbound_min']} min)"] if n_out else []) + \
+            ([f"{stops(n_back)} on the way back (about {ch['minutes'] - ch['outbound_min']} min)"] if n_back else [])
+    return (" and ".join(parts) + ".")[:1].upper() + (" and ".join(parts) + ".")[1:]
 
 
 def _alt_in_budget(c: dict) -> dict | None:
@@ -1987,6 +2030,12 @@ def tool_ev(c: dict, city: str = "") -> tuple[str, list]:
         return f"There's no electric car available at {st['title']} for these dates.", []
     car = b["offer"] if b["offer"] and b["offer"]["electric"] else next((o for o in evs if o["compliant"]), evs[0])
     widgets = []
+    if dest and st.get("lat") and (b["offer"] or {}).get("electric"):  # schon elektrisch: die Karte der Fahrt zeigt Strecke und Ladestopps, keine zweite Karte
+        w = _trip_view(c)
+        ch = (w.get("map") or {}).get("charge") or {}
+        text = (f"Yes, the **{car['title']}** makes it without charging." if not ch.get("stops") else
+                f"Yes, the **{car['title']}** works. {_charge_text(ch)}")
+        return text, [w]
     if dest and st.get("lat"):
         w = ev_plan(car["title"], (st["lat"], st["lon"]), PLACES[dest], st["title"], dest.title(), c["event"]["start"])
         widgets.append(w)
@@ -2153,6 +2202,11 @@ def _soft_seen(c: dict, chips: list | None):
 
 def _reply(c: dict, before: dict, text: str, widgets: list, chips: list | None = None, by_model: bool = False) -> dict:
     """Agentennachricht anhängen, geänderte Felder markieren, nächste offene Frage stellen."""
+    # eine Karte pro Antwort: rufen mehrere Tools eine Karte auf (Auto gewählt, dann "geht das elektrisch?"), gilt die Fahrt-Karte mit dem aktuellen Auto
+    kinds = [w.get("type") for w in widgets]
+    if "trip" in kinds:
+        last = len(kinds) - 1 - kinds[::-1].index("trip")
+        widgets = [w for i, w in enumerate(widgets) if (w.get("type") not in ("trip", "ev") or i == last)]
     b = c["booking"]
     after = _snap(b)
     b["changed"] = [k for k in after if after[k] != before[k]]

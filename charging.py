@@ -10,8 +10,8 @@ Rechenweg in plan():
 2. Echte Reichweite = Herstellerwert, im Winter 20 Prozent weniger, auf der Autobahn nochmals 15 Prozent weniger.
    Start mit vollem Akku, Ankunft an jeder Säule und an der Rückgabe mit mindestens 15 Prozent Reserve.
 3. Reicht der Akku für die ganze Fahrt, gibt es keinen Stopp. Sonst wird so spät wie möglich geladen (wenige Stopps,
-   und Stopps rutschen auf den Rückweg, wo sie den Termin nicht gefährden). Im letzten Drittel des erreichbaren
-   Abschnitts gewinnt die stärkste Säule mit dem kleinsten Umweg.
+   und Stopps rutschen auf den Rückweg, wo sie den Termin nicht gefährden). Gewählt wird der letzte erreichbare Schnelllader
+   (ab 100 kW, sonst jeder); Leistung und Umweg entscheiden nur zwischen nahezu gleich weit entfernten Säulen.
 4. Geladen wird nur so viel wie nötig, höchstens bis 80 Prozent (darüber lädt jedes Auto langsam). Die Ladezeit
    folgt aus Energie und Ladeleistung.
 """
@@ -112,8 +112,10 @@ def plan(line: list, total_km: float, nominal_km: float, winter: bool, marks: li
             break
         window = [c for c in cands if pos + 10 < c[0] <= reach - c[1]]
         if window:
-            late = [c for c in window if c[0] >= pos + (reach - pos) * 0.66] or window[-3:]
-            pick = max(late, key=_score)
+            # so spät wie möglich laden, das spart ganze Stopps. Nur echte Schnelllader (ab 100 kW), wenn es im Abschnitt welche gibt;
+            # Leistung, Marke und Umweg entscheiden nur zwischen fast gleich weit entfernten Säulen (ein Punkt Score etwa 50 m Strecke).
+            fast = [c for c in window if _power(c[2]) >= 100] or window
+            pick = max(fast, key=lambda c: c[0] - c[1] * 2 + _score(c) * 0.05)
             km, off, ch = pick
             stop = {"lat": ch[0], "lon": ch[1], "name": ch[2] or ch[3] or "Fast charger", "operator": ch[3], "kw": ch[4],
                     "points": ch[5], "detour_km": round(off, 1), "estimate": False}

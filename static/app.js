@@ -692,7 +692,7 @@ const W = {
     const many = m?.legs?.length > 0;
     // Kennzahlen auf der Kartenbühne: Strecke, Fahrzeit, ganze Fahrt. Ohne echte Route nur die geschätzte Strecke.
     const ch = m?.charge;
-    const chargeFig = ch?.stops ? ['Charging en route', mapDur(ch.minutes)] : null;
+    const chargeFig = ch?.stops ? (ch.fig ? [ch.fig[0], mapDur(ch.fig[1])] : ['Charging en route', mapDur(ch.minutes)]) : null; // Hin und zurück: nur der Hinweg steht auf der Karte, der Rückweg in der Zeitleiste
     // Weniger ist mehr: einfache Strecke, Fahrzeit und, nur wenn nötig, die Ladezeit. Hin und zurück steht rechts in der Buchung (booking.trip_km).
     // Bei mehreren Zielen zeigt die Karte die ganze Fahrt: map.total_km ist dieselbe Zahl wie booking.trip_km.
     // Mehrere Ziele: Kilometer und Fahrzeit meinen beide die ganze Runde (Hinweg plus alle Abschnitte), sonst beide die einfache Strecke.
