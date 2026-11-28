@@ -1291,7 +1291,7 @@ function passHtml(d, fresh = false, newAdj = 0) {
     </dl>
     ${changes}
     ${done ? `<p class="pass-bring">${RECEIPT}<span><b>Booking receipt in the chat.</b> The SIXT invoice confirms the final amount.</span></p>`
-    : `<p class="pass-bring">${BRING}<span><b>Bring:</b> driver's license, ID, credit card<small>General note, applies to every rental.</small></span></p>`}
+    : `<p class="pass-bring">${BRING}<span><b>Bring:</b> driver's license and ID<small>General note, applies to every rental.</small></span></p>`}
   </div>`;
 }
 
@@ -1334,7 +1334,7 @@ function bookingFoot(d, prev = null) {
       <li class="${ok ? 'is-done' : 'is-now'}${ok ? isNew(1) : ''}"><i>${ok ? I.check(14, 3) : I.clock(14)}</i><span>${ok ? 'Approved' : 'Awaiting approval'}</span></li>
       <li class="is-goal${ok ? ` is-done${isNew(2)}` : ''}"><i>${ok ? I.check(14, 3) : I.key(13)}</i><span>Reserved</span></li>
     </ol>
-    <p class="b-fine">${ok ? `Reservation ${esc(d.approval.reservation)} · test booking, simulated` : `The request is with ${esc(b.approver)}. You pay at pickup.`}</p>`;
+    <p class="b-fine">${ok ? `Reservation ${esc(d.approval.reservation)} · test booking, simulated` : `The request is with ${esc(b.approver)}. Billed to the company.`}</p>`;
   }
   const n = b.missing.length;
   const declined = d.status === 'declined' ? `<p class="b-note">${I.x(16)}<span>${esc(b.approver)} declined${d.approval?.comment ? `: ${esc(d.approval.comment)}` : '.'}</span></p>` : '';
@@ -1346,7 +1346,7 @@ function bookingFoot(d, prev = null) {
   const label = d.status === 'declined' ? 'Request again' : b.check.compliant ? 'Book now' : 'Book and request approval';
   const why = n === 1 ? 'Locked, 1 question is still open' : `Locked, ${n} questions are still open`;
   // Was nach dem Klick passiert, in einem Satz: mit Vollmacht reserviert Orca selbst (booking.self_approve), sonst entscheidet der Chef.
-  const fine = b.can_checkout ? `<p class="b-fine">${b.self_approve ? `Within ${esc(b.approver)}'s booking mandate, Orca reserves right away.` : `${esc(b.approver)} approves next.`} You pay at pickup.</p>` : '';
+  const fine = b.can_checkout ? `<p class="b-fine">${b.self_approve ? `Within ${esc(b.approver)}'s booking mandate, Orca reserves right away.` : `${esc(b.approver)} approves next.`} Billed to the company.</p>` : '';
   const ready = prev && !prev.can && b.can_checkout ? ' is-ready' : '';
   return `${head}${declined}${asks}${total}<button type="button" class="cta${ready}" id="cta" ${b.can_checkout ? '' : `disabled${n ? ` title="${why}"` : ''}`}>${b.can_checkout ? '' : ICO.lock}<span>${esc(label)}</span></button>${fine}`;
 }
@@ -3045,7 +3045,7 @@ W.receipt = (w) => {
       <dl class="stats is-fit rc-keys">
         <div><dt>Cost center</dt><dd>${esc(kst)}</dd><dd class="rc-sub">${esc(kstName.join(' '))}${w.project ? ` · ${esc(w.project)}` : ''}</dd></div>
         <div><dt>Reservation</dt><dd>${esc(w.reservation || 'pending')}</dd><dd class="rc-sub">${w.real ? 'Real test reservation, SIXT stage' : 'Simulated number'}</dd></div>
-        <div><dt>Agreed</dt><dd>${eur.format(w.total)}</dd><dd class="rc-sub">${esc(w.days)} ${w.days === 1 ? 'day' : 'days'}, pay at pickup</dd></div>
+        <div><dt>Agreed</dt><dd>${eur.format(w.total)}</dd><dd class="rc-sub">${esc(w.days)} ${w.days === 1 ? 'day' : 'days'}, billed to the company</dd></div>
       </dl>
       <table class="rc-lines"><caption class="sr-only">Price lines</caption><tbody>${lines}</tbody><tfoot><tr><th scope="row">Agreed price</th><td>${eur.format(w.total)}</td></tr></tfoot></table>
       <dl class="rc-trail">
@@ -3232,9 +3232,9 @@ function sumCard() {
     const rows = stack.booked.booked.map((x) => state.cases.find((c) => c.id === x.id) || x);
     const ok = rows.filter((c) => c.status === 'approved').length;
     const wait = rows.filter((c) => c.status === 'pending').length;
-    const text = !wait && ok ? `${ok === 1 ? 'The car is' : 'All cars are'} reserved, you pay at pickup.`
+    const text = !wait && ok ? `${ok === 1 ? 'The car is' : 'All cars are'} reserved, billed to the company.`
       : ok ? `${trips(ok)} ${ok === 1 ? 'is' : 'are'} already reserved, ${wait === 1 ? '1 is' : `${wait} are`} waiting for approval from ${esc(who)}.`
-        : `Approval is now with ${esc(who)}. I will post in each trip's chat once it is decided. You pay at pickup.`;
+        : `Approval is now with ${esc(who)}. I will post in each trip's chat once it is decided. Billed to the company.`;
     return `<article class="dcard dcard-sum"><div class="dcard-body">
       <div class="check">${I.check(16)}<span>${trips(rows.length)} booked</span></div>
       <p class="sum-lede">${text}</p>
@@ -3246,7 +3246,7 @@ function sumCard() {
   return `<article class="dcard dcard-sum"><div class="dcard-body">
     <div class="total"><span class="total-label">Total for ${trips(r.count)}</span><span class="total-price num">${eur.format(r.total)}</span></div>
     <button type="button" class="cta" id="book-all"><span>Book all</span><span class="key" aria-hidden="true">Enter</span></button>
-    <p class="b-fine">One click books ${r.count === 1 ? 'the trip' : `all ${r.count} trips`}. Then ${esc(who)} approves, and you pay at pickup.</p>
+    <p class="b-fine">One click books ${r.count === 1 ? 'the trip' : `all ${r.count} trips`}. Then ${esc(who)} approves, and it is billed to the company.</p>
   </div></article>`;
 }
 

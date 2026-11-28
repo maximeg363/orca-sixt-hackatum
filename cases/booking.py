@@ -184,7 +184,7 @@ def decide(c: dict, approve: bool, comment: str = "", by: str = "chef") -> dict:
             k = a["countered"]
             who = f"**{EMP['approver']}** approved the **{k['to']}** instead of the {k['from']}. {k['why']}"
         kind = "This is a real test reservation at SIXT" if a["real"] else "The reservation number is simulated"
-        c["messages"].append(_msg("agent", f"{who} Your car is reserved, number **{a['reservation']}**. {kind}, payment is at pickup.",
+        c["messages"].append(_msg("agent", f"{who} Your car is reserved, number **{a['reservation']}**. {kind}. It is billed to the company.",
                                   [{"type": "status", "state": "approved", "approver": EMP["approver"], "reservation": a["reservation"], "real": a["real"]}]))
         return c
 
