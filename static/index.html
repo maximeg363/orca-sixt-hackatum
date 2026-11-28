@@ -49,15 +49,18 @@
   </div>
 </section>
 
-<div class="workspace" id="workspace" hidden>
+<div class="workspace no-booking" id="workspace" hidden>
   <aside class="rail" aria-label="Fahrten">
     <div class="rail-head">
       <h1>Fahrten</h1>
       <p class="rail-count" id="count"></p>
+      <button type="button" class="rail-toggle" id="rail-toggle" aria-label="Leiste einklappen" aria-expanded="true" title="Leiste einklappen">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+      </button>
     </div>
-    <button type="button" class="new-case" id="new-case">
+    <button type="button" class="new-case" id="new-case" title="Buchung erstellen">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-      Buchung erstellen
+      <span class="new-case-label">Buchung erstellen</span>
     </button>
     <p class="rail-loading" id="loading">Termine werden geladen</p>
     <nav class="rail-list" id="list"></nav>

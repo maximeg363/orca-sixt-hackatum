@@ -1277,10 +1277,12 @@ function renderBooking(force = false) {
     const draft = d?.status === 'draft';
     tween(null);
     el.classList.remove('is-open', 'is-pass');
+    $('workspace').classList.add('no-booking'); // rechts nichts zeigen, solange es keine Buchung gibt: der Chat bekommt den Platz
     el.innerHTML = `<div class="b-detail"><div class="stage"><div class="stage-empty">${failed || draft ? '' : SPIN}<span>${failed ? 'Kein Angebot geladen' : draft ? 'Sobald Ziel, Tag und Uhrzeit stehen, baut Orca hier deine Buchung' : 'Dein Vorschlag wird gebaut'}</span></div></div><div class="b-scroll"><div class="facts">${'<div class="fact"><div class="skeleton"></div><div class="skeleton"></div></div>'.repeat(4)}</div></div></div>`;
     state.shown = null;
     return;
   }
+  $('workspace').classList.remove('no-booking');
   const b = d.booking;
   const o = b.offer;
   const prev = state.shown && state.shown.id === d.id && $('stage-cars') ? state.shown : null;
@@ -3399,4 +3401,29 @@ $('list').addEventListener('click', async (ev) => {
     if (seen && r.v !== seen && !state.busy && document.activeElement?.id !== 'message') location.reload();
     else seen = r.v;
   }, 1500);
+}
+
+// ---------- Schiene einklappen ----------
+// Auf Klick wird die Fahrten-Leiste schmal: nur noch Datum je Fahrt. Die Wahl bleibt im Browser gespeichert.
+{
+  const ws = $('workspace');
+  const btn = $('rail-toggle');
+  const set = (compact) => {
+    ws.classList.toggle('is-compact', compact);
+    btn.setAttribute('aria-expanded', String(!compact));
+    const label = compact ? 'Leiste ausklappen' : 'Leiste einklappen';
+    btn.setAttribute('aria-label', label);
+    btn.title = label;
+  };
+  try { set(localStorage.getItem('orca-rail') === 'compact'); } catch { set(false); }
+  btn.addEventListener('click', () => {
+    const compact = !ws.classList.contains('is-compact');
+    set(compact);
+    try { localStorage.setItem('orca-rail', compact ? 'compact' : 'full'); } catch { /* ohne Speicher gilt die Wahl nur bis zum Neuladen */ }
+  });
+  // Eingeklappt zeigt ein Tooltip den Termin der Fahrt
+  $('list').addEventListener('pointerover', (ev) => {
+    const c = ev.target.closest('button.case');
+    if (c && !c.title) c.title = c.querySelector('.case-title')?.textContent || '';
+  });
 }

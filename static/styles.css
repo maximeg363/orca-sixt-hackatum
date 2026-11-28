@@ -1774,3 +1774,32 @@ button.d-trip:focus-visible { outline-offset: -3px; border-radius: var(--radius-
 .brand-sub, .role-job, .rail-count { display: none; }
 .settings-nav button small { display: none; }
 @media (max-width: 600px) { .role-job { display: inline; } }
+
+/* ---------- Schiene einklappbar, rechte Spalte nur mit Buchung ----------
+   .is-compact (Knopf oben in der Schiene): nur das Datum je Fahrt. .no-booking: rechts ist noch nichts, der Chat nimmt die Breite. */
+.rail-toggle { display: inline-grid; place-items: center; width: 32px; height: 32px; margin-left: auto; align-self: center; border: 0; border-radius: var(--pill); background: transparent; color: var(--on-black-3); cursor: pointer; transition: background-color .15s ease-out, color .15s ease-out, transform .1s ease-out; }
+.rail-toggle:hover { background: var(--black-2); color: var(--on-black); }
+.rail-toggle:active { transform: scale(.92); }
+.rail-toggle svg { transition: transform .25s var(--spring); }
+.rail-head { align-items: center; }
+@media (min-width: 961px) {
+  .workspace { transition: grid-template-columns .28s var(--spring); }
+  .workspace.no-booking .booking { display: none; }
+  .workspace.no-booking { grid-template-columns: 320px minmax(0, 1fr); }
+  .workspace.is-compact { grid-template-columns: 76px minmax(0, 1fr) 420px; }
+  .workspace.is-compact.no-booking { grid-template-columns: 76px minmax(0, 1fr); }
+  .is-compact .rail-head { justify-content: center; padding: 16px 0 10px; }
+  .is-compact .rail-head h1 { display: none; }
+  .is-compact .rail-toggle { margin: 0; }
+  .is-compact .rail-toggle svg { transform: rotate(180deg); }
+  .is-compact .new-case { width: 44px; min-height: 44px; margin: 2px auto 12px; padding: 0; }
+  .is-compact .new-case-label { display: none; }
+  .is-compact .rail-list { padding: 2px 8px 20px; }
+  .is-compact .case { grid-template-columns: minmax(0, 1fr); justify-items: center; height: auto; padding: 12px 0 10px; }
+  .is-compact .case-body, .is-compact .case-del { display: none; }
+}
+@media (min-width: 961px) and (max-width: 1240px) {
+  .workspace.no-booking { grid-template-columns: 272px minmax(0, 1fr); }
+  .workspace.is-compact { grid-template-columns: 76px minmax(0, 1fr) 372px; }
+}
+@media (prefers-reduced-motion: reduce) { .workspace, .rail-toggle svg { transition: none; } }
