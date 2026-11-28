@@ -49,6 +49,9 @@ export async function loadCases() {
 // Ein Case mit Buchung, Nachrichten und Freigabe.
 export const loadCase = (id) => json(`/api/cases/${encodeURIComponent(id)}`);
 
+// Neue Buchung ohne Termin (status 'draft'): Ziel, Tag und Uhrzeit sammelt der Chat, danach normaler Ablauf.
+export const createCase = () => post('/api/cases/new');
+
 // Chatnachricht an den Agenten. Antwort: der aktualisierte Case.
 export const sendMessage = (id, text) => post(`/api/cases/${encodeURIComponent(id)}/messages`, { text });
 

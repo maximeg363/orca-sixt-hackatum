@@ -1,6 +1,6 @@
 // UI-Schicht: Fahrten (links), Buchungs-Chat (Mitte), Buchung (rechts) und die Freigaben für den Chef.
 // Daten kommen aus api.js, Aussehen aus styles.css. Keine fetch-Aufrufe hier.
-import { loadCases, loadCase, loadActivity, sendMessage, sendAction, checkout, retryCase, loadApprovals, decide, authError, initialRole,
+import { loadCases, loadCase, createCase, loadActivity, sendMessage, sendAction, checkout, retryCase, loadApprovals, decide, authError, initialRole,
   loadRules, addRule, addRuleText, deleteRule, uploadRulesPdf } from './api.js';
 
 const $ = (id) => document.getElementById(id);
@@ -56,6 +56,7 @@ const rail = { html: '', shown: null }; // zuletzt gezeichnete Liste und zuletzt
 function caseLine(c) {
   const price = c.price_total != null ? `<span class="case-price">${eur.format(c.price_total)}</span>` : '';
   if (c.alert) return `<span class="tag tag-alert"><i></i>Neue Meldung</span>${price}`; // Orca hat sich von selbst gemeldet
+  if (c.status === 'draft') return '<span class="tag tag-ask"><i></i>Im Chat klären</span>';
   if (c.status === 'preparing') return `<span class="tag tag-prep">${SPIN}Vorschlag wird gebaut</span>`;
   if (c.status === 'error') return `<span class="tag tag-no">${I.x(13)}Kein Angebot</span>`;
   if (c.status === 'pending') return `<span class="tag tag-wait">${SPIN}Freigabe läuft</span>${price}`;
@@ -68,7 +69,7 @@ function caseLine(c) {
 // Eine Fahrt. Termine, die über dieselbe Fahrt laufen (status 'linked'), sitzen als Zeile in ihrer Karte.
 function caseRow(c) {
   const d = date(c.start);
-  const head = `<span class="case-date"><span class="case-dow">${esc(fmtDow.format(d).replace('.', ''))}</span><span class="case-day num">${d.getDate()}</span><span class="case-month">${esc(fmtMonth.format(d).replace('.', ''))}</span></span>`;
+  const head = c.status === 'draft' ? `<span class="case-date case-new">${svg('<path d="M12 5v14M5 12h14"/>', 20, 2.6)}<span class="case-month">Neu</span></span>` : `<span class="case-date"><span class="case-dow">${esc(fmtDow.format(d).replace('.', ''))}</span><span class="case-day num">${d.getDate()}</span><span class="case-month">${esc(fmtMonth.format(d).replace('.', ''))}</span></span>`;
   if (c.status === 'linked') {
     return `<div class="case case-linked">${head}<span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place">Läuft über die Fahrt davor</span></span></div>`;
   }
@@ -79,7 +80,7 @@ function caseRow(c) {
   }).join('');
   return `<button type="button" class="case" data-id="${esc(c.id)}">
     ${head}
-    <span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place">${esc(city(c.location))}</span>${also}<span class="case-line">${caseLine(c)}</span></span>
+    <span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place">${esc(c.status === 'draft' ? 'Ohne Termin, Details im Chat' : city(c.location))}</span>${also}<span class="case-line">${caseLine(c)}</span></span>
   </button>`;
 }
 
@@ -438,6 +439,10 @@ function renderThread(full) {
 function renderChatHead() {
   const d = state.detail;
   const e = d.event;
+  if (d.status === 'draft') {
+    $('chat-head').innerHTML = `<h2>${esc(e.title)}</h2><div class="chat-meta"><span>${I.cal(15)}Ohne Kalendertermin: sag Orca, wohin und wann</span></div>`;
+    return;
+  }
   const time = e.all_day ? 'Ganztägig' : `${fmtTime.format(date(e.start))} bis ${fmtTime.format(date(e.end))} Uhr`;
   $('chat-head').innerHTML = `<h2>${esc(e.title)}</h2><div class="chat-meta"><span>${I.cal(15)}${esc(fmtDay.format(date(e.start)))}, ${time}</span><span>${I.pin(15)}${esc(e.location || '')}</span></div>`;
 }
@@ -541,7 +546,7 @@ function factsHtml(b, changed = () => '') {
     <div class="fact${changed('protection')}"><dt>${I.shield(15)}Schutz</dt><dd>${esc(b.protection_info.title)}<small>${esc(b.protection_info.text || '')}</small></dd></div>
     ${km ? `<div class="fact${changed('mileage')}"><dt>${ICO.road}Kilometer</dt><dd>${esc(km.title)}<small>${b.trip_km != null ? `Strecke rund ${esc(b.trip_km)} km` : esc(km.text || '')}${over ? ` <b class="fact-warn">${esc(over)} km darüber</b>` : ''}</small></dd></div>` : ''}
     ${extras.length ? `<div class="fact${changed('extras')}"><dt>${ICO.plus}Extras</dt><dd>${extras.map((x) => esc(x.title || x.label)).join(', ')}</dd></div>` : ''}
-    <div class="fact"><dt>${I.tag(15)}Kostenstelle</dt><dd>${esc(kst)}<small>${esc(kstName.join(' '))}</small></dd></div>
+    <div class="fact"><dt>${I.tag(15)}Kostenstelle</dt><dd>${esc(kst)}<small>${esc(kstName.join(' '))}${b.project ? ` · Projekt: ${esc(b.project)}` : ''}</small></dd></div>
   </dl>`;
 }
 
@@ -602,9 +607,10 @@ function renderBooking(force = false) {
   const el = $('booking');
   if (!d || !d.booking) {
     const failed = d?.status === 'error';
+    const draft = d?.status === 'draft';
     tween(null);
     el.classList.remove('is-open');
-    el.innerHTML = `<div class="b-detail"><div class="stage"><div class="stage-empty">${failed ? '' : SPIN}<span>${failed ? 'Kein Angebot geladen' : 'Dein Vorschlag wird gebaut'}</span></div></div><div class="b-scroll"><div class="facts">${'<div class="fact"><div class="skeleton"></div><div class="skeleton"></div></div>'.repeat(4)}</div></div></div>`;
+    el.innerHTML = `<div class="b-detail"><div class="stage"><div class="stage-empty">${failed || draft ? '' : SPIN}<span>${failed ? 'Kein Angebot geladen' : draft ? 'Sobald Ziel, Tag und Uhrzeit stehen, baut Orca hier deine Buchung' : 'Dein Vorschlag wird gebaut'}</span></div></div><div class="b-scroll"><div class="facts">${'<div class="fact"><div class="skeleton"></div><div class="skeleton"></div></div>'.repeat(4)}</div></div></div>`;
     state.shown = null;
     return;
   }
@@ -632,6 +638,8 @@ function renderBooking(force = false) {
 
 // ---------- Ablauf ----------
 
+const canTalk = () => !!(state.detail?.booking || state.detail?.status === 'draft');
+
 function applyDetail(d, full = false) {
   state.detail = d;
   const i = state.cases.findIndex((c) => c.id === d.id);
@@ -641,7 +649,7 @@ function applyDetail(d, full = false) {
   renderThread(full);
   renderBooking();
   const locked = d.status !== 'open' && d.status !== 'declined';
-  $('message').disabled = locked && d.status !== 'pending' && d.status !== 'approved' ? true : !d.booking;
+  $('message').disabled = d.status === 'draft' ? false : locked && d.status !== 'pending' && d.status !== 'approved' ? true : !d.booking;
 }
 
 async function select(id) {
@@ -704,7 +712,7 @@ function settle() {
 }
 
 async function run(label, call) {
-  if (state.busy || !state.detail?.booking) return;
+  if (state.busy || !canTalk()) return;
   state.busy = true;
   $('composer').querySelector('.send').disabled = true;
   pending(label);
@@ -798,7 +806,7 @@ input.addEventListener('keydown', (ev) => {
 $('composer').addEventListener('submit', (ev) => {
   ev.preventDefault();
   const text = input.value.trim();
-  if (!text || state.busy || !state.detail?.booking) return;
+  if (!text || state.busy || !canTalk()) return;
   input.value = '';
   grow();
   const id = state.selected;
@@ -850,7 +858,7 @@ $('thread').addEventListener('click', (ev) => {
     return;
   }
   const pick = ev.target.closest('.offer, .row');
-  if (!pick || state.busy || !state.detail?.booking) return;
+  if (!pick || state.busy || !canTalk()) return;
   if (pick.matches('.is-switch')) pick.setAttribute('aria-checked', pick.getAttribute('aria-checked') !== 'true');
   else [...pick.parentElement.children].forEach((n) => n.matches('.offer, .row') && n.setAttribute('aria-pressed', n === pick));
   if (pick.matches('.offer')) pick.querySelector('.offer-delta').innerHTML = PICKED;
@@ -1441,3 +1449,13 @@ window.addEventListener('hashchange', () => {
 });
 
 init();
+
+// ---------- Ad-hoc: Buchung ohne Termin ----------
+$('new-case').addEventListener('click', async () => {
+  if (state.busy) return;
+  const d = await createCase();
+  state.cases = [summaryOf(d), ...state.cases];
+  await select(d.id);
+  $('message').focus();
+});
+const summaryOf = (d) => Object.fromEntries(Object.entries(d).filter(([k]) => !['event', 'booking', 'messages', 'approval', 'employee'].includes(k)));

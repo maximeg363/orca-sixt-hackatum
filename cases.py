@@ -1900,8 +1900,9 @@ def _passengers_in(t: str) -> tuple[int | None, bool]:
 
 def _typed_answer(c: dict, text: str) -> tuple[str, list] | None:
     """Freitext als Antwort auf die gerade offene Frage pro Fahrt. Sonst None, dann übernimmt der Agent."""
-    q = (c.get("questions") or [{}])[0].get("key")
-    if q == "passengers":
+    keys = [x["key"] for x in c.get("questions") or []]
+    q = keys[0] if keys else None
+    if "passengers" in keys:  # Mitfahrer werden erkannt, egal welche Frage gerade oben steht
         n, bags = _passengers_in(text)
         if n or bags:
             return _trip_answer(c, "passengers", "bags" if bags and (n or 1) < 4 else str(n or 2))
