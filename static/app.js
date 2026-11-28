@@ -576,7 +576,7 @@ function mapSvg(m, o = {}) {
   const icon = { a: I.home(13), b: I.pin(13), c: '<svg width="13" height="13" viewBox="-7 -8 14 16" aria-hidden="true"><path class="map-bolt" d="M1.500-7.500-4.500 1.500h4l-1 6 6-9h-4Z"/></svg>' };
   const pins = marks.map((k, i) => `<svg class="map-mark is-${k.kind}${k.when || ''}" x="${((k.x / Wd) * 100).toFixed(2)}%" y="${((k.y / Hd) * 100).toFixed(2)}%" data-x="${k.x.toFixed(1)}" data-y="${k.y.toFixed(1)}" data-r="${k.r}"${k.at ? ` data-at="${k.at}"` : ''}>
       ${k.kind === 'b' ? `<circle class="map-ping" r="${k.r}"/>` : ''}<g class="map-pin"><circle r="${k.r}"/><svg x="-6.500" y="-6.500" width="13" height="13">${icon[k.kind]}</svg></g>
-      ${k.kind === 'c' ? `<title>${esc(k.name)}, ${esc(k.extra)}</title>` : `<g class="map-tag"><rect x="${spots[i].dx}" y="${spots[i].dy}" width="${k.lw}" height="26" rx="13"/><text x="${spots[i].dx + k.lw / 2}" y="${spots[i].dy + 13}" text-anchor="middle" dominant-baseline="central">${esc(k.name)}${k.extra ? `<tspan dx="8">${esc(k.extra)}</tspan>` : ''}</text></g>`}</svg>`).join('');
+      ${k.kind === 'c' ? `<title>${esc(k.name)}, ${esc(k.extra)}</title>` : `<g class="map-tag"><rect x="${spots[i].dx}" y="${spots[i].dy}" width="${k.lw}" height="26" rx="13"/><text x="${spots[i].dx + 12}" y="${spots[i].dy + 13}" dominant-baseline="central">${esc(k.name)}${k.extra ? `<tspan dx="8">${esc(k.extra)}</tspan>` : ''}</text></g>`}</svg>`).join('');
 
   const geo = `viewBox="0 0 ${Wd} ${Hd}" preserveAspectRatio="xMidYMid slice" aria-hidden="true"`;
   const figs = (o.figs || []).map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join('');
@@ -605,7 +605,10 @@ if (!customElements.get('orca-map')) {
       const marks = nodes.map((n) => {
         const rect = n.querySelector('.map-tag rect');
         if (!rect) return { x: Number(n.dataset.x), y: Number(n.dataset.y), r: Number(n.dataset.r), lw: 0 }; // Ladestopp: nur Symbol
-        const tw = n.querySelector('.map-tag text').getBBox().width; // misst auch den Abstand zur Uhrzeit (tspan dx) mit
+        // Breite aus den echten Zeichenpositionen (mit dem Abstand zur Uhrzeit): Firefox und Chromium messen text-anchor und getBBox mit tspan dx unterschiedlich
+        const t = n.querySelector('.map-tag text');
+        const last = t.getNumberOfChars() - 1;
+        const tw = last >= 0 ? t.getEndPositionOfChar(last).x - t.getStartPositionOfChar(0).x : 0;
         if (tw) rect.setAttribute('width', Math.ceil(tw) + 24);
         return { x: Number(n.dataset.x), y: Number(n.dataset.y), r: Number(n.dataset.r), lw: Number(rect.getAttribute('width')) };
       });
@@ -616,7 +619,7 @@ if (!customElements.get('orca-map')) {
         if (!rect) return;
         rect.setAttribute('x', dx);
         rect.setAttribute('y', dy);
-        text.setAttribute('x', dx + Number(rect.getAttribute('width')) / 2);
+        text.setAttribute('x', dx + 12); // links bündig mit festem Rand, die Breite der Pille passt sich dem Text an
         text.setAttribute('y', dy + 13);
       });
       // Eigene Ortsnamen: höchstens acht, die wichtigsten zuerst. Ein Name steht auf seinem Ort oder knapp darüber oder darunter
@@ -644,6 +647,7 @@ if (!customElements.get('orca-map')) {
         this.dataset.ready = '1';
         const view = this.querySelector('.map-view');
         if (view && 'ResizeObserver' in window) new ResizeObserver(() => this.layout(view.clientWidth)).observe(view);
+        document.fonts?.ready.then(() => view && this.layout(view.clientWidth)); // Schrift geladen: Pillen neu messen, sonst stimmt die Breite nicht
         // Kachel lädt nicht (kein Netz): weg damit, dann bleibt das ruhige Raster als Grund statt eines Platzhalters
         this.addEventListener('error', (e) => { if (e.target.localName === 'image') e.target.remove(); }, true);
         // Tempo des Punkts gleichmäßig und zügig: ein Weg dauert rund 3,5 bis 4,5 Sekunden, je nach Länge der Strecke. In Ruhe steht er kurz hinter dem Start.
