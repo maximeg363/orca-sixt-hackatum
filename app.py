@@ -215,9 +215,10 @@ def simplify_offer(o: dict) -> dict:
     }
 
 
-def opening_hours(loc: dict) -> str | None:
+def opening_hours(loc: dict) -> tuple[str, str] | None:
+    """(öffnet, schließt) als 'HH:MM'. ponytail: nimmt das erste Zeitfenster, Wochentage ignoriert."""
     segs = [seg for s in loc.get("opening_hours", {}).get("summaries", []) for seg in s.get("opening_hours_segments", [])]
-    return f"{segs[0]['start'][:5]} bis {segs[0]['end'][:5]} Uhr" if segs else None
+    return (segs[0]["start"][:5], segs[0]["end"][:5]) if segs else None
 
 
 # ponytail: Angebote 10 min im Speicher, weil SIXT-Angebote schnell verfallen und der MCP nicht für Last gedacht ist
@@ -240,6 +241,8 @@ def event_offer(event_id: str, request: Request):
         branch = sixt.find_branch(p["pickup_query"])
         if not branch:
             raise HTTPException(502, f"Keine SIXT-Station gefunden für {p['pickup_query']}")
+        hours = opening_hours(branch)
+        p = trips.fit_hours(p, *(hours or (None, None)))
         raw = sixt.offers(branch["location_id"], p["pickup"], p["return"])
     except (httpx.HTTPError, RuntimeError) as err:
         raise HTTPException(502, f"SIXT nicht erreichbar: {err}")
@@ -248,7 +251,7 @@ def event_offer(event_id: str, request: Request):
     compliant = sorted((o for o in all_offers if o["compliant"]), key=lambda o: o["price_day"])
     result = {
         "event_id": event_id,
-        "station": {"id": branch["location_id"], "title": branch["title"], "type": branch.get("type"), "hours": opening_hours(branch)},
+        "station": {"id": branch["location_id"], "title": branch["title"], "type": branch.get("type"), "hours": f"{hours[0]} bis {hours[1]} Uhr" if hours else None},
         "pickup": p["pickup"],
         "return": p["return"],
         "note": p["note"],

@@ -60,6 +60,20 @@ def plan(e: dict, events: list[dict], company: dict) -> dict:
     return {"pickup_query": query, "pickup": f"{pickup:%Y-%m-%dT%H:%M}", "return": f"{ret:%Y-%m-%dT%H:%M}", "note": note}
 
 
+def fit_hours(p: dict, opens: str | None, closes: str | None) -> dict:
+    """Verschiebt Abholung/Rückgabe in die Öffnungszeiten der Station ('HH:MM'). SIXT lehnt sonst ab."""
+    if not opens or not closes:
+        return p
+    p = dict(p)
+    if p["pickup"][11:16] < opens:
+        p["pickup"] = p["pickup"][:11] + opens
+        p["note"] += f" Die Station öffnet erst um {opens} Uhr."
+    if p["return"][11:16] > closes:
+        p["return"] = p["return"][:11] + closes
+        p["note"] += f" Rückgabe bis {closes} Uhr, dann schließt die Station."
+    return p
+
+
 def check(offer: dict, guidelines: dict) -> dict:
     """Richtlinien-Check: deterministisch, nicht das LLM."""
     if offer["price_day"] > guidelines["max_price_per_day"]:
@@ -79,6 +93,8 @@ if __name__ == "__main__":
     assert p["pickup_query"] == "Stuttgart Flughafen" and p["pickup"] == "2026-12-01T08:30" and p["return"] == "2026-12-01T13:30", p
     p2 = plan({**audi, "start": "2026-12-03T10:00:00+01:00", "end": "2026-12-03T11:00:00+01:00"}, [flight], co)
     assert p2["pickup_query"] == "Ingolstadt Hauptbahnhof" and p2["pickup"] == "2026-12-03T08:00", p2
+    f = fit_hours({"pickup": "2026-12-03T06:30", "return": "2026-12-03T19:00", "note": "x"}, "07:30", "18:00")
+    assert f["pickup"] == "2026-12-03T07:30" and f["return"] == "2026-12-03T18:00", f
     g = {"max_price_per_day": 100, "allow_electric": False}
     assert not check({"price_day": 510.48, "electric": False}, g)["compliant"]
     assert not check({"price_day": 40, "electric": True}, g)["compliant"] and check({"price_day": 40, "electric": False}, g)["compliant"]

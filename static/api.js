@@ -13,8 +13,17 @@ export async function loadEvents() {
   return { connected: true, source, events };
 }
 
-// 'place' (Kandidat für Mietwagen), 'online' oder 'none'
-export const eventKind = (e) => (e.location ? 'place' : e.online ? 'online' : 'none');
+// Jeder Termin hat e.trip = { kind: 'trip'|'flight'|'local'|'online'|'none', needs_car, reason } (vom Backend)
+export const needsCar = (e) => e.trip?.needs_car === true;
+
+// Passendes SIXT-Angebot für einen Auswärtstermin:
+// { station, pickup, return, note, suggestion, alternatives, guidelines, employee }. Wirft mit Klartext-Fehler.
+export async function loadOffer(eventId) {
+  const r = await fetch(`/api/events/${encodeURIComponent(eventId)}/offer`);
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.detail || `Angebot konnte nicht geladen werden (${r.status})`);
+  return body;
+}
 
 // Fehlercode aus dem OAuth-Rücksprung (?error=...), z. B. 'setup' oder 'access_denied'
 export const authError = () => new URLSearchParams(location.search).get('error');

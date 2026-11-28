@@ -18,7 +18,8 @@ Neuer Kern-Flow (ersetzt Teile der Story unten, Details folgen in `PLAN.md`): Ch
 
 **UI-Konzept (Team-Abstimmung, `docs/idee-transkript.md`):** zwei Hauptbereiche. Links/oben die **Übersicht aller anstehenden Termine bzw. Fahrten**, daneben das **Haupt-Chat-Fenster (agentisch)**, über das gebucht wird. Im Chat gibt man Kontext zur Buchung und bekommt immer das neueste Angebot, dann „Angebot annehmen“ und Freigabe durch den Chef. Company Guidelines sind firmenweiter Kontext für den Agenten und in ca. 90 % der Fälle reine Budgetregeln (z. B. max. 100 €/Tag, keine Premium-/Luxusklasse, ggf. keine E-Autos).
 
-Gebaut: **Kalender-MVP** (`app.py`, `static/index.html`). Google OAuth (nur `calendar.readonly`), Termine der nächsten 4 Wochen aus dem Primärkalender, Filter „Mit Ort“ und „Online“. Tokens nur im Speicher. Setup und Start: siehe `README.md`.
+Gebaut: **Workspace mit Inbox links und Haupt-Chat rechts.** Inbox listet alle Termine, Auswärtstermine bekommen automatisch ein echtes SIXT-Angebot (im Budget markiert). Klick öffnet im Chat Agenten-Nachricht, Angebotskarte (Bild, Station, Zeiten, Öffnungszeiten, Preis, Kostenstelle), Alternativen und „Angebot annehmen“ (Freigabe ist noch Mock). Das Chat-Eingabefeld ist vorbereitet, der LLM-Agent fehlt noch. Logo: `static/orca.svg` (Team Orca).
+Davor: **Kalender-MVP** (`app.py`, `static/index.html`). Google OAuth (nur `calendar.readonly`), Termine der nächsten 4 Wochen aus dem Primärkalender, Filter „Mit Ort“ und „Online“. Tokens nur im Speicher. Setup und Start: siehe `README.md`.
 Start: `uv run --with-requirements requirements.txt uvicorn app:app --reload --port 8000`
 
 ### Team und Zuständigkeiten
@@ -34,13 +35,18 @@ Strikte Trennung in drei Schichten. Die UI kann komplett neu gestaltet werden (z
 | Datei | Schicht | Regel |
 |---|---|---|
 | `app.py` | Backend | Liefert nur JSON und Redirects, kein HTML-Rendering. Kennt die UI nicht. |
+| `trips.py` | Fachlogik | Braucht der Termin ein Auto, Abholort und -zeit, Öffnungszeiten, Richtlinien-Check. Reine Funktionen, Self-Check mit `python3 trips.py`. |
+| `sixt.py` | MCP-Client | `call(tool, args)`, `find_branch`, `offers`. Self-Check mit `uv run --with httpx python sixt.py`. |
+| `demo/company.json` | Mock | Firma, Mitarbeiterin, Kostenstelle, Approver, Guidelines (max. 100 €/Tag). |
 | `static/api.js` | Datenschicht | Alle `fetch`-Aufrufe und Domänenlogik (z. B. `eventKind`). Kein DOM. |
 | `static/app.js` | UI-Logik | Rendert, was `api.js` liefert. Keine `fetch`-Aufrufe. |
 | `static/styles.css` | Aussehen | Design-Tokens (`:root`) oben, Komponenten darunter. Kein Inline-Style im HTML. |
 | `static/index.html` | Markup | Nur Struktur und IDs, die `app.js` anspricht. |
 
 **API-Vertrag** (darauf baut jede UI):
-- `GET /api/events`: `401` = nicht verbunden, sonst `{ "source": "google" | "demo", "events": [{ id, title, start, end, all_day, location, online, attendees, link }] }` (Termine der nächsten 4 Wochen, sortiert)
+- `GET /api/events`: `401` = nicht verbunden, sonst `{ "source": "google" | "demo", "events": [{ id, title, start, end, all_day, location, online, attendees, link, trip: { kind: trip|flight|local|online|none, needs_car, reason } }] }` (Termine der nächsten 4 Wochen, sortiert)
+- `GET /api/events/{id}/offer`: nur für `needs_car`-Termine. `{ station: {id, title, type, hours}, pickup, return, note, suggestion, alternatives, guidelines, employee }`, Angebote je `{ id, acriss, title, subtitle, image, price_day, price_total, currency, electric, passengers, bags, transmission, compliant, reason }`. Echte SIXT-Daten über MCP, 10 min gecacht. `502` mit Klartext, wenn SIXT ablehnt.
+- **Abholort-Logik:** Flug am selben Tag vor dem Termin: Flughafen-Station am Zielort. Sonst Station am Firmenstandort (`home_branch_query`). Der MCP findet Stationen nur über Stadtnamen, nicht über Adressen.
 - **Demo-Modus:** `MOCK_CALENDAR=1` in `.env` liefert `demo/calendar.json` (Termine relativ zu heute, mit echten Adressen) über denselben Vertrag. So können Inbox und Autovorschlag gebaut werden, bevor der Google-Sync steht.
 - `GET /auth/google`: startet den Google-Login, kommt auf `/` zurück, bei Fehler `/?error=<code>` (`setup` = Credentials fehlen)
 - `POST /auth/logout`

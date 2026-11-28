@@ -3,47 +3,60 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Reiseassistent · Kalender</title>
+<title>Orca · Reiseassistent für SIXT business</title>
+<link rel="icon" href="/static/orca.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
 <header>
-  <div class="mark"><i aria-hidden="true"></i>Reiseassistent <small>SIXT business</small></div>
+  <div class="mark"><img src="/static/orca.svg" alt="" width="30" height="30">Orca <small>Reiseassistent für SIXT business</small></div>
   <div class="status" id="status" hidden>
     <span><span class="dot" aria-hidden="true"></span><span class="long" id="source">Google Kalender </span>verbunden</span>
     <form method="post" action="/auth/logout"><button class="btn btn-ghost" type="submit">Trennen</button></form>
   </div>
 </header>
 
-<main>
-  <section id="disconnected" hidden>
-    <h1>Verbinde deinen Kalender</h1>
-    <p class="lede">Der Assistent liest deine Termine der nächsten vier Wochen und erkennt, wo sie stattfinden. So weiß er, wann du ein Auto brauchst.</p>
-    <div class="connect">
-      <a class="btn btn-primary" href="/auth/google">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16" rx="2.5"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/></svg>
-        Mit Google Kalender verbinden
-      </a>
-      <p class="fine">Nur Lesezugriff. Nichts wird geändert oder gespeichert.</p>
-    </div>
-    <div class="error" id="error" role="alert" hidden></div>
-  </section>
+<section class="connect-screen" id="disconnected" hidden>
+  <img class="connect-logo" src="/static/orca.svg" alt="Orca" width="64" height="64">
+  <h1>Verbinde deinen Kalender</h1>
+  <p class="lede">Der Assistent liest deine Termine der nächsten vier Wochen, erkennt Auswärtstermine und sucht für jeden das passende Auto.</p>
+  <div class="connect">
+    <a class="btn btn-primary" href="/auth/google">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16" rx="2.5"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/></svg>
+      Mit Google Kalender verbinden
+    </a>
+    <p class="fine">Nur Lesezugriff. Nichts wird geändert oder gespeichert.</p>
+  </div>
+  <div class="error" id="error" role="alert" hidden></div>
+</section>
 
-  <section id="connected" hidden>
-    <h1>Deine nächsten 4 Wochen</h1>
-    <p class="lede">Termine mit Ort sind Kandidaten für eine Mietwagenbuchung.</p>
-    <div class="toolbar">
-      <div class="tabs" role="tablist" aria-label="Termine filtern">
-        <button role="tab" data-filter="all" aria-selected="true">Alle</button>
-        <button role="tab" data-filter="place" aria-selected="false">Mit Ort</button>
-        <button role="tab" data-filter="online" aria-selected="false">Online</button>
-      </div>
-      <span class="count" id="count"></span>
+<div class="workspace" id="connected" hidden>
+  <aside class="inbox" aria-label="Fahrten">
+    <div class="inbox-head">
+      <h1>Fahrten</h1>
+      <p class="count" id="count"></p>
     </div>
     <p class="loading" id="loading">Termine werden geladen …</p>
     <div id="list"></div>
+  </aside>
+
+  <section class="chat" aria-label="Assistent">
+    <div class="chat-empty" id="chat-empty">
+      <h2>Wähle links eine Fahrt</h2>
+      <p>Der Assistent zeigt dir das passende Angebot und klärt mit dir die Details.</p>
+    </div>
+    <div class="chat-body" id="chat-body" hidden>
+      <div class="chat-context" id="chat-context"></div>
+      <div class="thread" id="thread" aria-live="polite"></div>
+    </div>
+    <form class="composer" id="composer" hidden>
+      <label class="sr-only" for="message">Nachricht an den Assistenten</label>
+      <textarea id="message" rows="1" placeholder="Kontext zur Buchung, z. B. „Wir sind zu dritt mit Gepäck“" disabled></textarea>
+      <button class="btn btn-primary" type="submit" disabled>Senden</button>
+      <p class="fine composer-hint">Der Chat mit dem Agenten wird gerade angebunden.</p>
+    </form>
   </section>
-</main>
+</div>
 
 <script type="module" src="/static/app.js"></script>
 </body>
