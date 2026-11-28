@@ -50,6 +50,7 @@ def _questions(c: dict) -> list[dict]:
                             f"but your meeting starts at {start:%H:%M}.{opens} What works better for you?"),
                    "chips": chips})
     rst = _rst(b)  # Einweg: Öffnungszeiten und Rückweg zählen für die Rückgabestation
+    drive = _drive(c, back=True)  # Rückweg: beim E-Auto mit den Ladepausen des Rückwegs
     if chain:  # der Rückweg startet am zweiten Termin, mit dessen Fahrzeit
         drive = chain.get("drive") or drive
     back = end + timedelta(minutes=c["return_drive"] if b.get("return_station") and c.get("return_drive") is not None and not chain else drive)
@@ -127,9 +128,9 @@ def _options(c: dict) -> dict | None:
     _step("Checked mileage, protection and extras at SIXT")
     mileage = []
     for m in dr.get("mileage_plans") or []:
-        km = re.match(r"\s*(\d+)\s*km", m.get("title", ""))
+        km = re.match(r"\s*(\d{1,3}(?:[.,]\d{3})+|\d+)\s*km", m.get("title", ""))  # SIXT schreibt "1,200 km" (oder "1.200 km"): Tausenderpunkt mitlesen
         mileage.append({"id": m["plan_number"], "title": m.get("title", ""), "text": m.get("description", ""),
-                        "included_km": int(km.group(1)) if km else None, "price_total": _num(m.get("price_label")),
+                        "included_km": int(re.sub(r"[.,]", "", km.group(1))) if km else None, "price_total": _num(m.get("price_label")),
                         "extra_km": _num(m.get("extra_mileage_cost")), "default": bool(m.get("is_selected"))})
     protection = [{"id": str(p["id"]), "title": p.get("name", ""), "text": p.get("deductible_text", ""), "features": p.get("features") or [],
                    "per_day": round(p.get("price") or 0, 2), "stars": p.get("stars", 0)} for p in dr.get("packages") or []]
@@ -163,8 +164,18 @@ def _finish(c: dict):
     b["protection"] = prot["id"]
     plans = opts.get("mileage") or []
     prev = b.get("mileage_info") or {}
-    if b.get("mileage") and prev.get("id") == b["mileage"] and prev.get("included_km") is None:
-        plan = next((m for m in plans if m["included_km"] is None), None)  # unbegrenzt bleibt gewählt, auch wenn Auto oder Station wechseln (die IDs unterscheiden sich je Auto)
+    if b.get("mileage") and prev.get("id") == b["mileage"] and plans and prev not in plans:
+        # Auto, Station oder Zeitraum gewechselt: die Paketnummern von SIXT bedeuten dann etwas anderes ("2" war 900 km, ist jetzt unbegrenzt).
+        # Darum nach Kilometern wiederfinden: dasselbe Paket, sonst das kleinste, das mindestens so viel enthält, sonst unbegrenzt
+        want = prev.get("included_km")
+        if prev.get("default"):  # nie selbst gewählt: es gilt das Inklusivpaket des neuen Angebots (_refit_mileage prüft danach die Strecke)
+            plan = next((m for m in plans if m["default"]), None)
+        elif want is None:
+            plan = next((m for m in plans if m["included_km"] is None), None)
+        else:
+            plan = (next((m for m in plans if m["included_km"] == want), None)
+                    or min((m for m in plans if m["included_km"] and m["included_km"] >= want), key=lambda m: m["included_km"], default=None)
+                    or next((m for m in plans if m["included_km"] is None), None))
     else:
         plan = next((m for m in plans if m["id"] == b.get("mileage")), None)
     plan = plan or next((m for m in plans if m["default"]), plans[0] if plans else None)
@@ -204,7 +215,19 @@ def _finish(c: dict):
     info = c.get("trip_info") or {}
     if info.get("from_event") and info.get("label"):  # aus dem Termin gelesen: rechts sichtbar und per Klick korrigierbar
         b["assumed"].insert(0, {"key": "passengers", "label": info["label"]})
+    days_plan = _allday_plan(c)
+    if days_plan:  # mehrtägig ohne Uhrzeiten: Orca nimmt Ankunft und Abfahrt an, rechts sichtbar, per Klick erklärt (Aktion ask)
+        b["assumed"].append({"key": "return_time", "label": f"Assumed: there around {days_plan['arrive']:%H:%M}, leaving {_day(days_plan['leave'])} at {days_plan['leave']:%H:%M}"})
     b["can_checkout"] = bool(o) and not hard
+
+
+def _allday_plan(c: dict) -> dict | None:
+    """Ganztägiger Termin ohne Uhrzeiten: wann sie mit dieser Abholung am Ziel wäre und wann sie am letzten Tag losfahren muss,
+    damit die Rückgabe passt. None ohne bekannte Strecke, beim Durchmieten (dort zählt der zweite Termin) und bei Einweg."""
+    b, e, m = c["booking"], c["event"], c.get("merge") or {}
+    if not e.get("all_day") or not c.get("oneway_km") or (m.get("state") == "yes" and m.get("chain")) or b.get("return_station"):
+        return None
+    return {"arrive": _dt(b["pickup"]) + timedelta(minutes=_drive(c)), "leave": _dt(b["return"]) - timedelta(minutes=_drive(c, back=True))}
 
 
 def _refresh(c: dict):
@@ -316,16 +339,28 @@ def _trip_widget(c: dict) -> dict:
         points = [{"kind": "pickup", "label": b["station"]["title"], "lat": home[0], "lon": home[1], "time": b["pickup"][11:16], "until": b["return"][11:16]},
                   {"kind": "meeting", "label": (c.get("dest") or "").title(), "lat": rt["to"][0], "lon": rt["to"][1],
                    "time": "" if e.get("all_day") else e["start"][11:16]}]
-        # Weitere Ziele derselben Fahrt (zweiter Termin am selben Tag, Ziele aus dem Chat): je ein Abschnitt, am Ende der Rückweg zur Station
+        # Weitere Ziele derselben Fahrt (zweiter Termin am selben Tag, Ziele aus dem Chat): je ein Abschnitt, am Ende der Rückweg zur Station.
+        # Durchgemietet (zwei Fahrten an verschiedenen Tagen): dazwischen geht es zurück zur Station, wie in den Kilometern der Buchung (_finish)
+        mg, more = c.get("merge") or {}, _trip_more(c)
+        merge_k = None  # Ziel des mitlaufenden zweiten Termins (steht in der Zeitleiste), wenn es auf der Strecke liegt
+        if mg.get("state") == "yes":
+            ev = (CASES.get(mg.get("event_id")) or {}).get("event") or {}
+            k = ev.get("dest") or _city(ev.get("location") or "")
+            merge_k = k if more and more[0][0] == k else None
+        chain_k = merge_k if mg.get("chain") else None
         legs, last = [], rt["to"]
-        for k, at in _trip_more(c):
-            legs.append((last, list(PLACES[k])))
+        for k, at in more:
+            if k == chain_k and last != home:
+                legs.append((last, home, b["station"]["title"], False))
+                last = home
+            legs.append((last, list(PLACES[k]), k.title(), k == merge_k))
             last = list(PLACES[k])
             points.append({"kind": "meeting", "label": k.title(), "lat": last[0], "lon": last[1], "time": at})
         if legs:
-            legs.append((last, home))
+            legs.append((last, home, "", False))
         legs = [{"line": r["line"] if r else [p, q], "real": bool(r), "km": round(r["km"] if r else _km(p, q)),
-                 "minutes": round(r["min"]) if r else None} for p, q in legs for r in [road(p, q)]]
+                 "minutes": round(r["min"]) if r else None, "to": to, "meet": meet}
+                for p, q, to, meet in legs for r in [road(p, q)]]
         out["map"] = {"line": rt["line"], "real": rt["real"], "km": round(km) if km else None,
                       "minutes": int(c["drive_min"]) if c.get("drive_min") else None, "points": points, "legs": legs,
                       # ganze Fahrt: dieselbe Zahl wie rechts in der Buchung (booking.trip_km aus _trip_km, auf 10 km gerundet)
@@ -345,7 +380,7 @@ def _schedule(c: dict) -> dict | None:
     arrive = _dt(b["pickup"]) + timedelta(minutes=_drive(c))
     leave = max(end, arrive)  # zu spät angekommen: los geht es frühestens bei der Ankunft
     late = max(0, int((arrive - start).total_seconds() // 60)) if arrive > start + timedelta(minutes=5) else 0
-    return {"arrive": arrive, "leave": leave, "back": leave + timedelta(minutes=_drive(c)), "late": late}
+    return {"arrive": arrive, "leave": leave, "back": leave + timedelta(minutes=_drive(c, back=True)), "late": late}
 
 
 def _add_charging(c: dict, out: dict, rt: dict, legs: list, points: list):
@@ -358,7 +393,7 @@ def _add_charging(c: dict, out: dict, rt: dict, legs: list, points: list):
     # Abschnitte der Fahrt: Hinweg bis zum ersten Termin, dann je ein Abschnitt pro weiterem Ziel, am Ende der Rückweg
     marks, at = [(0, "Outbound")], km
     for i, g in enumerate(legs):
-        marks.append((at, "Return trip" if i == len(legs) - 1 else f"On to {points[i + 2]['label']}"))
+        marks.append((at, "Return trip" if i == len(legs) - 1 else f"On to {g['to']}"))
         at += g["km"]
     if not legs:
         marks.append((km, "Return trip"))
@@ -402,19 +437,39 @@ def _add_charging(c: dict, out: dict, rt: dict, legs: list, points: list):
         line.insert(1 + i, item(s, _when(_iso(t0 + timedelta(minutes=s["km"] * per_km + waited)))))
         waited += s["minutes"]
     sch = _schedule(c)
-    t1, waited = ((sch["leave"] if sch else _dt(e["end"])) if e.get("end") and not e.get("all_day") and not legs else None), 0
+    t1 = (sch["leave"] if sch else _dt(e["end"])) if e.get("end") and not e.get("all_day") and not legs else None
     if after and not legs:
         n, mins = len(after), sum(s["minutes"] for s in after)
         line.append({"kind": "charge", "time": _when(_iso(t1 + timedelta(minutes=(after[0]["km"] - km) * per_km))) if t1 else "On the way back",
                      "label": "Charging on the way back", "sub": f"{'One stop' if n == 1 else f'{n} stops'}, about {mins} min"})
         after = []
+    # Mehrere Ziele: Ladestopps vor dem zweiten Termin stehen vor ihm in der Zeitleiste, die übrigen danach. Uhrzeiten nur am selben Tag
+    # (zweiter Termin am selben Tag), beim Durchmieten über mehrere Tage steht "On the way".
+    mg = c.get("merge") or {}
+    meet_at, run = None, km
+    for g in legs:
+        run += g["km"]
+        if g.get("meet"):
+            meet_at = run
+            break
+    pos = next((i for i, x in enumerate(line) if x["kind"] == "meeting" and x["label"] == mg.get("title")), None) if meet_at else None
+    same_day = bool(legs) and not mg.get("chain") and not e.get("all_day")
+    t_first, t_second, w1, w2 = (_dt(e["end"]) if same_day else None), (_dt(mg["end"]) if same_day and mg.get("end") else None), 0, 0
     for s in after:
-        when = _when(_iso(t1 + timedelta(minutes=(s["km"] - km) * per_km + waited))) if t1 else "On the way"
+        if pos is not None and s["km"] < meet_at:
+            when = _when(_iso(t_first + timedelta(minutes=(s["km"] - km) * per_km + w1))) if t_first else "On the way"
+            line.insert(pos, item(s, when))
+            pos += 1
+            w1 += s["minutes"]
+            continue
+        if legs:
+            base, start_km = (t_second, meet_at) if pos is not None else (t_first, km)
+            when = _when(_iso(base + timedelta(minutes=(s["km"] - start_km) * per_km + w2))) if base else "On the way"
+        else:
+            when = _when(_iso(t1 + timedelta(minutes=(s["km"] - km) * per_km + w2))) if t1 else "On the way"
         line.append(item(s, when))
-        waited += s["minutes"]
+        w2 += s["minutes"]
     line.append(ret)
-    if out_min:
-        pass  # steht schon im Chat-Text
 
 
 # Querverweise am Ende: so dürfen sich Module gegenseitig aufrufen (alle def stehen beim Import schon)

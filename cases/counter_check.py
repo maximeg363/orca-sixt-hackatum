@@ -62,6 +62,8 @@ def tool_counter(c: dict, car: str, per_day=None, total=None, reason: str = "", 
     need_seats, need_bags = max(want["seats"], 1), want["bags"]
     booked = c["status"] in ("pending", "approved")
     nr = (c.get("approval") or {}).get("reservation") if booked else None
+    ap = c.get("approval") or {}
+    room = round(TOLERANCE - max(0.0, (ap.get("total") or 0) - (ap.get("approved_total") or ap.get("total") or 0)), 2)  # Rest des Spielraums nach früheren Änderungen
     off, guess, slot = _counter_find(c, car, group, electric)
     if not off:
         chk = trips.check({**cur, "price_day": new_day}, G)
@@ -96,8 +98,8 @@ def tool_counter(c: dict, car: str, per_day=None, total=None, reason: str = "", 
             no.append(("electric instead of combustion", "I booked a combustion car" + (", and my route doesn't work electric without charging" if far else "")))
         else:
             no.append(("combustion instead of electric", "I booked an electric car"))
-    if c["status"] == "approved" and chk["compliant"] and not over_total and up > TOLERANCE:
-        no.append((f"surcharge over your leeway of €{TOLERANCE:.0f}", f"{EMP['approver']} has to approve a {eur(up)} surcharge first"))
+    if c["status"] == "approved" and chk["compliant"] and not over_total and up > room:
+        no.append((f"surcharge over your leeway of €{TOLERANCE:.0f}" if room >= TOLERANCE - 0.005 else f"surcharge over the €{max(0, room):.2f} left of your leeway", f"{EMP['approver']} has to approve a {eur(up)} surcharge first"))
     ok = not no
     if ok:
         smaller = seats < had_seats or bags < had_bags
@@ -137,7 +139,7 @@ def tool_counter(c: dict, car: str, per_day=None, total=None, reason: str = "", 
         {"label": "Company rule", "booked": b["check"]["reason"], "offered": "With protection and extras over the budget" if over_total else chk["reason"],
          "flag": "" if chk["compliant"] and not over_total else "worse", "hint": ""},
     ]
-    reopen = booked and (c["status"] == "pending" or not chk["compliant"] or over_total or up > TOLERANCE)  # dann braucht der Tausch eine neue Freigabe
+    reopen = booked and (c["status"] == "pending" or not chk["compliant"] or over_total or up > room)  # dann braucht der Tausch eine neue Freigabe
     w = {"type": "compare", "ok": ok, "verdict": verdict, "say": say, "notes": notes, "station": st, "guess": guess, "in_slot": slot,
          "booked_label": "Booked" if booked else "Selected",
          "booked": {"title": cur["title"], "image": cur.get("image"), "sub": f"Reservation {nr}" if nr else ""},
@@ -192,8 +194,8 @@ def _act_counter_take(c: dict, action: dict) -> tuple[str, list]:
     b["offer"] = swap
     _finish(c)
     a = c.get("approval") or {}
-    delta = round(b["price_total"] - (a.get("total") or b["price_total"]), 2)
-    if c["status"] == "approved" and b["check"]["compliant"] and delta <= TOLERANCE:  # dieselbe Regel wie der Spielraum in _reply
+    since = round(b["price_total"] - (a.get("approved_total") or a.get("total") or b["price_total"]), 2)
+    if c["status"] == "approved" and b["check"]["compliant"] and since <= TOLERANCE:  # dieselbe Regel wie der Spielraum in _reply (gegen den freigegebenen Preis)
         text = f"Noted: **{name}** instead of the {cur['title']}{price}. Reservation {a.get('reservation')} stays, the counter swaps the car."
         after = _snap(b)
         if any(after[k] != before[k] for k in after if k != "note"):

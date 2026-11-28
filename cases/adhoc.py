@@ -178,7 +178,7 @@ def adhoc_chat(c: dict, text: str) -> dict:
             c["back_fixed"] = True
         c["plan"] = plan
         if d.get("passengers") or d.get("bags"):
-            n = int(d.get("passengers") or 2)
+            n = int(d.get("passengers") or 1)  # nur "viel Gepäck" genannt: sie fährt allein
             c["trip_info"] = {"passengers": n, "bags": bool(d.get("bags")) or n >= 4}
         if d.get("car_wish") or d.get("car_query") or d.get("car_group") or isinstance(d.get("electric"), bool):  # der Wunsch geht in den Vorschlag: _build löst ihn mit echten Angeboten ein (_apply_wish)
             c["wish"] = {"car": d.get("car_wish") or d.get("car_query") or "", "query": d.get("car_query") or "", "group": d.get("car_group") or "",

@@ -38,9 +38,12 @@ def _decision_text(c: dict, q: dict, rec: dict | None) -> tuple[str, str]:
             m, end, ret = c.get("merge"), _dt(e["end"]), _dt(b["return"])
             if m and m["state"] == "yes":
                 end = max(end, _dt(m["end"]))
-            w = _window(b["station"], ret)
+            w = _window(b.get("return_station") or b["station"], ret)
             head = f"The station closes at {ret:%H:%M}" if w and ret.strftime("%H:%M") >= _hm(w[1]) else f"The return is set for {ret:%H:%M}"
-            return f"{head}, but you'll only be back around {end + timedelta(minutes=drive):%H:%M}.", would
+            back = _drive(c, back=True) if not b.get("return_station") or c.get("return_drive") is None else c["return_drive"]
+            if m and m["state"] == "yes" and m.get("chain"):
+                back = m.get("drive") or back
+            return f"{head}, but you'll only be back around {end + timedelta(minutes=back):%H:%M}.", would
     except (KeyError, TypeError, ValueError):
         pass  # unerwartete Daten: der Fragetext aus dem Chat trägt auch
     plain = re.sub(r"\*\*(.+?)\*\*", r"\1", q["text"])

@@ -82,6 +82,17 @@ def _clamp(d: datetime, lo: int, hi: int) -> datetime:
     return d
 
 
+def _clamp_up(d: datetime, lo: int, hi: int) -> datetime:
+    """Wie _clamp, rundet aber auf die nächste Viertelstunde auf: eine Abholung nach Landung oder Ankunft darf den Puffer nicht verkürzen."""
+    d = d.replace(second=0, microsecond=0)
+    d += timedelta(minutes=-d.minute % 15)
+    if d.hour < lo:
+        d = d.replace(hour=lo, minute=0)
+    if d.hour >= hi:
+        d = d.replace(hour=hi, minute=0)
+    return d
+
+
 def plan(e: dict, events: list[dict], company: dict) -> dict:
     """Abholort und Zeitraum. Flug oder Zugfahrt am selben Tag davor ins Zielgebiet: Abholung am Flughafen bzw. Hauptbahnhof dort,
     Rückgabe vor der Rückreise. Sonst Station am Firmenstandort.
@@ -102,7 +113,7 @@ def plan(e: dict, events: list[dict], company: dict) -> dict:
         where, verb, spot, after, before = _arrival(out)
         back = next((f for f, r in legs if _dt(f["start"]).date() == back_day and r[0] and r[0].lower() == city.lower()
                      and (e.get("all_day") or _dt(f["start"]) >= end_dt)), None)
-        pickup = _clamp(_dt(out["end"]) + timedelta(minutes=after), 6, 22)
+        pickup = _clamp_up(_dt(out["end"]) + timedelta(minutes=after), 6, 22)
         ret = _clamp(_dt(back["start"]) - timedelta(minutes=_arrival(back)[4]), 6, 22) if back else None
         if not ret:
             ret = datetime.combine(back_day, datetime.min.time()).replace(hour=18) if e.get("all_day") else _clamp(end_dt + timedelta(hours=2), 6, 22)
@@ -163,7 +174,7 @@ if __name__ == "__main__":
     assert classify(audi, co)["needs_car"] and not classify(flight, co)["needs_car"] and not classify(lunch, co)["needs_car"]
     assert classify({"title": "x"}, co) == {"kind": "unknown", "needs_car": False, "reason": "Orca could not read this event yet"}
     p = plan(audi, [flight, audi], co)
-    assert p["pickup_query"] == "Stuttgart Flughafen" and p["pickup"] == "2026-12-01T08:30" and p["return"] == "2026-12-01T13:30", p
+    assert p["pickup_query"] == "Stuttgart Flughafen" and p["pickup"] == "2026-12-01T08:45" and p["return"] == "2026-12-01T13:30", p
     p2 = plan({**audi, "start": "2026-12-03T10:00:00+01:00", "end": "2026-12-03T11:00:00+01:00"}, [flight], co)
     assert p2["pickup_query"] == "Ingolstadt Hauptbahnhof" and p2["pickup"] == "2026-12-03T08:00", p2
     f = fit_hours({"pickup": "2026-12-03T06:30", "return": "2026-12-03T19:00", "note": "x"}, "07:30", "18:00")
@@ -185,7 +196,7 @@ if __name__ == "__main__":
     assert paris["location"] == "Paris" and paris["location_from"] == "ai"
     assert classify(paris, co)["needs_car"] and not classify(meet, co)["needs_car"] and classify(meet, co)["kind"] == "part"
     pp = plan(paris, evs, co)
-    assert pp["pickup_query"] == "Paris Flughafen" and pp["pickup"] == "2027-01-28T10:00" and pp["return"] == "2027-01-30T11:00", pp
+    assert pp["pickup_query"] == "Paris Flughafen" and pp["pickup"] == "2027-01-28T10:15" and pp["return"] == "2027-01-30T11:00", pp
     assert check({"price_day": 900, "electric": False}, {"max_price_per_day": None})["compliant"]
     # Mit dem ICE nach Nürnberg, Termin dort, ICE zurück: Auto am Hauptbahnhof Nürnberg, Rückgabe vor dem Zug
     ice = {"title": "ICE nach Nürnberg", "start": "2026-12-09T07:02:00+01:00", "end": "2026-12-09T08:15:00+01:00", "location": "München Hbf",
@@ -196,5 +207,5 @@ if __name__ == "__main__":
           "location": "Frankenstahl GmbH, 90461 Nürnberg", "ai": ai("trip", "Nürnberg")}
     assert not classify(ice, co)["needs_car"] and is_flight(ice)
     pn = plan(fs, [ice, fs, ice_back], co)
-    assert pn["pickup_query"] == "Nürnberg Hauptbahnhof" and pn["pickup"] == "2026-12-09T08:30" and pn["return"] == "2026-12-09T16:00", pn
+    assert pn["pickup_query"] == "Nürnberg Hauptbahnhof" and pn["pickup"] == "2026-12-09T08:45" and pn["return"] == "2026-12-09T16:00", pn
     print("trips ok")

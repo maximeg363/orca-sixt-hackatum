@@ -74,14 +74,18 @@ def _mileage_widget(c: dict) -> dict:
     k = _km_check(c)
     base = next((m for m in k["options"] if m.get("included_km")), None)
     best = k["best"] if k["best"] and k["saving"] > 0 else None
-    verdict = ""
-    if k["trip_km"] and base:
-        if not base["over_km"]:
-            verdict = f"Fits: about {k['trip_km']} of {base['included_km']} km"
-        elif best and best["id"] != base["id"]:
-            verdict = f"About {eur(base['surcharge'])} extra to pay or {eur(best['price_total'])} for unlimited"
+    verdict, cur = "", k["current"]
+    if k["trip_km"] and cur:
+        if cur.get("included_km") is None:
+            verdict = f"Unlimited: the roughly {k['trip_km']} km are covered"
+        elif not cur["over_km"]:
+            verdict = f"Fits: about {k['trip_km']} of {cur['included_km']} km"
+        elif best and best["id"] != cur["id"]:
+            verdict = f"About {eur(cur['surcharge'])} extra to pay or {eur(best['price_total'])} for {best['title']}"
         else:
-            verdict = f"About {base['over_km']} km more than included"
+            verdict = f"About {cur['over_km']} km more than included"
+    elif k["trip_km"] and base:
+        verdict = f"Fits: about {k['trip_km']} of {base['included_km']} km" if not base["over_km"] else f"About {base['over_km']} km more than included"
     return {"type": "mileage", "options": k["options"], "selected": b.get("mileage"), "trip_km": k["trip_km"], "verdict": verdict,
             "best": best["id"] if best else None, "saving": k["saving"], "estimate": bool(k["trip_km"])}
 
@@ -108,7 +112,7 @@ def _featured_extras(c: dict) -> list[dict]:
     snow = next((p for p in places if p in SNOW), None)
     if snow and month in (11, 12, 1, 2, 3):
         add(_extra(c, "schneeketten", "snow chain"), f"{snow.title()} is {SNOW[snow]}, there can be snow there in {MONTH_NAMES[month - 1]}.")
-    riders, drive = c.get("riders") or 0, _drive(c)
+    riders, drive = int((c.get("trip_info") or {}).get("passengers") or 0), _drive(c)  # Mitfahrende aus den Angaben zur Fahrt (trip_details, Antwortknöpfe)
     hours = f"{round(drive / 30) / 2:g}"
     if riders >= 2:
         group = {2: "two", 3: "three", 4: "four", 5: "five"}.get(riders, str(riders))
@@ -262,7 +266,7 @@ def tool_savings(c: dict) -> tuple[str, list]:
         if m and m["state"] == "yes":
             end = max(end, _dt(m["end"]))
         ret = _iso(_dt(b["pickup"]) + timedelta(days=b["days"] - 1))
-        if _dt(ret) >= end + timedelta(minutes=_drive(c)) and _fit(st, ret, "return") == ret:
+        if _dt(ret) >= end + timedelta(minutes=_drive(c, back=True)) and _fit(st, ret, "return") == ret:
             snap = {"station": st, "return_station": b.get("return_station"), "pickup": b["pickup"], "return": ret}
             same = _same_car(_safe(lambda: offers_for(snap)) or [], cur) or _same_car(_safe(lambda: offers_for(snap, full=True)) or [], cur)
             _step("Checked the price with one rental day less")
@@ -289,7 +293,7 @@ def tool_show(c: dict, what: str, city: str = "") -> tuple[str, list]:
         if what == "electric":
             found, title = _search(c, electric=True), "Electric at this station"
         elif what == "plain":
-            found, title = [o for o in _search(c, electric=False) if o["compliant"]], "Combustion cars within budget"
+            found, title = [o for o in _search(c, electric=False) if o["compliant"] and (o["passengers"] or 0) >= 4], "Combustion cars within budget"
         elif what == "premium":
             found, title = _search(c, sort="premium"), "The biggest cars at this station"
         else:
@@ -347,7 +351,8 @@ def tool_ev(c: dict, city: str = "") -> tuple[str, list]:
         return "Electric cars are excluded by the company rules.", []
     if not evs:
         return f"There's no electric car available at {st['title']} for these dates.", []
-    car = b["offer"] if b["offer"] and b["offer"]["electric"] else next((o for o in evs if o["compliant"]), evs[0])
+    # Beispielauto: das E-Auto, das Orca für diese Fahrt wählen würde (Bedarf, Platz, Firmenregeln), nicht einfach das kleinste
+    car = b["offer"] if b["offer"] and b["offer"]["electric"] else _choose([o for o in evs if o["compliant"]] or evs, c)
     widgets = []
     if dest and st.get("lat") and (b["offer"] or {}).get("electric"):  # schon elektrisch: die Karte der Fahrt zeigt Strecke und Ladestopps, keine zweite Karte
         w = _trip_view(c)
@@ -369,7 +374,7 @@ def tool_ev(c: dict, city: str = "") -> tuple[str, list]:
 from .live import _step  # noqa: E402
 from .util import _city, _dt, _iso, _km, _when, eur  # noqa: E402
 from .offers import _fit, _hours, _hours_text, _safe, _station, ev_plan, find_stations, offers_for  # noqa: E402
-from .build import _drive, _ev_ok  # noqa: E402
+from .build import _choose, _drive, _ev_ok  # noqa: E402
 from .finish import _finish  # noqa: E402
 from .tools import _charge_text, _offers_widget, _search, tool_brief  # noqa: E402
 from .returns import _trip_view, tool_returns  # noqa: E402

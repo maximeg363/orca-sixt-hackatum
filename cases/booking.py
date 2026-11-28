@@ -175,7 +175,7 @@ def decide(c: dict, approve: bool, comment: str = "", by: str = "chef") -> dict:
         return c
     with LOCK:
         a["decided_at"], a["decision"], a["comment"], a["by"] = time.time(), "approved", comment or None, by
-        a["total"] = c["booking"]["price_total"]
+        a["total"] = a["approved_total"] = c["booking"]["price_total"]  # approved_total: was der Chef freigegeben hat, Maßstab für den Spielraum
         a.pop("price_changed", None)
         c["status"] = "approved"
         c["seq"] += 1

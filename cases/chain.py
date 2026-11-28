@@ -137,19 +137,20 @@ def _chain_apply(c: dict, yes: bool) -> tuple[str, list]:
     _refresh(c)  # echtes Angebot für den durchgehenden Zeitraum. Lehnt SIXT ab, stellt act die Buchung zurück und der Vorschlag bleibt offen.
     if not b["offer"]:
         raise RuntimeError("no offer for the continuous period")
-    ez, dz = z["event"], _drive(z)
-    start, end = ((_iso(_dt(bz["pickup"]) + timedelta(minutes=dz)), _iso(_dt(bz["return"]) - timedelta(minutes=dz))) if ez.get("all_day")
+    ez, dz, dz_back = z["event"], _drive(z), _drive(z, back=True)
+    start, end = ((_iso(_dt(bz["pickup"]) + timedelta(minutes=dz)), _iso(_dt(bz["return"]) - timedelta(minutes=dz_back))) if ez.get("all_day")
                   else (ez["start"], ez["end"]))
     ch["state"] = "yes"
     c["merge"] = {"event_id": z["id"], "title": ez["title"], "return": bz["return"], "start": start, "end": end, "state": "yes",
-                  "chain": True, "drive": dz, "km": bz.get("trip_km")}
+                  "chain": True, "drive": dz_back, "km": bz.get("trip_km")}
     z["linked_to"], z["status"] = c["id"], "linked"
     z["alert"] = False
     z["seq"] += 1
     (c.get("acks") or {}).pop("return_early", None)  # die Rückgabe ist neu: gegen den zweiten Termin frisch prüfen
     _finish(c)
+    km_text = _refit_mileage(c)  # zwei Fahrten in einer Miete: das Kilometerpaket muss für beide reichen
     return (f"Done: one rental from {_when(b['pickup'])} to {_when(b['return'])}, **{b['offer']['title']}** for {eur(b['price_total'])} in total. "
-            f"**{ez['title']}** now runs on this trip. The return on {_when(old_ret)} and the pickup on {_when(old_pick)} are no longer needed."), [_trip_view(c)]
+            f"**{ez['title']}** now runs on this trip. The return on {_when(old_ret)} and the pickup on {_when(old_pick)} are no longer needed.{km_text}"), [_trip_view(c)]
 
 
 def _unchain(c: dict) -> tuple[str, list]:
@@ -175,7 +176,7 @@ def _unchain(c: dict) -> tuple[str, list]:
 # Querverweise am Ende: so dürfen sich Module gegenseitig aufrufen (alle def stehen beim Import schon)
 from .util import _days, _dt, _iso, _msg, _when, eur  # noqa: E402
 from .offers import _fit, _window, offers_for  # noqa: E402
-from .build import _build, _drive  # noqa: E402
+from .build import _build, _drive, _refit_mileage  # noqa: E402
 from .finish import _finish, _refresh  # noqa: E402
 from .returns import _trip_view  # noqa: E402
 from .options import _same_car  # noqa: E402

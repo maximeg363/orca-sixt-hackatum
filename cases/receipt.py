@@ -68,7 +68,7 @@ def _receipt_widget(c: dict) -> dict:
             "cost_center": b["cost_center"], "project": b.get("project"), "car": o.get("title"), "station": b["station"]["title"],
             "pickup": b["pickup"], "return": b["return"], "days": days,
             "reservation": a.get("reservation"), "real": bool(a.get("real")),
-            "lines": real["lines"] if real else [x for i, x in enumerate(local) if i == 0 or x["amount"] >= 0.005], "lines_real": bool(real),
+            "lines": real["lines"] if real else [x for i, x in enumerate(local) if i == 0 or abs(x["amount"]) >= 0.005], "lines_real": bool(real),  # auch Abzüge (SIXT nennt manche Kilometerpakete mit Minusbetrag): die Zeilen ergeben die Summe
             "total": real["total"] if real else b["price_total"],  # mit echten Zeilen die Summe von SIXT, sonst der Preis der Buchung
             "approved_total": b["price_total"] if real and abs(real["total"] - b["price_total"]) > 0.005 else None,
             "approval": {"by": a.get("by") or "chef", "who": EMP["approver"], "at": a.get("decided_at"), "comment": a.get("comment"),

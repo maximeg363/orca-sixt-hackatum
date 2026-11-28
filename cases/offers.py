@@ -236,21 +236,29 @@ def _stop_out(s: dict) -> dict:
 
 
 def ev_plan(title: str, a, b, from_label: str, to_label: str, when: str | None = None) -> dict:
+    """Geht die Fahrt mit diesem E-Auto? Gerechnet wird hin und zurück (Station, Termin, Station), wie im Ladeplan der gebuchten Fahrt.
+    Die Karte zeigt den Hinweg mit dessen Ladestopps, Zahlen und Urteil gelten für die ganze Fahrt."""
     r = road(a, b)  # echte Route für Strecke, Fahrzeit und Karte, sonst Luftlinie mal 1,25
     dist = r["km"] if r else _km(a, b)
     line = r["line"] if r else [list(a), list(b)]
-    p = charging.plan(line, dist, _range(title), _winter(when))
+    p = charging.plan(line + line[::-1], dist * 2, _range(title), _winter(when), [(0, "Outbound"), (dist, "Return trip")])
     stops = [_stop_out(s) for s in p["stops"]]
-    n = len(stops)
-    drive = r["min"] if r else dist / 105 * 60
+    out = [{**s, "at": round(s["km"] / dist, 3)} for s in stops if s["km"] < dist]  # die Karte zeigt den Hinweg: Lage auf dieser Linie
+    n, n_back = len(stops), len(stops) - len(out)
+    drive = (r["min"] if r else dist / 85 * 60) * 2
     charge = sum(s["minutes"] for s in stops)
+    total = round(dist * 2 / 10) * 10
     if n == 0:
-        verdict = f"Yes. The car covers the roughly {round(dist / 10) * 10} km without charging and arrives with about {p['arrive_pct']} percent."
+        verdict = f"Yes. The car covers the roughly {total} km there and back without charging and returns with about {p['arrive_pct']} percent."
     else:
-        verdict = f"Yes, with {n} charging stop{'s' if n > 1 else ''} at fast chargers on the way, about {charge} minutes in total."
-    return {"type": "ev", "from": from_label, "to": to_label, "car": title, "distance_km": round(dist / 10) * 10, "range_km": p["range_km"],
+        num = lambda k: {1: "one", 2: "two", 3: "three"}.get(k, str(k))  # noqa: E731
+        where = ("on the way there" if not n_back else "on the way back" if not out else
+                 f"{num(len(out))} on the way there and {num(n_back)} on the way back")
+        verdict = (f"Yes, with {num(n)} charging stop{'s' if n > 1 else ''} at fast chargers, {where}, about {charge} minutes in total "
+                   f"for the roughly {total} km there and back.")
+    return {"type": "ev", "from": from_label, "to": to_label, "car": title, "distance_km": total, "range_km": p["range_km"],
             "stops": stops, "drive_min": round(drive + charge), "verdict": verdict, "arrive_pct": p["arrive_pct"], "source": p["source"],
-            "map": {"line": line, "real": bool(r), "km": round(dist), "minutes": round(drive + charge), "stops": stops, "oneway": True,
+            "map": {"line": line, "real": bool(r), "km": total, "minutes": round(drive + charge), "stops": out, "oneway": True,
                     "places": _map_places([line], [tuple(a), tuple(b)]),
                     "points": [{"kind": "pickup", "label": from_label, "lat": a[0], "lon": a[1]},
                                {"kind": "meeting", "label": to_label, "lat": b[0], "lon": b[1]}]}}

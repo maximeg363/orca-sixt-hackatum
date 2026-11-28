@@ -1,6 +1,8 @@
 """Case anlegen und Vorschlag bauen: ensure (Cases aus Terminen), _build, retry, Autowahl (_choose)."""
 
+import time
 from datetime import datetime, timedelta
+import charging
 import trips
 
 from .config import COMPANY, G
@@ -19,7 +21,8 @@ def ensure(events: list[dict]):
             if not trips.classify(e, COMPANY)["needs_car"] or e["id"] in DISMISSED:
                 continue
             old = CASES.get(e["id"])
-            if old and old["event"]["start"] == e["start"]:
+            # neu bauen, wenn sich Zeit oder Ort des Termins geändert haben (ein neuer Titel allein ändert an der Fahrt nichts)
+            if old and (old["event"]["start"], old["event"]["end"], old["event"].get("location")) == (e["start"], e["end"], e.get("location")):
                 continue
             flight = None if e.get("all_day") else next((f for f in events if trips.is_flight(f) and not f.get("all_day")
                                                          and f["start"][:10] == e["start"][:10] and f["end"] <= e["start"]), None)
@@ -28,6 +31,7 @@ def ensure(events: list[dict]):
                                   "approval": None, "seq": 0}
             c["day"] = [{k: x.get(k) for k in ("title", "start", "end", "location")} for x in events
                         if x is not e and x["start"][:10] == e["start"][:10]][:6]  # weitere Termine am selben Tag: Kontext für das Modell (_think_intro)
+            c["built_for"], c["built_at"] = (e["start"], e["end"], e.get("location")), time.time()  # engine.py erkennt daran, ob die Meldung "neu berechnet" stimmt
             if old:  # Termin verschoben: Vorschlag neu bauen, aber Chat und Antworten behalten
                 c["messages"], c["seq"] = old["messages"], old["seq"] + 1
                 for k in ("trip_info", "own_prefs", "note", "soft_asked"):
@@ -79,6 +83,10 @@ def _build(c: dict):
         _step("Getting offers from SIXT")
         offers = offers_for(b)
         b["offer"] = _choose(offers, c)
+        if _long_miss(b["offer"], c):  # die schnelle Liste hat nur die günstigste Seite: für lange Strecken alle Angebote der Station ansehen
+            full = _safe(lambda: offers_for(b, full=True))
+            if full:
+                b["offer"] = _choose(full, c)
         if _mind_on() or c.get("wish"):
             _warm(b)  # alle Angebote der Station schon laden, während das Modell überlegt (find_cars braucht die ganze Liste)
         if c.get("wish"):
@@ -117,7 +125,7 @@ def _fit_drive(c: dict, b: dict, st: dict):
         go -= timedelta(minutes=go.minute % 15)  # auf Viertelstunden: 08:15 statt 08:24
         if go < _dt(b["pickup"]) and not c.get("depart_fixed"):
             b["pickup"] = _fit(st, _iso(go), "pickup")
-        back = _dt(e["end"]) + timedelta(minutes=_drive(c) + 15)
+        back = _dt(e["end"]) + timedelta(minutes=_drive(c, back=True) + 15)
         back += timedelta(minutes=-back.minute % 15)
         if back > _dt(b["return"]) and not c.get("back_fixed"):
             b["return"] = _fit(st, _iso(back), "return")
@@ -179,16 +187,46 @@ def _fit_mileage(c: dict):
     c["km_fit"] = {"to": best.get("included_km")}
 
 
+def _refit_mileage(c: dict) -> str:
+    """Nach Autowechsel, neuen Zeiten oder Durchmieten: reicht das Kilometerpaket für die Strecke nicht, gilt das günstigste passende
+    (wie beim ersten Vorschlag, _fit_mileage). Liefert den Halbsatz für den Chat oder "", wenn alles passt."""
+    b = c["booking"]
+    before = b.get("mileage")
+    _fit_mileage(c)
+    k = _km_check(c)
+    cur = k["current"] or {}
+    if b.get("mileage") != before and not cur.get("over_km"):
+        inc = cur.get("included_km")
+        pr = cur.get("price_total") or 0
+        cost = f"{eur(pr)} extra" if pr > 0.005 else f"{eur(-pr)} cheaper" if pr < -0.005 else "no extra cost"  # SIXT nennt manche Pakete mit Abzug
+        return (f" The trip is about {b['trip_km']} km, so I switched the mileage to {'unlimited' if inc is None else f'{inc} km'}"
+                f" ({cost}) to avoid extra charges.")
+    if cur.get("over_km"):
+        return f" The trip is about {b['trip_km']} km, {cur['over_km']} km more than included: about {eur(cur['surcharge'])} extra at return."
+    return ""
+
+
 def _ev_ok(o: dict, c: dict) -> bool:
-    """E-Auto nur vorschlagen, wenn Hin- und Rückweg ohne Laden drin sind."""
+    """E-Auto nur vorschlagen, wenn Hin- und Rückweg ohne Laden drin sind. Dieselbe Grenze wie im Ladeplan (charging.plan):
+    echte Reichweite (Winter, Autobahn) abzüglich der Reserve bei der Ankunft."""
     km = c.get("oneway_km")
-    return bool(km) and km * 2 <= _range(o["title"], c["event"]["start"]) * 0.75
+    return bool(km) and km * 2 <= charging.real_range(_range(o["title"]), _winter(c["event"]["start"])) * (1 - charging.RESERVE)
+
+
+def _long_miss(o: dict | None, c: dict) -> bool:
+    """Passt die erste Wahl auf langer Strecke nicht ganz (E-Auto mit Ladestopp, kein Automatik, zu klein)? Dann lohnt die ganze Liste."""
+    if not o or (c.get("oneway_km") or 0) * 2 <= 250:
+        return False
+    roomy = (o["passengers"] or 0) >= 5 and (o["bags"] or 0) >= 3
+    return bool((o["electric"] and not _ev_ok(o, c)) or not roomy or (not o["automatic"] and not _need(c).get("manual")))
 
 
 def _choose(offers: list[dict], c: dict) -> dict | None:
     ok = [o for o in offers if o["compliant"] and (o["passengers"] or 0) >= 4]
     need = _wants(c)  # gemerkte Vorlieben und Mitfahrer/Gepäck der Fahrt: nur innerhalb der Firmenregeln, sonst bleibt es beim Auto im Budget
     ok = [o for o in ok if _pref_ok(o, need)] or ok
+    if G.get("allow_electric", True) and not G.get("electric_only"):  # E-Autos, die laden müssten, nur, wenn sonst nichts bleibt (Ladestopps kosten Zeit am Termin)
+        ok = [o for o in ok if not o["electric"] or _ev_ok(o, c)] or ok
     if (c.get("oneway_km") or 0) * 2 > 250:  # lange Strecke: kein Kleinstwagen, lieber fünf Sitze, Kofferraum und Automatik
         roomy = [o for o in ok if (o["passengers"] or 0) >= 5 and (o["bags"] or 0) >= 3]
         ok = ([o for o in roomy if o["automatic"]] if not need.get("manual") else []) or roomy or ok  # ausdrücklich Schaltwagen: kein Automatik-Vorrang
@@ -200,21 +238,32 @@ def _choose(offers: list[dict], c: dict) -> dict | None:
     return (plain or ok or offers or [None])[0]
 
 
-def _drive(c: dict) -> int:
-    """Fahrzeit einfache Strecke in Minuten, grob. Ohne bekanntes Ziel zwei Stunden. Beim E-Auto zählen die Ladestopps dazu."""
+def _drive(c: dict, back: bool = False) -> int:
+    """Fahrzeit einfache Strecke in Minuten, grob. Ohne bekanntes Ziel zwei Stunden. Beim E-Auto zählen die Ladestopps dazu:
+    auf dem Hinweg die des Hinwegs, mit back=True die des Rückwegs (beide aus demselben Plan wie auf der Karte)."""
+    charge = _charge_back(c) if back else _charge_out(c)
     if c.get("drive_min"):
-        return int(c["drive_min"]) + 10 + _charge_out(c)  # echte Fahrzeit plus Puffer fürs Parken
+        return int(c["drive_min"]) + 10 + charge  # echte Fahrzeit plus Puffer fürs Parken
     km = c.get("oneway_km")
-    return int(km / 85 * 60) + 10 + _charge_out(c) if km else 120
+    return int(km / 85 * 60) + 10 + charge if km else 120
+
+
+def _charge_split(c: dict) -> tuple[int, int]:
+    """Ladezeit auf Hin- und Rückweg in Minuten (0 beim Verbrenner oder wenn der Akku reicht). Gleicher Plan wie auf der Karte."""
+    b, km, line = c.get("booking") or {}, c.get("oneway_km"), (c.get("route") or {}).get("line")
+    if not (b.get("offer") or {}).get("electric") or not km or not line:
+        return 0, 0
+    p = _safe(lambda: _trip_charge(c, line + line[::-1], km * 2, [(0, "Outbound"), (km, "Return trip")]))
+    stops = (p or {}).get("stops", [])
+    return sum(x["minutes"] for x in stops if x["km"] < km), sum(x["minutes"] for x in stops if x["km"] >= km)
 
 
 def _charge_out(c: dict) -> int:
-    """Ladezeit auf dem Hinweg in Minuten (0 beim Verbrenner oder wenn der Akku reicht). Gleicher Plan wie auf der Karte."""
-    b, km, line = c.get("booking") or {}, c.get("oneway_km"), (c.get("route") or {}).get("line")
-    if not (b.get("offer") or {}).get("electric") or not km or not line:
-        return 0
-    p = _safe(lambda: _trip_charge(c, line + line[::-1], km * 2, [(0, "Outbound"), (km, "Return trip")]))
-    return sum(x["minutes"] for x in (p or {}).get("stops", []) if x["km"] < km)
+    return _charge_split(c)[0]
+
+
+def _charge_back(c: dict) -> int:
+    return _charge_split(c)[1]
 
 
 def _dur(minutes: float) -> str:
@@ -225,8 +274,8 @@ def _dur(minutes: float) -> str:
 
 # Querverweise am Ende: so dürfen sich Module gegenseitig aufrufen (alle def stehen beim Import schon)
 from .live import _step  # noqa: E402
-from .util import _city, _dt, _iso, _measure  # noqa: E402
-from .offers import _fit, _open_day, _prefetch, _range, _safe, _trip_charge, find_station, offers_for  # noqa: E402
+from .util import _city, _dt, _iso, _measure, eur  # noqa: E402
+from .offers import _fit, _open_day, _prefetch, _range, _safe, _trip_charge, _winter, find_station, offers_for  # noqa: E402
 from .finish import _finish, _intro  # noqa: E402
 from .chain import _chain_offer, _chain_pairs  # noqa: E402
 from .options import _km_check  # noqa: E402
@@ -234,6 +283,6 @@ from .actions import _soft_seen  # noqa: E402
 from .questions import TZ  # noqa: E402
 from .adhoc import _apply_wish  # noqa: E402
 from .output import DISMISSED  # noqa: E402
-from .prefs import _pref_ok, _wants  # noqa: E402
+from .prefs import _need, _pref_ok, _wants  # noqa: E402
 from .llm import _mind_on, _minds, _open, _warm, _warm_wait  # noqa: E402
 from .tools import _early_for_charging  # noqa: E402

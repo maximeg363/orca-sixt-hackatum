@@ -280,6 +280,23 @@ def _wait_booking(c: dict, seconds: int = 90) -> bool:
     return bool(c.get("booking"))
 
 
+def _wait_rebuild(cal: dict, since: float = 0.0, seconds: int = 90) -> tuple[dict | None, bool | None]:
+    """Nach einer Terminänderung: die Fahrt, wie sie jetzt gilt, und ob ihr Vorschlag für den geänderten Termin neu gebaut wurde.
+    Der Kalender meldet die Änderung oft, bevor ensure die Fahrt neu baut: so lange warten, statt die alten Zeiten als neu zu melden."""
+    key = (cal["start"], cal["end"], cal.get("location"))
+    for _ in range(seconds):
+        c = cases.CASES.get(cal["event_id"])
+        if not c or c["status"] == "error":
+            return None, False
+        ready = c.get("booking") and c["status"] != "preparing"
+        if ready and c.get("built_for") == key and c.get("built_at", 0) >= since - 2:  # nach der Änderung für genau diesen Termin gebaut
+            return c, True
+        if ready and (c["event"]["start"], c["event"]["end"], c["event"].get("location")) == key:
+            return c, False  # nur der Titel hat sich geändert: es gab nichts neu zu rechnen
+        time.sleep(1)
+    return cases.CASES.get(cal["event_id"]), None  # noch nicht neu gebaut: die Meldung nennt keine Zeiten
+
+
 def _round15(d: datetime) -> datetime:
     d = d.replace(second=0, microsecond=0)
     return d + timedelta(minutes=(15 - d.minute % 15) % 15)
@@ -296,9 +313,9 @@ def _changes(c: dict, facts: list[dict]) -> tuple[str, dict, list[str]]:
     if n or bags:
         n = int(n or (c.get("trip_info") or {}).get("passengers") or 1)
         value = "4" if n >= 3 else "bags" if bags else str(n)
-        seats, need_bags = (5 if value == "4" else max(n, 2 if value == "bags" else n)), (3 if bags or value == "4" else 0)
+        seats, need_bags = (5 if value == "4" else max(n, 1)), (3 if bags or value == "4" else 0)  # wie _trip_answer
         o = b.get("offer") or {}
-        ch["passengers"] = value
+        ch["passengers"], ch["people"] = value, n  # people: die genaue Zahl, value nur die Größenklasse für _trip_answer
         if (o.get("passengers") or 0) >= seats and (o.get("bags") or 0) >= need_bags:
             lines.append(f"The **{o.get('title')}** has {o.get('passengers')} seats and room for {o.get('bags')} bags, so it still fits.")
         else:
@@ -428,17 +445,27 @@ def _calendar(sig: dict, cal: dict) -> bool:
         return True
     if c and cal["change"] == "updated":
         memory.set_signal(sig["id"], status="assigned", case_id=c["id"], summary="Event changed")
-        if not _wait_booking(c):
+        try:
+            since = datetime.fromisoformat(sig.get("ts") or "").timestamp()
+        except ValueError:
+            since = time.time()
+        c, rebuilt = _wait_rebuild(cal, since)
+        if not c:
             return True
-        text = (f"**{c['event']['title']}** was moved, now {cases._when(cal['start'])}. "
-                f"I recalculated the proposal: pickup {cases._when(c['booking']['pickup'])}, return {cases._when(c['booking']['return'])}.")
+        moved = bool(cal.get("old_start")) and cal["old_start"] != cal["start"]
+        head = f"**{c['event']['title']}** was {'moved' if moved else 'changed'}, now {cases._when(cal['start'])}. "
+        text = head + ("I'm recalculating the proposal for the new time, it will show up here." if rebuilt is None or not c.get("booking") else
+                       f"I recalculated the proposal: pickup {cases._when(c['booking']['pickup'])}, return {cases._when(c['booking']['return'])}." if rebuilt
+                       else f"The proposal stays as it is: pickup {cases._when(c['booking']['pickup'])}, return {cases._when(c['booking']['return'])}.")
         memory.add_update(c["id"], sig, "Event moved", sig.get("snippet") or "", "info", "applied", {})
         _post(c, sig, text, f"before: {cases._when(cal['old_start'])}" if cal.get("old_start") else "")
         return True
     if c and cal["change"] == "deleted":
         memory.set_signal(sig["id"], status="assigned", case_id=c["id"], summary="Event cancelled")
-        memory.add_update(c["id"], sig, "Event cancelled", sig.get("snippet") or "", "action", "open", {})
-        _post(c, sig, f"**{c['event']['title']}** was cancelled. Do you still need the car?", "")
+        u = memory.add_update(c["id"], sig, "Event cancelled", sig.get("snippet") or "", "action", "open", {})
+        _post(c, sig, f"**{c['event']['title']}** was cancelled. Do you still need the car?", "",
+              [{"label": "No, cancel the car", "action": {"type": "signal_cancel_trip", "update": u["id"]}},
+               {"label": "Yes, keep it", "action": {"type": "signal_dismiss", "update": u["id"]}}])
         return True
     if cal["kind"] == "flight" and cal["change"] != "deleted":  # neuer oder geänderter Flug: normal zuordnen
         return False
@@ -458,7 +485,12 @@ def _act_apply(c: dict, a: dict) -> tuple[str, list]:
         texts.append(t)
         widgets += w
     if ch.get("passengers"):
+        info = c.setdefault("trip_info", {})
+        if ch.get("people"):
+            info["passengers"] = int(ch["people"])  # vor _trip_answer: bei "viel Gepäck" zählt die genaue Zahl der Leute
         t, w = cases._trip_answer(c, "passengers", ch["passengers"])
+        if ch.get("people"):
+            info["passengers"] = int(ch["people"])  # "4" ist nur die Größenklasse (drei oder mehr), gemerkt wird die genaue Zahl
         texts.append(t)
         widgets += w
     if ch.get("project"):
@@ -501,7 +533,27 @@ def _act_confirm(c: dict, a: dict) -> tuple[str, list]:
     return "Thanks. " + " ".join(lines), []
 
 
-cases.MORE_ACTS.update({"signal_apply": _act_apply, "signal_dismiss": _act_dismiss, "signal_confirm": _act_confirm})
+def _act_cancel_trip(c: dict, a: dict) -> tuple[str, list]:
+    """Termin abgesagt, Auto nicht mehr nötig: eine Reservierung wird storniert, die Fahrt steht wieder offen (löschen kann sie sie in der Liste)."""
+    u = memory.update(a.get("update", ""))
+    if not u or u["state"] not in ("open", "confirm"):
+        return "That is already done.", []
+    ap = c.get("approval") or {}
+    text = "Okay, nothing is booked for this trip. You can delete it from your list."
+    if c["status"] in ("pending", "approved"):
+        if ap.get("real") and ap.get("reservation"):
+            cases._cancel_real(ap["reservation"])
+        text = (f"Done, reservation {ap['reservation']} is cancelled." if c["status"] == "approved" and ap.get("reservation")
+                else f"Done, the request to {cases.EMP['approver']} is withdrawn.") + " You can delete the trip from your list."
+        if c["status"] == "approved" and ap.get("by") == "orca":  # selbst gebucht: der Betrag zählt nicht mehr zur Vollmacht
+            cases.MANDATE["used"] = round(max(0.0, cases.MANDATE["used"] - (ap.get("total") or 0)), 2)
+        c["status"], c["approval"] = "open", None
+    u["state"], u["seen"] = "applied", True
+    memory.set_facts(u["signal_id"], c["id"], "applied")
+    return text, []
+
+
+cases.MORE_ACTS.update({"signal_cancel_trip": _act_cancel_trip, "signal_apply": _act_apply, "signal_dismiss": _act_dismiss, "signal_confirm": _act_confirm})
 
 
 # ---------- Für die API ----------

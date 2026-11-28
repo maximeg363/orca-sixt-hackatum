@@ -215,7 +215,7 @@ class CalendarSource(Source):
                 "author": None, "title": {"created": "New event", "updated": "Event changed", "deleted": "Event cancelled"}[change] + f": {e['title']}",
                 "snippet": text, "text": text, "link": e.get("link"),
                 "structured": {"calendar": {"change": change, "event_id": e["id"], "needs_car": trip.get("needs_car"), "kind": trip.get("kind"),
-                                            "start": e["start"], "end": e["end"], "old_start": old and old["start"]}}}
+                                            "start": e["start"], "end": e["end"], "location": e.get("location"), "old_start": old and old["start"]}}}
 
     def poll(self) -> list[dict]:
         with self.lock:

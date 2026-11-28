@@ -8,6 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
+import copy
 import hashlib
 
 from .config import CLAUDE_EFFORT, CLAUDE_MODEL, DAYS, EMP, _claude
@@ -239,6 +240,9 @@ def _think_intro(c: dict) -> dict | None:
         return None
     with LOCK:
         draft, state, saved, was_ok = _intro(c)["text"], _state(c), _save(c), b["check"]["compliant"]
+        # neben der Buchung ändern die Tools der Eröffnung auch die Angaben zur Fahrt (trip_details, Getriebewunsch) und die Begründung:
+        # wird verworfen, gehen beide mit zurück, sonst stünde rechts "mit Ausrüstung" neben einem Auto, das nie dafür gewählt wurde
+        saved_info, saved_note = copy.deepcopy(c.get("trip_info")), c.get("note")
         c.pop("_chips", None)
     user = ("(New calendar event detected. The code has built the suggestion for it that is in the state below. Take one look at event and suggestion "
             "and write the opening message to the traveller, in English.)\n"
@@ -268,6 +272,12 @@ def _think_intro(c: dict) -> dict | None:
     def undo():
         with LOCK:
             c["booking"].update(saved)
+            c["trip_info"] = copy.deepcopy(saved_info) if saved_info is not None else {}
+            if saved_note is None:
+                c.pop("note", None)
+                c["booking"].pop("note", None)
+            else:
+                c["note"] = c["booking"]["note"] = saved_note
             c.pop("_chips", None)
             _finish(c)
 
@@ -406,10 +416,12 @@ def tool_trip_details(c: dict, a: dict) -> tuple[str, list]:
         bulky = bool(a.get("equipment"))
         bags = bulky or (bool(a["luggage"]) if a.get("luggage") is not None else bool(info.get("bags")))
         # Das Modell liest nur aus, der Code wählt das Auto: bei sperrigem Material mindestens ein Kombi (_wants, 4 Koffer)
+        info["passengers"] = n  # vor _trip_answer: bei "viel Gepäck" rechnet es mit der genauen Zahl der Leute
         out.append(_trip_answer(c, "passengers", "bags" if bags and n < 4 else str(min(n, 4)), bulky=bulky)[0])
         info["passengers"], info["bags"] = n, bags or n >= 4  # die genaue Zahl bleibt stehen (Schalter-Check, Gegenvorschlag)
         # rechts in der Buchung sichtbar, was Orca weiß, und per Klick korrigierbar (finish.py, Aktion ask)
         info["from_event"], info["label"] = True, f"Noted: {_who(n)}" + (", with equipment" if bulky else ", with luggage" if bags else "")
+        _finish(c)  # die Zeile "Noted: ..." rechts in der Buchung gleich zeigen (_trip_answer hat vor dem Merken gerechnet)
     if isinstance(a.get("project"), str):
         out.append(_trip_answer(c, "project", a["project"])[0])
     return " ".join(out) or "Nothing recorded.", []

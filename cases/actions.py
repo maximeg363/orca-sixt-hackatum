@@ -123,7 +123,13 @@ def _act(c: dict, t: str, action: dict) -> tuple[str, list]:
             q = next((x for x in c.get("questions") or [] if x["key"] == action.get("key")), None)
             if not q and action.get("key") == "passengers" and (c.get("trip_info") or {}).get("from_event"):
                 q = _pax_question(f"{c['trip_info']['label']}. Is that right?")  # aus dem Termin gelesen: zum Korrigieren
-            text, widgets = (q["text"] if q else "That's already sorted."), []
+            if not q and action.get("key") == "return_time" and _allday_plan(c):  # Annahme bei mehrtägigen Terminen: erklären, was daraus folgt
+                p, b = _allday_plan(c), c["booking"]
+                text, widgets = (f"With pickup {_when(b['pickup'])} you'd be in {(c.get('dest') or 'the destination').title()} around {p['arrive']:%H:%M}. "
+                                 f"To return the car on {_when(b['return'])} you'd leave there on {_day(p['leave'])} around {p['leave']:%H:%M}. "
+                                 "Tell me when you need to be there or when you leave, and I'll move pickup or return."), []
+            else:
+                text, widgets = (q["text"] if q else "That's already sorted."), []
             if q:
                 c["_chips"], c["asked"] = q["chips"], q["key"]
         elif t == "unchain":
@@ -179,7 +185,9 @@ def _reply(c: dict, before: dict, text: str, widgets: list, chips: list | None =
     elif real and c["status"] in ("pending", "approved") and not c.pop("_keep_approval", False):  # eine freigegebene Buchung darf sich nicht still ändern
         a = c["approval"] or {}
         delta = round(b["price_total"] - (a.get("total") or b["price_total"]), 2)
-        if c["status"] == "approved" and b["check"]["compliant"] and delta <= TOLERANCE:
+        # Spielraum gegen den freigegebenen Preis, nicht gegen die letzte Änderung: viele kleine Schritte summieren sich nicht am Chef vorbei
+        since = round(b["price_total"] - (a.get("approved_total") or a.get("total") or b["price_total"]), 2)
+        if c["status"] == "approved" and b["check"]["compliant"] and since <= TOLERANCE:
             # Spielraum: kleine Änderung nach der Freigabe, der Chef wird nur informiert
             what = {"return": f"Return {_when(b['return'])}", "pickup": f"Pickup {_when(b['pickup'])}", "offer": f"Car {(b['offer'] or {}).get('title')}",
                     "station": f"Station {b['station']['title']}", "return_station": f"Return at {_rst(b)['title']}",
@@ -240,10 +248,10 @@ def _reply(c: dict, before: dict, text: str, widgets: list, chips: list | None =
 
 # Querverweise am Ende: so dürfen sich Module gegenseitig aufrufen (alle def stehen beim Import schon)
 from .live import _begin, _end  # noqa: E402
-from .util import _dt, _msg, _when, eur  # noqa: E402
+from .util import _day, _dt, _msg, _when, eur  # noqa: E402
 from .offers import _rst  # noqa: E402
 from .build import _build, _drive  # noqa: E402
-from .finish import _finish, _snap, _trip_widget  # noqa: E402
+from .finish import _allday_plan, _finish, _snap, _trip_widget  # noqa: E402
 from .tools import tool_note, tool_select, tool_station, tool_times  # noqa: E402
 from .returns import tool_return  # noqa: E402
 from .chain import _chain_apply, _chain_chips, _unchain  # noqa: E402

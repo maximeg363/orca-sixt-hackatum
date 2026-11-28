@@ -56,7 +56,7 @@ def _back_time(c: dict, said: str = "") -> tuple[datetime, bool]:
     if hm and int(hm.group(1)) < 24 and int(hm.group(2) or 0) < 60:
         want = (end or ret).replace(hour=int(hm.group(1)), minute=int(hm.group(2) or 0))
         return _up15(want + timedelta(days=1) if end and want < end else want), False
-    calc = end + timedelta(minutes=_drive(c)) if end else None
+    calc = end + timedelta(minutes=_drive(c, back=True)) if end else None
     if calc and calc > ret:
         return _up15(calc), False
     return _up15(ret + timedelta(hours=2)), True
@@ -73,7 +73,7 @@ def tool_returns(c: dict, back: str = "") -> tuple[str, list]:
     dest = c.get("dest")
     home = (st["lat"], st["lon"]) if st.get("lat") else None
     origin = tuple(PLACES[dest]) if dest else home
-    leave = want - timedelta(minutes=_drive(c)) if dest else want  # so spät fährt sie am Termin los
+    leave = want - timedelta(minutes=_drive(c, back=True)) if dest else want  # so spät fährt sie am Termin los
     jobs: list[tuple[str, dict, str]] = []  # (Art, Rückgabestation, Rückgabezeit)
     seen = {st["id"]}
 
@@ -110,7 +110,7 @@ def tool_returns(c: dict, back: str = "") -> tuple[str, list]:
     # (c) Der Termin ist weit weg: gleich am Zielort abgeben (Einweg), die Rückfahrt mit dem Auto entfällt
     if dest and not c.get("flight") and (c.get("oneway_km") or 0) >= 120:
         # ohne genannte Uhrzeit zählt der bisherige Plan: sie fährt so los, dass sie zur geplanten Rückgabe zurück wäre
-        t = _up15((_dt(b["return"]) - timedelta(minutes=_drive(c)) if assumed else leave) + timedelta(minutes=30))
+        t = _up15((_dt(b["return"]) - timedelta(minutes=_drive(c, back=True)) if assumed else leave) + timedelta(minutes=30))
         locs = [l for l in (_safe(lambda: find_stations(dest.title())) or [])
                 if l["location_id"] not in seen and not BAD_STATION.search(l.get("title", "")) and _hours(l) and _is_open({"hours": _hours(l)}, _iso(t))]
         locs.sort(key=lambda l: l.get("type") != "train_station")  # Bahnhof zuerst: von dort geht es ohne Auto heim

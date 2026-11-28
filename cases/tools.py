@@ -101,7 +101,9 @@ def tool_select(c: dict, offer_id: str) -> tuple[str, list]:
     old = b["offer"] or {}
     b["offer"] = o
     _finish(c)
+    km_text = _refit_mileage(c)  # die Kilometerpakete gelten je Auto: für die Strecke passend halten
     ev_text, ev_w = _ev_switch(c)
+    ev_text = km_text + ev_text
     # eindeutig für das Modell und die Vorlage: was vorher drin war und was jetzt gilt (sonst liest es den neuen Stand als "war schon so")
     gear = lambda x: (x.get("transmission") or "").lower()  # noqa: E731
     was = (f"Switched from the {old['title']}{f' ({gear(old)})' if gear(old) else ''} to " if old.get("id") and old.get("id") != o["id"] else "")
@@ -144,7 +146,7 @@ def _early_for_charging(c: dict) -> str:
         b["pickup"], moved = new, True
         said.append(f"the pickup to {_dt(new):%H:%M}")
     if not c.get("back_fixed"):
-        back = _dt(e["end"]) + timedelta(minutes=_drive(c) + 15)
+        back = _dt(e["end"]) + timedelta(minutes=_drive(c, back=True) + 15)
         back += timedelta(minutes=-back.minute % 15)
         new = _fit(_rst(b), _iso(back), "return")
         if new > b["return"] and _dt(new) >= back - timedelta(minutes=5):  # schließt die Station vorher, fragt _questions nach der Rückgabe
@@ -228,7 +230,8 @@ def tool_times(c: dict, pickup: str | None = None, ret: str | None = None) -> tu
     b["pickup"], b["return"] = fp, fr
     _refresh(c)
     _finish(c)
-    return f"Changed: pickup {_when(b['pickup'])}, return {_when(b['return'])}.{moved} New price {eur(b['price_total'])}.", [_trip_view(c)]
+    km_text = _refit_mileage(c)
+    return f"Changed: pickup {_when(b['pickup'])}, return {_when(b['return'])}.{moved} New price {eur(b['price_total'])}.{km_text}", [_trip_view(c)]
 
 
 def tool_station(c: dict, query: str = "", station_id: str = "") -> tuple[str, list]:
@@ -256,7 +259,7 @@ def tool_station(c: dict, query: str = "", station_id: str = "") -> tuple[str, l
 from .live import _pause  # noqa: E402
 from .util import _dt, _iso, _when, eur  # noqa: E402
 from .offers import _fit, _rst, _safe, _station, find_station, offers_for  # noqa: E402
-from .build import _charge_out, _choose, _drive  # noqa: E402
+from .build import _charge_out, _choose, _drive, _refit_mileage  # noqa: E402
 from .finish import _finish, _refresh  # noqa: E402
 from .returns import _trip_view  # noqa: E402
 from .booking import _loaded  # noqa: E402

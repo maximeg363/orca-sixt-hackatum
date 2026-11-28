@@ -52,7 +52,8 @@ def _trip_answer(c: dict, key: str, value: str, bulky: bool = False) -> tuple[st
         out = tool_note(c, value)
         _finish(c)  # die Begründung steht: die offene Frage danach fällt weg, der Knopf wird frei
         return out
-    n = 2 if value == "bags" else max(1, _NUM.get(value, 1))
+    # "Viel Gepäck" sagt nichts über die Zahl der Leute: es bleibt bei der bekannten Zahl, sonst allein
+    n = max(1, int(info.get("passengers") or 1)) if value == "bags" else max(1, _NUM.get(value, 1))
     for k in ("from_event", "label", "bulky"):  # ihre Antwort gilt jetzt statt der Lesart aus dem Termin
         info.pop(k, None)
     info["passengers"], info["bags"] = n, value == "bags" or n >= 4 or bulky
