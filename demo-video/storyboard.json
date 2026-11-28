@@ -84,14 +84,14 @@
           "click": ".chip:visible:has-text(\"Yes, keep it until\")"
         },
         {
-          "wait_for": ".chip:visible:has-text(\"Customer meeting Audi\"):enabled",
+          "wait_for": ".chip:visible:has-text(\"Important client meeting\"):enabled",
           "timeout": 20
         },
         {
           "wait": 0.6
         },
         {
-          "click": ".chip:visible:has-text(\"Customer meeting Audi\")"
+          "click": ".chip:visible:has-text(\"Important client meeting\")"
         },
         {
           "wait_for": "#cta:enabled",
