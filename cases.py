@@ -368,7 +368,8 @@ def offers_for(b: dict, full: bool = False) -> list[dict]:
         if total > 12:  # große Stationen: die teuersten gezielt dazuholen, die Liste ist nach Preis sortiert
             pages += list(_pages.map(lambda n: sixt.call("GetOffers", {**base, "show_most_expensive": True, "page": n}), range(1, 4)))
     else:
-        pages.append(sixt.call("GetOffers", {**base, "show_electric_only": True}))
+        # ohne E-Auto meldet SIXT einen Fehler statt einer leeren Liste (oft bei Einweg): dann zählt nur die erste Seite
+        pages.append(_safe(lambda: sixt.call("GetOffers", {**base, "show_electric_only": True})) or {})
     seen, out = set(), []
     for pg in pages:
         for o in pg.get("offers", []):
@@ -699,8 +700,11 @@ def _finish(c: dict):
     _step("Firmenregeln geprüft: passt" if not notes else f"Firmenregeln geprüft: {notes[0]}")
     qs = _questions(c) + _trip_questions(c)
     c["questions"] = qs
-    b["missing"] = [{"key": q["key"], "label": q["label"]} for q in qs]
-    b["can_checkout"] = bool(o) and not qs
+    hard = [q for q in qs if not q.get("soft")]  # nur echte Entscheidungen sperren den Knopf, Kontextfragen sind Annahmen
+    b["missing"] = [{"key": q["key"], "label": q["label"]} for q in hard]
+    b["assumed"] = [{"key": q["key"], "label": {"passengers": "Annahme: allein, normales Gepäck", "project": f"Läuft über {EMP['cost_center']}"}.get(q["key"], q["label"])}
+                    for q in qs if q.get("soft")]
+    b["can_checkout"] = bool(o) and not hard
 
 
 def _refresh(c: dict):
@@ -1655,6 +1659,7 @@ def _chat(c: dict, text: str) -> dict:
         c["alert"] = False
         # eine Gewohnheit ("immer den Messekoffer dabei") ist mehr als die Antwort auf die offene Frage: der Agent merkt sie sich
         typed = None if _habit(text) else _typed_answer(c, text)
+        typed = typed or _said_returned(c, text)  # "Auto ist zurück" bei einer reservierten Fahrt: der Beleg liegt sofort bereit
         if typed:
             return _reply(c, before, typed[0], typed[1])
     out = None
@@ -2401,12 +2406,13 @@ def _trip_questions(c: dict) -> list[dict]:
         info["project"] = f"Kunde {_customer(c['event']['title'])}"  # steht im Termin, keine Frage nötig
     b["project"] = info.get("project")
     if "passengers" not in info:
-        qs.append({"key": "passengers", "label": "Mitfahrer und Gepäck klären",
+        # soft: Orca nimmt "allein, normales Gepäck" an. Die Frage steht im Chat, sperrt aber den Buchen-Knopf nicht.
+        qs.append({"key": "passengers", "label": "Mitfahrer und Gepäck klären", "soft": True,
                    "text": "Fährst du allein, oder nimmst du Kollegen oder viel Gepäck mit? Danach richte ich die Größe des Autos.",
                    "chips": [{"label": label, "action": {"type": "answer", "key": "passengers", "value": v}}
                              for label, v in (("Allein", "1"), ("Zu zweit", "2"), ("Zu dritt oder mehr", "4"), ("Mit viel Gepäck", "bags"))]})
     if "project" not in info:
-        qs.append({"key": "project", "label": "Projekt oder Kunde angeben",
+        qs.append({"key": "project", "label": "Projekt oder Kunde angeben", "soft": True,
                    "text": f"Auf welches Projekt oder welchen Kunden läuft die Fahrt? Schreib es mir, sonst läuft sie nur über deine Kostenstelle {EMP['cost_center']}.",
                    "chips": [{"label": "Nur Kostenstelle", "action": {"type": "answer", "key": "project", "value": ""}},
                              {"label": "Interne Fahrt", "action": {"type": "answer", "key": "project", "value": "Intern"}}]})
@@ -2425,7 +2431,9 @@ def _trip_answer(c: dict, key: str, value: str) -> tuple[str, list]:
         _finish(c)
         return (f"Gut, die Fahrt läuft auf **{info['project']}**." if info["project"] else f"Gut, sie läuft nur über die Kostenstelle {EMP['cost_center']}."), []
     if key == "reason":
-        return tool_note(c, value)
+        out = tool_note(c, value)
+        _finish(c)  # die Begründung steht: die offene Frage danach fällt weg, der Knopf wird frei
+        return out
     n = 2 if value == "bags" else max(1, _NUM.get(value, 1))
     info["passengers"], info["bags"] = n, value == "bags" or n >= 4
     seats, bags = (5 if n >= 4 else n), (3 if info["bags"] else 0)
@@ -2659,7 +2667,7 @@ def summary(c: dict) -> dict:
             "all_day": c["event"].get("all_day", False), "location": c["event"].get("location"), "linked_to": c["linked_to"],
             "car": o.get("title"), "image": o.get("image"), "price_total": b.get("price_total"),
             "open_questions": len(b.get("missing") or []), "compliant": (b.get("check") or {}).get("compliant"), "seq": c["seq"], "error": c["error"],
-            "alert": bool(c.get("alert"))}
+            "alert": bool(c.get("alert")), "done": bool(c.get("returned"))}  # done: Auto zurück, der Buchungsbeleg liegt im Chat
 
 
 def detail(c: dict) -> dict:
@@ -2858,7 +2866,7 @@ def decisions(ids=None) -> dict:
     Dazu: wie viele Fahrten danach buchbar sind (trips, total) und welche es jetzt schon sind (ready)."""
     out, after, ready = [], [], []
     for c in _stack_cases(ids):
-        b, qs = c["booking"], c.get("questions") or []
+        b, qs = c["booking"], [q for q in c.get("questions") or [] if not q.get("soft")]
         o = b.get("offer")
         if not o:
             continue  # ohne Angebot gibt es nichts zu buchen: das klärt der Chat der Fahrt
@@ -2940,12 +2948,13 @@ def _wants(c: dict) -> dict:
 
 
 def _prefs_line(c: dict) -> str:
-    """Zeile für den Systemprompt jeder Fahrt: was die Reisende schon einmal gesagt hat."""
+    """Zeilen für den Systemprompt jeder Fahrt: was die Reisende schon einmal gesagt hat, und ob die Fahrt schon abgeschlossen ist."""
     items = [p["text"] + (f" (Grund: {p['why']})" if p.get("why") else "") for p in PREFS]
     own = [p["text"] for p in c.get("own_prefs") or []]
+    done = "Das Auto ist zurückgegeben, die Fahrt ist abgeschlossen. Der Buchungsbeleg mit Kostenstelle steht im Chat, die Rechnung mit dem Endbetrag kommt von SIXT.\n" if c.get("returned") else ""
     if not items and not own:
-        return "Gemerkte Vorlieben der Reisenden: noch keine.\n"
-    return ("Gemerkte Vorlieben der Reisenden (gelten für alle Fahrten, sie hat sie schon einmal gesagt: halte dich daran und frag nicht erneut danach, "
+        return "Gemerkte Vorlieben der Reisenden: noch keine.\n" + done
+    return done + ("Gemerkte Vorlieben der Reisenden (gelten für alle Fahrten, sie hat sie schon einmal gesagt: halte dich daran und frag nicht erneut danach, "
             "Firmenregeln gehen vor): " + "; ".join(items or ["keine"]) + "." + (f" Nur für diese Fahrt: {'; '.join(own)}." if own else "") + "\n")
 
 
@@ -2993,7 +3002,7 @@ def _apply_pref(c: dict, p: dict) -> dict | None:
 
 def _tell(c: dict, text: str):
     """Orca meldet sich in einer Fahrt, die gerade nicht offen sein muss. Die nächste offene Frage hängt an, damit ihre Antwortknöpfe am Ende bleiben."""
-    b, qs = c["booking"], c.get("questions") or []
+    b, qs = c["booking"], [q for q in c.get("questions") or [] if not q.get("soft")]
     chips = []
     if qs:
         text += "\n\n" + qs[0]["text"]
@@ -3020,7 +3029,7 @@ def tool_remember(c: dict, text: str, kind: str = "note", value=None, why: str =
             val = 3 if kind == "min_bags" else 5
     PREFS[:] = [x for x in PREFS if not ((x["kind"] == kind and kind != "note") or x["text"].lower() == text.lower())]  # eine Vorliebe je Art, die neue ersetzt die alte
     why = " ".join(str(why or "").split()).strip(" .")[:80]
-    p = {"id": uuid.uuid4().hex[:8], "text": text, "kind": kind, "value": val, "why": "" if why.lower() in text.lower() else why,  # ein Grund, der nur die Vorliebe wiederholt, sagt nichts
+    p = {"id": uuid.uuid4().hex[:8], "text": text, "kind": kind, "value": val, "why": "" if any(w in text.lower() for w in re.findall(r"\w{5,}", why.lower())) else why,  # ein Grund, der nur die Vorliebe wiederholt, sagt nichts
          "from": c["event"]["title"], "case": c["id"], "at": time.time()}
     PREFS.append(p)
     _step(f"Gemerkt für alle Fahrten: {text}")
@@ -3142,6 +3151,112 @@ TOOLS.append(
 MORE_TOOLS["remember"] = lambda c, a: tool_remember(c, a.get("text", ""), a.get("kind", "note"), a.get("value"), a.get("because", ""))
 MORE_ACTS["pref_once"] = _act_pref_once
 STEP_LABELS["remember"] = "Für alle Fahrten merken"
+
+
+# ---------- Fahrtbeleg von selbst: nach der Rückgabe liegt der Beleg mit Kostenstelle bereit ----------
+# Auslöser: der Demo-Endpunkt (returned) oder der Satz "Auto ist zurück" bei einer reservierten Fahrt (_said_returned).
+# Der Beleg ist ein Buchungsbeleg, keine Rechnung von SIXT: Endbetrag, gefahrene Kilometer und Rückgabezeit kennt Orca nicht.
+
+RETURNED = re.compile(r"\b(auto|wagen|mietwagen|fahrzeug|schlüssel)\b[^.!?]{0,30}\b(ist|sind|steht)\s+(wieder\s+)?(zurück|abgegeben|da|an der station)\b"
+                      r"|\b(zurückgegeben|abgegeben|zurückgebracht)\b", re.I)
+
+
+def _sixt_breakdown(c: dict) -> dict | None:
+    """Echte Preisaufschlüsselung von SIXT für die gebuchte Fahrt: ein frischer, unverbindlicher Entwurf des gebuchten Angebots
+    (CreateBooking, wird nie bestätigt), konfiguriert wie die Buchung, dann GetBookingSummary. Liefert { lines, total }.
+    None, wenn SIXT nicht antwortet oder die Summe weder zum freigegebenen noch zum von SIXT bestätigten Preis passt: dann gelten die lokalen Positionen."""
+    b = c["booking"]
+    o = b["offer"]
+    agreed = [b["price_total"], (c.get("approval") or {}).get("confirmed_total")]  # freigegeben, und was SIXT bei der echten Reservierung bestätigt hat
+
+    def draft(off: dict) -> dict:
+        dr = sixt.call("CreateBooking", {"offer_matrix_id": off["matrix"], "offer_id": off["id"]})
+        bid = dr["booking_id"]
+        plan = b.get("mileage_info")
+        if plan and not plan.get("default"):
+            hit = next((x for x in dr.get("mileage_plans") or [] if x.get("title") == plan["title"]), None)
+            if hit:
+                sixt.call("ConfigureMileagePlan", {"booking_id": bid, "plan_number": hit["plan_number"]})
+        prot = b.get("protection_info") or {}
+        pkg = next((x for x in dr.get("packages") or [] if x.get("name") == prot.get("title") and (x.get("price") or 0) > 0), None)
+        extras = [{"charge_code": x["id"], "quantity": 1} for x in b.get("extras_info") or []]
+        if pkg or extras:
+            sixt.call("ConfigureAddOns", {"booking_id": bid, **({"packages": [str(pkg["id"])]} if pkg else {}), **({"product_options": extras} if extras else {})})
+        return sixt.call("GetBookingSummary", {"booking_id": bid})
+
+    if not o or not o.get("matrix"):
+        return None
+    sm = _safe(lambda: draft(o))
+    if not sm:  # Angebote verfallen nach etwa einer Stunde: dasselbe Auto aus den aktuellen Angeboten nehmen
+        fresh = _safe(lambda: offers_for(b, full=True)) or []
+        same = next((x for x in fresh if x["id"] == o["id"]), None) or _same_car(fresh, o)
+        sm = _safe(lambda: draft(same)) if same else None
+    total = _num(sm.get("total_price")) if sm else 0
+    if not sm or not any(x and abs(total - x) <= 0.5 for x in agreed):
+        return None
+    lines = [{"group": g.get("title") or "", "label": ln.get("description") or "", "amount": round(ln.get("amount") or 0, 2)}
+             for g in sm.get("price_breakdown") or [] if g.get("type") != "TOTAL" for ln in g.get("lines") or []]
+    return {"lines": lines, "total": round(total, 2)} if lines else None
+
+
+def _receipt_widget(c: dict) -> dict:
+    """Buchungsbeleg: Termin, Kostenstelle, Reservierung (echt oder simuliert), Preiszeilen, Freigabe-Spur, Änderungen im Spielraum,
+    geplante Strecke gegen Inklusiv-Kilometer."""
+    b, e, a = c["booking"], c["event"], c.get("approval") or {}
+    o = b["offer"] or {}
+    days = b["days"]
+    plan, prot = b.get("mileage_info") or {}, b.get("protection_info") or {}
+    real = _sixt_breakdown(c)
+    _step("Preisaufschlüsselung bei SIXT abgefragt" if real else "Preiszeilen aus der Buchung zusammengestellt")
+    local = [{"group": "", "label": f"{o.get('title')}, {days} {'Tag' if days == 1 else 'Tage'}", "amount": o.get("price_total") or 0},
+             {"group": "", "label": f"Kilometerpaket {plan.get('title')}", "amount": plan.get("price_total") or 0},
+             {"group": "", "label": f"Schutz {prot.get('title')}", "amount": round((prot.get("per_day") or 0) * days, 2)},
+             *[{"group": "", "label": x["title"], "amount": round(x["price"] * (days if x["per_day"] else 1), 2)} for x in b.get("extras_info") or []]]
+    return {"type": "receipt", "event": e["title"], "location": e.get("location"), "traveler": EMP["name"], "company": COMPANY["company"],
+            "cost_center": b["cost_center"], "project": b.get("project"), "car": o.get("title"), "station": b["station"]["title"],
+            "pickup": b["pickup"], "return": b["return"], "days": days,
+            "reservation": a.get("reservation"), "real": bool(a.get("real")),
+            "lines": real["lines"] if real else [x for i, x in enumerate(local) if i == 0 or x["amount"] >= 0.005], "lines_real": bool(real),
+            "total": real["total"] if real else b["price_total"],  # mit echten Zeilen die Summe von SIXT, sonst der Preis der Buchung
+            "approved_total": b["price_total"] if real and abs(real["total"] - b["price_total"]) > 0.005 else None,
+            "approval": {"by": a.get("by") or "chef", "who": EMP["approver"], "at": a.get("decided_at"), "comment": a.get("comment"),
+                         "note": a.get("note") or c.get("note")},
+            "adjustments": c.get("adjustments") or [], "tolerance": TOLERANCE,
+            "trip_km": b.get("trip_km"), "included_km": plan.get("included_km"), "mileage": plan.get("title"), "issued_at": time.time()}
+
+
+def _returned_text(c: dict, w: dict, lead: str = "") -> str:
+    return (f"{lead}Fahrt abgeschlossen, der Beleg liegt für die Buchhaltung bereit: Kostenstelle {c['booking']['cost_center']}, {eur(w['total'])} wie vereinbart. "
+            "Einreichen musst du nichts. Den Endbetrag bestätigt die Rechnung von SIXT.")
+
+
+def _said_returned(c: dict, text: str) -> tuple[str, list] | None:
+    """'Auto ist zurück' bei einer reservierten Fahrt: der Beleg kommt sofort, ohne Modell."""
+    if c["status"] != "approved" or "?" in text or not RETURNED.search(text):
+        return None
+    again = bool(c.get("returned"))
+    w = _receipt_widget(c)
+    c["returned"] = c.get("returned") or {"at": time.time()}
+    return ("Der Beleg liegt schon bereit, hier ist er noch einmal." if again else _returned_text(c, w)), [w]
+
+
+def returned(case_id: str = "") -> dict | None:
+    """Demo-Auslöser: das Auto ist zurück. Orca meldet sich in der Fahrt von selbst mit dem Beleg.
+    case_id: die gewünschte Fahrt, sonst die reservierte Fahrt mit der frühesten Abholung, die noch keinen Beleg hat."""
+    with LOCK:
+        pool = [x for x in CASES.values() if x["status"] == "approved" and x.get("booking") and not x.get("returned")]
+        c = next((x for x in pool if x["id"] == case_id), None) or min(pool, key=lambda x: x["booking"]["pickup"], default=None)
+    if not c:
+        return None
+    w = _receipt_widget(c)  # fragt SIXT: ohne die Sperre, damit die Oberfläche nicht wartet
+    with LOCK:
+        if c.get("returned") or c["status"] != "approved":
+            return c
+        c["returned"] = {"at": time.time()}
+        c["messages"].append(_msg("agent", _returned_text(c, w, "**Auto zurückgegeben** (Demo-Meldung). "), [w]))
+        c["alert"] = True
+        c["seq"] += 1
+    return c
 
 
 # ---------- Nachfrage-Vorschau für SIXT ----------

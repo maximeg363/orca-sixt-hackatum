@@ -239,7 +239,11 @@ const fx = {
   },
   // Schiene nach dem Neuzeichnen: beim ersten Mal erscheinen die Fahrten gestaffelt. Danach bewegt sich nur, was sich geändert hat:
   // eine neue Fahrt steigt ein, die übrigen rücken an ihren Platz, ein geänderter Preis rollt, ein neuer Status rückt ein, eine neue Meldung tönt die Zeile kurz.
-  railAfter(list, was, first) {
+  railWas: null,
+  railAfter(list) {
+    if (!fx.railWas) return;
+    const { was, first } = fx.railWas;
+    fx.railWas = null;
     list.classList.toggle('is-boot', first);
     if (first) return void setTimeout(() => list.classList.remove('is-boot'), 900);
     fx.glide(list, 'button.case', was.boxes);
@@ -266,6 +270,7 @@ const stack = { open: false, data: null, items: [], done: 0, sending: 0, queue: 
 // Statuszeile einer Fahrt: immer Zeichen plus Text, rechts der Preis.
 function caseLine(c) {
   const price = c.price_total != null ? `<span class="case-price">${eur.format(c.price_total)}</span>` : '';
+  if (c.done) return c.alert ? `<span class="tag tag-alert"><i></i>Beleg liegt bereit</span>${price}` : `<span class="tag tag-closed">${RECEIPT}Abgerechnet</span>${price}`; // Auto zurück, Buchungsbeleg im Chat
   if (c.alert) return `<span class="tag tag-alert"><i></i>Neue Meldung</span>${price}`; // Orca hat sich von selbst gemeldet
   if (c.status === 'draft') return '<span class="tag tag-ask"><i></i>Im Chat klären</span>';
   if (c.status === 'preparing') return `<span class="tag tag-prep">${SPIN}Vorschlag wird gebaut</span>`;
@@ -305,15 +310,14 @@ function renderRail() {
   const html = rows.length ? (typeof stackRow === 'function' ? stackRow() : '') + rows.map(caseRow).join('') : '<p class="rail-loading">In den nächsten vier Wochen steht kein Auswärtstermin an.</p>';
   if (html !== rail.html) {
     const focus = list.contains(document.activeElement) ? document.activeElement.dataset.id : null;
-    const first = !rail.html;
-    const was = fx.railBefore(list);
+    fx.railWas = { was: fx.railBefore(list), first: !rail.html };
     rail.html = html;
     list.innerHTML = html;
-    fx.railAfter(list, was, first);
     if (focus) [...list.querySelectorAll('button.case')].find((b) => b.dataset.id === focus)?.focus({ preventScroll: true });
   }
   list.querySelectorAll('button.case').forEach((b) => b.setAttribute('aria-current', b.dataset.id === state.selected));
   markStackRail(list);
+  fx.railAfter(list); // erst jetzt messen: die Auswahl ist gesetzt, sonst blendet die gewählte Zeile bei jedem Neuzeichnen um
   if (state.selected !== rail.shown) {
     const cur = list.querySelector('.case[aria-current="true"]');
     if (cur) {
@@ -431,7 +435,7 @@ const mapText = (() => {
 })();
 
 // Lage der Pillen bei einer Breite in CSS-Pixeln. marks: [{ x, y, r, lw }] (x, y in Karteneinheiten), samples: die Route als Punkte.
-// 14 Lagen je Marker (daneben, darüber, darunter, je auch mit etwas Abstand). Nie abgeschnitten, nie über einem anderen Marker
+// 20 Lagen je Marker (daneben, darüber, darunter, schräg, je auch mit etwas Abstand). Nie abgeschnitten, nie über einem anderen Marker
 // oder einer anderen Pille, und so wenig wie möglich über der Route. Liefert je Marker { dx, dy }: linke obere Ecke ab Markermitte.
 function mapPlace(marks, samples, width) {
   const s = width / MAP.w;
@@ -444,6 +448,7 @@ function mapPlace(marks, samples, width) {
     const far = off + 14;
     let best = null;
     [[off, -LH / 2, 0], [-off - lw, -LH / 2, 0], [-lw / 2, -off - LH, 2], [-lw / 2, off, 2], [-k.r, -off - LH, 3], [k.r - lw, -off - LH, 3], [-k.r, off, 3], [k.r - lw, off, 3],
+      [far, -LH / 2, 5], [-far - lw, -LH / 2, 5], [off, -off - LH, 5], [-off - lw, -off - LH, 5], [off, off, 5], [-off - lw, off, 5],
       [-lw / 2, -far - LH, 6], [-lw / 2, far, 6], [-k.r, -far - LH, 7], [k.r - lw, -far - LH, 7], [-k.r, far, 7], [k.r - lw, far, 7]].forEach(([dx, dy, base]) => {
       const x = k.x * s + dx;
       const y = k.y * s + dy;
@@ -564,6 +569,8 @@ if (!customElements.get('orca-map')) {
       this.dataset.ready = '1';
       const view = this.querySelector('.map-view');
       if (view && 'ResizeObserver' in window) new ResizeObserver(() => this.layout(view.clientWidth)).observe(view);
+      // Kachel lädt nicht (kein Netz): weg damit, dann bleibt das ruhige Raster als Grund statt eines Platzhalters
+      this.addEventListener('error', (e) => { if (e.target.localName === 'image') e.target.remove(); }, true);
       if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
       this.classList.add('is-wait');
       const start = () => {
@@ -1051,13 +1058,13 @@ function passHtml(d, fresh = false, newAdj = 0) {
     <div class="pass-station">
       <span class="row-ico">${stationIcon(s.type)}</span>
       <p><b>${esc(s.title || '')}</b>${s.address ? `<span>${esc(postal(s.address))}</span>` : ''}${s.hours_text ? `<span class="num">${esc(s.hours_text)}</span>` : ''}</p>
-      ${route ? `<a class="pass-route" href="${esc(route)}" target="_blank" rel="noopener">${ROUTE}Route zur Station</a>` : ''}
+      ${route ? `<a class="pass-route" href="${esc(route)}" target="_blank" rel="noopener" title="Öffnet OpenStreetMap in einem neuen Tab">${ROUTE}Route zur Station</a>` : ''}
     </div>
     <div class="pass-res"><b class="pass-no num">${esc(a.reservation || 'Nummer folgt')}</b><span>${a.real === true ? 'Testreservierung bei SIXT (Stage)' : a.reservation ? 'Simulierte Nummer' : 'Reservierungsnummer wird noch vergeben'}</span></div>
     <dl class="pass-rows">
       ${row(I.tag(15), adj.length ? 'Preis mit Änderung' : 'Vereinbarter Preis', `${eur.format(b.price_total)}<small>${esc(days)}</small>`)}
       ${km ? row(ICO.road, 'Kilometer', `${esc(km.title)}${km.included_km != null && !km.price_total ? '<small>inklusive</small>' : ''}`) : ''}
-      ${row(I.back(15), 'Rückgabe spätestens', whenHtml(b.return))}
+      ${row(I.back(15), 'Rückgabe spätestens', `${whenHtml(b.return)}${b.return_station ? `<small class="pass-at" title="${esc(b.return_station.address || '')}">Einweg, Rückgabe an ${esc(b.return_station.title)}</small>` : ''}`)}
       ${risk || prot.title ? row(I.shield(15), 'Im Schadensfall zahlst du', esc(risk || prot.title)) : ''}
     </dl>
     ${changes}
@@ -1487,6 +1494,7 @@ function approvalCard(d, limit, was = '', newAdj = 0) {
 
 function renderApprovals(data) {
   const key = data.approvals.map((d) => `${d.id}:${d.status}:${d.seq}:${(d.adjustments || []).length}`).join('|');
+  protectTick();
   if (key === state.approvalsKey) return;
   state.approvalsKey = key;
   const open = data.approvals.filter((d) => d.status === 'pending');
@@ -1744,11 +1752,19 @@ async function refreshProtect() {
   try {
     const p = await loadProtection();
     if (protect.busy) return;
-    protect.data = Array.isArray(p?.options) && p.options.length ? p : null; // null: Endpunkt fehlt (404), keine Karte
+    const next = Array.isArray(p?.options) && p.options.length ? p : null; // null: Endpunkt fehlt (404) oder noch keine Pakete, keine Karte
+    const same = JSON.stringify(next) === JSON.stringify(protect.data);
+    protect.data = next;
+    if (same && ($('protect')?.firstChild || !next)) return; // nichts Neues: Hover und Fokus bleiben, wie sie sind
   } catch {
     // Der Schutz-Entscheid ist ein Zusatz: ohne Antwort bleibt der letzte Stand stehen, oder die Karte fehlt.
   }
   renderProtect();
+}
+// Die Zahlen ändern sich mit den Fahrten des Teams: bei jedem fünften Takt der Chef-Ansicht (rund zehn Sekunden) nachfragen.
+function protectTick() {
+  protect.n = ((protect.n || 0) + 1) % 5;
+  if (!protect.n) refreshProtect();
 }
 
 $('approval-list').addEventListener('click', async (ev) => {
@@ -2133,6 +2149,76 @@ $('thread').addEventListener('click', (ev) => {
   if (b && !state.busy) select(b.dataset.open);
 });
 
+// ---------- Fahrtbeleg von selbst ----------
+// Nach der Rückgabe (Strg+Umschalt+R als Demo-Auslöser oder der Satz "Auto ist zurück") meldet sich Orca mit dem Buchungsbeleg.
+// Der Beleg ist ehrlich benannt: keine Rechnung von SIXT. Endbetrag, gefahrene Kilometer und Rückgabezeit kennt die App nicht.
+import { demoReturned } from './api.js';
+
+const RECEIPT = svg('<path d="M6.500 3.500h11v17l-2.200-1.500-1.800 1.500-1.500-1.500-1.500 1.500-1.800-1.500-2.200 1.500Z"/><path d="M9.500 8.500h5M9.500 12.500h5"/>', 14);
+const SAVE = svg('<path d="M12 4v11M7.500 10.500 12 15l4.500-4.500M5 19.500h14"/>', 16, 2.2);
+const stamp = (sec) => `${fmtShort.format(new Date(sec * 1000))}, ${fmtTime.format(new Date(sec * 1000))} Uhr`;
+
+W.receipt = (w) => {
+  const [kst, ...kstName] = String(w.cost_center || '').split(' ');
+  const oneDay = w.pickup.slice(0, 10) === w.return.slice(0, 10);
+  const period = oneDay ? `${fmtShort.format(date(w.pickup))}, ${fmtTime.format(date(w.pickup))} bis ${fmtTime.format(date(w.return))} Uhr` : `${when(w.pickup)} bis ${when(w.return)}`;
+  let group = '';
+  const lines = (w.lines || []).map((l) => {
+    const head = l.group && l.group !== group ? `<tr class="rc-group"><th scope="rowgroup" colspan="2">${esc(l.group)}</th></tr>` : '';
+    group = l.group || group;
+    return `${head}<tr><th scope="row">${esc(l.label)}</th><td>${eur.format(l.amount)}</td></tr>`;
+  }).join('');
+  const a = w.approval || {};
+  const ok = a.by === 'orca' ? `Im Rahmen der Vollmacht von ${esc(a.who)} gebucht` : `Freigegeben von ${esc(a.who)}`;
+  const adj = w.adjustments || [];
+  const changes = adj.length
+    ? `${adj.map((x) => `<span class="rc-adj"><span>${esc(x.text)}</span>${x.delta != null ? `<b>${esc(deltaText(Number(x.delta)))}</b>` : ''}</span>`).join('')}<small>Ohne neue Freigabe, ${esc(a.who)} wurde informiert (Spielraum ${esc(eurFlat(w.tolerance))}).</small>`
+    : 'Nichts geändert seit der Freigabe';
+  const over = w.trip_km != null && w.included_km != null ? w.trip_km - w.included_km : 0;
+  const route = `${w.trip_km != null ? `Geplant rund ${esc(w.trip_km)} km` : 'Strecke nicht bekannt'}${w.included_km != null ? `, ${esc(w.included_km)} km inklusive` : w.mileage ? `, ${esc(w.mileage)}` : ''}${over > 0 ? ` <b class="fact-warn">${esc(over)} km darüber</b>` : ''}<small>Schätzung aus dem Plan. Die gefahrenen Kilometer stehen auf der Rechnung von SIXT.</small>`;
+  const row = (icon, label, value) => `<div>${icon}<dt>${label}</dt><dd>${value}</dd></div>`;
+  return `<div class="widget w-receipt" role="group" aria-label="Buchungsbeleg">
+      <div class="w-head"><span class="w-title">Buchungsbeleg, keine SIXT-Rechnung</span><span class="w-meta">${esc(fmtShort.format(new Date(w.issued_at * 1000)))}</span></div>
+      <p class="rc-what"><b>${esc(w.event)}</b><span>${esc(w.traveler)} · ${esc(w.company)}</span><span>${esc(w.car)} · ${esc(period)} · ${esc(w.station)}</span></p>
+      <dl class="stats is-fit rc-keys">
+        <div><dt>Kostenstelle</dt><dd>${esc(kst)}</dd><dd class="rc-sub">${esc(kstName.join(' '))}${w.project ? ` · ${esc(w.project)}` : ''}</dd></div>
+        <div><dt>Reservierung</dt><dd>${esc(w.reservation || 'offen')}</dd><dd class="rc-sub">${w.real ? 'Echte Testreservierung, SIXT Stage' : 'Simulierte Nummer'}</dd></div>
+        <div><dt>Vereinbart</dt><dd>${eur.format(w.total)}</dd><dd class="rc-sub">${esc(w.days)} ${w.days === 1 ? 'Tag' : 'Tage'}, Zahlung bei Abholung</dd></div>
+      </dl>
+      <table class="rc-lines"><caption class="sr-only">Preiszeilen</caption><tbody>${lines}</tbody><tfoot><tr><th scope="row">Vereinbarter Preis</th><td>${eur.format(w.total)}</td></tr></tfoot></table>
+      <dl class="rc-trail">
+        ${row(I.check(15, 2.6), 'Freigabe', `${ok}${a.at ? `<small>${esc(stamp(a.at))}</small>` : ''}${a.comment ? `<small>Kommentar: „${esc(a.comment)}“</small>` : ''}${a.note ? `<small>Begründung: ${esc(a.note)}</small>` : ''}`)}
+        ${row(I.back(15), 'Nach der Freigabe', changes)}
+        ${row(ICO.road, 'Strecke', route)}
+      </dl>
+      <div class="rc-foot"><button type="button" class="chip rc-print" data-print>${SAVE}Als PDF</button></div>
+      <p class="w-note">Endbetrag, gefahrene Kilometer und Rückgabezeit stehen erst auf der Rechnung von SIXT. ${w.lines_real ? 'Die Preiszeilen sind die Preisaufschlüsselung von SIXT für diese Buchung.' : 'Die Preiszeilen sind aus den Positionen der Buchung gerechnet.'}${w.real ? ' Testreservierung: nichts wird berechnet.' : ''}</p>
+    </div>`;
+};
+
+// "Als PDF": die Druckansicht des Browsers zeigt nur den Beleg (Kopie in #print-root, alles andere blendet styles.css beim Drucken aus).
+$('thread').addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-print]');
+  if (!b) return;
+  let root = $('print-root');
+  if (!root) {
+    root = document.createElement('div');
+    root.id = 'print-root';
+    document.body.append(root);
+  }
+  root.replaceChildren(b.closest('.widget').cloneNode(true));
+  window.print();
+});
+window.addEventListener('afterprint', () => $('print-root')?.replaceChildren());
+
+// Strg+Umschalt+R: das Auto ist zurück (Demo). Gilt für die offene Fahrt, wenn sie reserviert ist, sonst für die nächste reservierte.
+document.addEventListener('keydown', (ev) => {
+  if (ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === 'r') {
+    ev.preventDefault();
+    demoReturned(state.selected).then(tick).catch((err) => console.warn(`Rückgabe nicht ausgelöst: ${err.message}`));
+  }
+});
+
 // ---------- Versteckte Demo-Steuerung und Sprungmarken ----------
 // Strg+Umschalt+F: Flug fällt aus. Der Agent plant die betroffene Fahrt um und meldet sich von selbst im Chat.
 import { demoFlightCancelled } from './api.js';
@@ -2202,7 +2288,7 @@ function stackRow() {
   if (mode === 'booked') return row(head(stack.booked.count, 'heute'), stack.booked.count === 1 ? 'Fahrt gebucht' : 'Fahrten gebucht', 'In einem Zug', `<span class="tag tag-ready">${I.check(13, 3)}Erledigt</span><span class="case-price">${eur.format(stack.booked.total)}</span>`);
   if (mode === 'card' || mode === 'wait') {
     return row(head(n || stack.sending, 'offen'), (n || stack.sending) === 1 ? 'Entscheidung' : 'Entscheidungen', `Dann ${d.trips === 1 ? 'ist eine Fahrt' : `sind ${d.trips} Fahrten`} fertig`,
-      `<span class="tag tag-ask"><i></i>Ein Tipp je Frage</span><span class="case-price">${eur.format(d.total)}</span>`);
+      `${mode === 'wait' ? `<span class="tag tag-wait">${SPIN}Wird übernommen</span>` : '<span class="tag tag-ask"><i></i>Ein Tipp je Frage</span>'}<span class="case-price">${eur.format(d.total)}</span>`);
   }
   return row(head(d.ready.count, 'fertig'), d.ready.count === 1 ? 'Fahrt fertig' : 'Fahrten fertig', 'Alle auf einmal buchen',
     `<span class="tag tag-ready">${I.check(13, 3)}Geklärt</span><span class="case-price">${eur.format(d.ready.total)}</span>`);
@@ -2328,7 +2414,7 @@ function renderStack(how = '') {
       : `${trips(d.ready.count)} fertig`;
   const prep = d.preparing ? `<span class="stack-prep">${SPIN}${d.preparing === 1 ? 'Ein Vorschlag wird' : `${d.preparing} Vorschläge werden`} noch gebaut</span>` : '';
   const sub = (mode === 'booked' ? `<span>Die Anfragen liegen bei ${esc(who)}. Jede Antwort von eben steht im Chat der Fahrt.</span>`
-    : asking ? `<span>Alles andere hat Orca schon vorbereitet. Ein Tipp je Karte, rechts siehst du, was sich ändert.</span>${prep}`
+    : asking ? `<span>Alles andere hat Orca schon vorbereitet. Ein Tipp je Karte, die Buchung zeigt sofort, was sich ändert.</span>${prep}`
       : '<span>Alle Fragen sind geklärt. Jede Antwort steht im Chat der Fahrt.</span>')
     + (stack.error ? `<span class="stack-error" role="alert">${esc(stack.error)}</span>` : '');
   if ($('stack-title').textContent !== title) $('stack-title').textContent = title;

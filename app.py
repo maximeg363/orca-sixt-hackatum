@@ -527,6 +527,16 @@ def demo_flight_cancelled():
     return cases.summary(c)
 
 
+@app.post("/api/demo/returned")
+def demo_returned(body: dict = Body(default={})):
+    """Demo-Auslöser: das Auto ist zurück. Orca meldet sich in der reservierten Fahrt von selbst mit dem Buchungsbeleg.
+    Body (optional): { case_id }. Ohne Angabe die reservierte Fahrt mit der frühesten Abholung, die noch keinen Beleg hat."""
+    c = cases.returned(str(body.get("case_id") or ""))
+    if not c:
+        raise HTTPException(404, "Keine reservierte Fahrt ohne Beleg gefunden")
+    return cases.summary(c)
+
+
 @app.get("/api/protection")
 def protection():
     """Schutz-Entscheid des Chefs: { trips, days, uncovered, current, options: [{ key, title, text, per_day, total }] }"""

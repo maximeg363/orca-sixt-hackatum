@@ -567,7 +567,7 @@ button { font: inherit; color: inherit; }
   .w-map.is-run:not(.is-done) .map-leg { animation: fade .6s ease-out backwards; animation-delay: calc(var(--t0) + var(--draw)); }
   .w-map.is-run:not(.is-done) .map-pin { animation: stop-pop .5s var(--out) backwards; animation-delay: calc(var(--t0) + var(--draw) * var(--at, 0) - .08s); }
   .w-map.is-run:not(.is-done) .map-tag { animation: map-tag .45s var(--out) backwards; animation-delay: calc(var(--t0) + var(--draw) * var(--at, 0) + .04s); }
-  .w-map.is-run:not(.is-done) .map-ping { animation: ping .9s ease-out backwards; animation-delay: calc(var(--t0) + var(--draw) * .9); }
+  .w-map.is-run:not(.is-done) .map-ping { animation: ping .9s ease-out; animation-delay: calc(var(--t0) + var(--draw) * .9); }
   .w-map.is-run:not(.is-done) .map-hud > div { animation: map-fig .55s var(--out) backwards; animation-delay: calc(var(--t0) + .3s + var(--k, 0) * 90ms); }
   .w-map.is-run:not(.is-done) .map-run { animation: map-run 3s linear backwards; animation-delay: calc(var(--t0) + var(--draw) + .25s); }
   .w-map.is-run:not(.is-done) .map-run.is-once { animation-name: map-run-once; animation-duration: 2s; }
@@ -615,6 +615,52 @@ button { font: inherit; color: inherit; }
 @container (max-width: 400px) {
   .memo-main { grid-template-columns: 32px minmax(0, 1fr); }
   .memo-once { grid-column: 2; justify-self: start; }
+}
+
+/* Fahrtbeleg: ein Buchungsbeleg zum Abheften, keine Rechnung. Oben wofür, dann die drei Angaben der Buchhaltung als Kennzahlen
+   (Kostenstelle, Reservierung, Preis), die Preiszeilen als Tabelle, darunter die Spur: Freigabe, Änderungen im Spielraum, Strecke. */
+.rc-what { display: grid; gap: 2px; padding: 8px 16px 14px; color: var(--ink-2); font-size: 13px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.rc-what b { color: var(--ink); font-size: 17px; line-height: 1.3; text-wrap: balance; }
+.stats dd.rc-sub { margin-top: 5px; font-family: var(--text); font-stretch: normal; font-size: 13px; font-weight: 400; line-height: 1.35; letter-spacing: 0; color: var(--ink-3); white-space: normal; text-wrap: pretty; }
+.rc-lines { width: 100%; border-collapse: collapse; border-top: 1px solid var(--line); font-size: 15px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.rc-lines th { padding: 4px 16px; text-align: left; font-weight: 400; color: var(--ink-2); }
+.rc-lines td { padding: 4px 16px; text-align: right; white-space: nowrap; }
+.rc-lines .rc-group th { padding-top: 12px; padding-bottom: 0; color: var(--ink-3); font-size: 13px; }
+.rc-lines tbody tr:last-child > * { padding-bottom: 12px; }
+.rc-lines tbody tr:first-child:not(.rc-group) > * { padding-top: 12px; }
+.rc-lines tfoot tr > * { padding-block: 11px 12px; border-top: 1px solid var(--line); color: var(--ink); font-weight: 700; }
+.rc-trail { display: grid; margin: 0; padding: 6px 0; border-top: 1px solid var(--line); }
+.rc-trail > div { display: grid; grid-template-columns: 16px 128px minmax(0, 1fr); gap: 2px 10px; align-items: start; padding: 7px 16px; font-size: 15px; line-height: 1.4; }
+.rc-trail svg { margin-top: 3px; color: var(--ink-3); }
+.rc-trail dt { padding-top: 2px; color: var(--ink-3); font-size: 13px; }
+.rc-trail dd { margin: 0; min-width: 0; font-variant-numeric: tabular-nums; }
+.rc-trail small { display: block; margin-top: 1px; color: var(--ink-3); font-size: 13px; text-wrap: pretty; }
+.rc-adj { display: flex; justify-content: space-between; gap: 12px; }
+.rc-adj b { white-space: nowrap; }
+.rc-foot { display: flex; align-items: center; gap: 12px; padding: 12px 16px 14px; border-top: 1px solid var(--line); }
+.rc-print { display: inline-flex; align-items: center; gap: 8px; }
+@container (max-width: 460px) {
+  .stats.rc-keys { grid-auto-flow: row; }
+  .stats.rc-keys div + div { border-left: 0; border-top: 1px solid var(--line); }
+  .rc-trail > div { grid-template-columns: 16px minmax(0, 1fr); }
+  .rc-trail dd { grid-column: 2; }
+}
+/* In der Schiene: die Fahrt ist abgeschlossen, ruhig und ohne Statusfarbe */
+.tag-closed { color: var(--on-black-2); }
+.case[aria-current="true"] .tag-closed { color: var(--ink-2); }
+/* "Als PDF": gedruckt wird nur die Kopie des Belegs in #print-root, die App selbst bleibt beim Drucken unsichtbar */
+#print-root { display: none; }
+@media print {
+  @page { margin: 18mm 16mm; }
+  body { display: block; height: auto; background: #fff; }
+  body > :not(#print-root) { display: none !important; }
+  #print-root { display: block; }
+  #print-root .widget { max-width: none; border: 0; border-radius: 0; box-shadow: none; overflow: visible; }
+  #print-root .rc-foot { display: none; }
+  #print-root .w-head, #print-root .rc-what, #print-root .rc-trail > div, #print-root .w-note { padding-inline: 0; }
+  #print-root .rc-lines th { padding-left: 0; }
+  #print-root .rc-lines td { padding-right: 0; }
+  #print-root .stats div:first-child { padding-left: 0; }
 }
 
 /* Eingabe */
@@ -766,7 +812,7 @@ button { font: inherit; color: inherit; }
    Die drei Schritte stehen als eine Zeile im Fuß. Zeiten sind Plan, kein Live-Status: das sagt die Zeile unter der Zahl. */
 .pass { display: grid; grid-template-columns: minmax(0, 1fr); }
 .pass-when { padding: 18px 20px 0; }
-.pass-count { font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase; font-size: 36px; line-height: .96; letter-spacing: .008em; font-variant-numeric: tabular-nums; text-wrap: balance; }
+.pass-count { font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase; font-size: 34px; line-height: .96; letter-spacing: .008em; font-variant-numeric: tabular-nums; text-wrap: balance; }
 .pass-plan { margin-top: 6px; color: var(--ink-2); font-size: 15px; line-height: 1.35; }
 .pass-station { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 0 12px; align-items: start; padding: 16px 20px 18px; }
 .pass-station p { display: grid; gap: 1px; color: var(--ink-2); font-size: 13px; line-height: 1.4; }
@@ -777,7 +823,7 @@ button { font: inherit; color: inherit; }
 .pass-route:focus-visible { border-radius: var(--pill); }
 /* Die Nummer ist das, was am Schalter gebraucht wird: groß, in der Display-Schrift, mit ehrlicher Herkunft darunter */
 .pass-res { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 5px 16px; padding: 14px 20px 12px; background: var(--ground); border-block: 1px solid var(--line); }
-.pass-no { font-family: var(--display); font-weight: 900; font-stretch: condensed; font-size: 34px; line-height: .9; letter-spacing: .03em; white-space: nowrap; user-select: all; }
+.pass-no { font-family: var(--display); font-weight: 900; font-stretch: condensed; font-size: 28px; line-height: .9; letter-spacing: .03em; white-space: nowrap; user-select: all; }
 .pass-res span { color: var(--ink-2); font-size: 13px; line-height: 1.4; }
 .pass-rows { margin: 0; padding: 3px 20px; }
 .pass-rows div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 16px; padding: 9px 0; }
@@ -787,6 +833,7 @@ button { font: inherit; color: inherit; }
 .pass-rows dd { margin: 0 0 0 auto; text-align: right; font-weight: 700; font-size: 15px; line-height: 1.35; font-variant-numeric: tabular-nums; }
 .pass-rows dd small { margin-left: 7px; font-weight: 400; font-size: 13px; color: var(--ink-2); }
 .pass-rows dd > span { white-space: nowrap; }
+.pass-rows dd small.pass-at { display: block; margin: 0; } /* Einweg: die andere Station steht unter der Zeit */
 /* Nach der Freigabe geändert, aber im Spielraum: Auskunft mit Betrag, keine Aktion */
 .pass-adj { display: grid; gap: 3px; margin: 0 20px; padding: 10px 0 11px; border-top: 1px solid var(--line); }
 .pass-adj-head { display: flex; align-items: center; gap: 7px; color: var(--ok); font-size: 13px; line-height: 1.4; }
@@ -814,25 +861,26 @@ button { font: inherit; color: inherit; }
 .pass.is-fresh > :nth-child(3) { animation-delay: .12s; }
 .pass.is-fresh > :nth-child(4) { animation-delay: .18s; }
 .pass.is-fresh > :nth-child(n + 5) { animation-delay: .24s; }
-@media (max-height: 800px) {
-  .pass-count { font-size: 34px; }
-}
 @media (max-width: 1240px) {
   .pass-count { font-size: 32px; }
   .pass-rows dt svg { display: none; } /* schmale Spalte: Beschriftung und Wert bleiben in einer Zeile */
 }
 @media (max-height: 800px) {
-  .booking.is-pass .stage { min-height: 124px; }
+  /* Beamer: der Pass geht vor. Die Bühne gibt nach, und wird es eng (Einweg plus Änderung), fällt zuerst ihre Unterzeile weg. */
+  .booking.is-pass .stage { container: stage / size; min-height: 92px; }
   .booking.is-pass .stage-foot { display: none; }
-  .pass-when { padding-top: 13px; }
+  @container stage (max-height: 92px) {
+    .stage-sub { display: none; }
+  }
+  .pass-when { padding-top: 12px; }
   .pass-plan { margin-top: 4px; }
   .pass-station { padding-block: 11px 12px; }
   .pass-route { min-height: 28px; margin-top: 6px; font-size: 13px; }
-  .pass-res { padding-block: 11px 9px; }
-  .pass-no { font-size: 30px; }
+  .pass-res { padding-block: 10px 8px; }
+  .pass-no { font-size: 26px; }
   .pass-rows div { padding-block: 6px; }
   .pass-adj { padding-block: 7px 8px; }
-  .pass-bring { padding-block: 8px 10px; }
+  .pass-bring { padding-block: 8px 9px; }
   .booking.is-pass .b-foot { padding-block: 10px 12px; }
 }
 @media (max-width: 960px) {
@@ -1146,7 +1194,7 @@ button { font: inherit; color: inherit; }
 .steps.is-fresh:not(.from-half, .is-compact) { animation: step-in .4s var(--spring) backwards; }
 .steps.is-fresh:not(.from-half, .is-compact)::after { animation-delay: .14s; }
 .steps.is-fresh:not(.from-half, .is-compact) li.is-now > * { animation: fade .32s ease-out .32s backwards; }
-.steps.is-fresh + .b-fine { animation: fade .4s ease-out .3s backwards; }
+.steps.is-fresh + .b-fine, .cta.is-ready + .b-fine { animation: fade .4s ease-out .3s backwards; }
 /* Jeder Haken zeichnet sich, sobald sein Punkt gesetzt ist */
 .steps li.is-new svg path { animation: check-draw .3s ease-out .14s backwards; }
 .steps li.is-new + li.is-new svg path { animation-delay: .42s; }
@@ -1189,7 +1237,7 @@ button { font: inherit; color: inherit; }
    Eine Karte, ein Tipp. Die Empfehlung ist schwarz und liegt auf Enter. Orange trägt nur der Knopf "Alle buchen" am Ende.
    Die Karte verlässt den Stapel in Richtung der gewählten Antwort (app.js, flyOut), die nächste rückt von unten nach. */
 .stack { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; align-content: safe center; justify-items: center; padding: 32px 32px 40px; }
-.stack-in { width: 100%; max-width: 640px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+.stack-in { width: 100%; max-width: 640px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; container: stack / inline-size; }
 .stack-head { display: grid; gap: 10px; }
 .stack-head h2 { font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase; font-size: 40px; line-height: .96; letter-spacing: .008em; text-wrap: balance; font-variant-numeric: tabular-nums; }
 .stack-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; color: var(--ink-2); font-size: 17px; line-height: 1.45; max-width: 56ch; text-wrap: pretty; }
@@ -1282,6 +1330,10 @@ button { font: inherit; color: inherit; }
 }
 @media (max-width: 1240px) {
   .stack { padding-inline: 20px; }
+}
+/* Schmale Mitte (Beamer): der zweite Tastenhinweis weicht, damit der Weg in den Chat in derselben Zeile bleibt */
+@container stack (max-width: 540px) {
+  .stack-keys > span + span { display: none; }
 }
 @media (max-width: 960px) {
   .stack { align-content: start; padding: 16px 16px 24px; }

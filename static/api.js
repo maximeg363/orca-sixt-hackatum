@@ -100,6 +100,11 @@ export const loadPreferences = () => json('/api/preferences');
 // Vergisst eine Vorliebe für alle Fahrten. Offene Fahrten, die sie angepasst hat, gehen auf ihren Vorschlag davor zurück. Antwort wie loadPreferences.
 export const deletePreference = (id) => json(`/api/preferences/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
+// ---------- Fahrtbeleg von selbst ----------
+// Demo-Auslöser: das Auto ist zurück. Orca meldet sich in der reservierten Fahrt mit dem Buchungsbeleg (Widget 'receipt'),
+// summary.done wird true. caseId: die offene Fahrt, sonst nimmt der Server die nächste reservierte ohne Beleg. 404, wenn es keine gibt.
+export const demoReturned = (caseId) => post('/api/demo/returned', { case_id: caseId || '' });
+
 // ---------- Firmenregeln (Chef) ----------
 // Antwort jeweils: { company, approver, people: [{id, name, role, count}], rules: [{id, scope, kind, value, text, source}],
 //   effective: {personId: [Zeile]}, groups, parser: 'llm' | 'regeln' }, nach dem Hinzufügen zusätzlich added und how.
