@@ -692,7 +692,7 @@ const W = {
       : [['Einfache Strecke, geschätzt', km(w.distance_km ?? m.km ?? '')], chargeFig].filter(Boolean);
     const label = m ? `Karte der Fahrt: ${m.points.map((p) => p.label).join(', ')}${m.km ? `. ${m.km} Kilometer einfache Strecke` : ''}` : '';
     const note = (w.note ? `${w.note} ` : '') + (!m ? (w.distance_km ? 'Strecke geschätzt.' : '')
-      : (m.real ? 'Karte: Esri, Route: OpenStreetMap.' : 'Strecke geschätzt. Karte: Esri.') + (ch?.stops ? ' Ladestopps geschätzt.' : ''));
+      : (m.real ? 'Karte und Route: OpenStreetMap.' : 'Strecke: Schätzung über die Luftlinie. Karte: OpenStreetMap.') + (ch?.stops ? ' Ladestopps geschätzt.' : ''));
     return `<div class="widget w-trip" role="group" aria-label="Tagesablauf">${m ? mapSvg(m, { label, figs }) : ''}${timeline(w.stops.map((s) => ({ time: s.time, label: s.label, sub: s.sub, cls: s.kind === 'meeting' ? 'is-stop' : s.kind === 'charge' ? 'is-charge' : '', icon: s.kind === 'pickup' ? I.home(13) : s.kind === 'return' ? I.back(13) : s.kind === 'charge' ? I.bolt(13) : I.pin(13) })))}${note ? `<p class="w-note">${esc(note)}</p>` : ''}</div>`;
   },
   offers: (w, d) => {
@@ -1751,29 +1751,31 @@ function approvalCard(d, limit, was = '', newAdj = 0) {
 }
 
 function renderApprovals(data) {
-  const key = data.approvals.map((d) => `${d.id}:${d.status}:${d.seq}:${(d.adjustments || []).length}`).join('|');
+  const max = data.guidelines.max_price_per_day;
+  // Das Limit gehört zum Schlüssel: es steht auf jeder offenen Karte und ändert sich bei den Firmenregeln, ohne dass sich eine Anfrage ändert
+  const key = `${max ?? ''}#${data.approvals.map((d) => `${d.id}:${d.status}:${d.seq}:${(d.adjustments || []).length}`).join('|')}`;
   protectTick();
   mandateTick();
   state.approvalsData = data; // für Antworten an einer Karte ("Künftig gelten lassen?"), die keinen Abruf brauchen
+  paintStanding(); // Deine Vorgaben: das Budget kommt mit den Freigaben, Schutz und Vollmacht aus ihrem eigenen Takt
   if (key === state.approvalsKey) return;
   state.approvalsKey = key;
   const open = data.approvals.filter((d) => d.status === 'pending');
   const done = data.approvals.filter((d) => d.status !== 'pending');
-  const max = data.guidelines.max_price_per_day;
-  const limit = max ? ` Limit laut Firmenregel: ${max} € pro Tag.` : '';
-  fx.say($('approvals-lede'), open.length ? `${open.length === 1 ? 'Eine Buchung wartet' : `${open.length} Buchungen warten`} auf dich.${limit}` : 'Gerade wartet nichts auf dich.');
+  fx.say($('approvals-lede'), open.length ? `${open.length === 1 ? 'Eine Buchung wartet' : `${open.length} Buchungen warten`} auf dich.` : 'Gerade wartet nichts auf dich.');
   const first = !known.size;
   const was = (d) => (!known.has(d.id) ? (first ? '' : 'new') : known.get(d.id) !== d.status ? 'fresh' : '');
   const grew = (d) => (knownAdj.has(d.id) ? Math.max(0, (d.adjustments || []).length - knownAdj.get(d.id)) : 0);
   const card = (d) => approvalCard(d, max, was(d), grew(d));
   // Bewegung: eine entschiedene Karte gleitet von ihrem alten Platz unter "Entschieden", die übrigen rücken nach
-  const moved = fx.places($('approval-list'), '.approval, .approvals-sub, .protect-slot');
+  // Die Liste ist eine Arbeitsliste: erst, was auf eine Entscheidung wartet, dann "Entschieden". Stehende Vorgaben (Schutz, Vollmacht, Budget)
+  // liegen bei den Firmenregeln, hier steht nur ihr Stand in der Zeile "Deine Vorgaben".
+  const moved = fx.places($('approval-list'), '.approval, .approvals-sub');
   $('approval-list').innerHTML = (open.length || done.length)
-    ? `${open.map(card).join('')}${PROTECT_SLOT}${done.length ? `<h2 class="approvals-sub">Entschieden</h2>${done.map(card).join('')}` : ''}`
-    : PROTECT_SLOT;
-  renderProtect(); // Schutz-Entscheid: sofort aus dem letzten Stand, die Zahlen kommen frisch nach
-  fx.glide($('approval-list'), '.approval, .approvals-sub, .protect-slot', moved);
-  refreshProtect();
+    ? `${open.map(card).join('')}${done.length ? `<h2 class="approvals-sub">Entschieden</h2>${done.map(card).join('')}` : ''}`
+    : `<div class="approvals-empty"><span class="approvals-empty-ico">${I.car(20)}</span><p>Sobald jemand aus dem Team bucht, steht die Anfrage hier. Du gibst frei, lehnst ab oder schlägst ein Auto im Budget vor.</p></div>`;
+  fx.glide($('approval-list'), '.approval, .approvals-sub', moved);
+  refreshProtect(); // eine Entscheidung ändert, wie viele anstehende Fahrten ohne Schutz sind
   data.approvals.forEach((d) => {
     known.set(d.id, d.status);
     knownAdj.set(d.id, (d.adjustments || []).length);
@@ -1859,7 +1861,7 @@ $('approval-list').addEventListener('click', async (ev) => {
   if (!card) return;
   if (ev.target.closest('[data-open-rules]')) {
     state.person = 'company';
-    openSettings('rules');
+    fx.swap(() => openSettings('rules', { push: true }));
     return;
   }
   const data = state.approvalsData?.approvals.find((x) => x.id === card.dataset.id);
@@ -1910,6 +1912,10 @@ const QUICK = [
   ['electric', 'forbid', 'Keine E-Autos'], ['electric', 'only', 'Nur E-Autos'], ['electric', 'allow', 'E-Autos erlaubt'],
   ['exclude_group', 'SUV', 'Keine SUVs'], ['exclude_group', 'CONVERTIBLE', 'Keine Cabrios'], ['exclude_group', 'COUPE', 'Keine Coupés'], ['exclude_group', 'VAN', 'Keine Transporter'],
 ];
+const RULE_PDF = svg('<path d="M7 3.500h7l4 4V20.500H7Z"/><path d="M14 3.500v4h4M10 12.500h5M10 16h5"/>', 16);
+// Kopf eines Abschnitts in den Einstellungen: Bereichstitel links, der Stand rechts. Regeln, Schutz-Standard und Vollmacht tragen denselben Kopf,
+// darunter liegt je genau eine Karte. Der Titel ist Sprungziel (tabindex -1), damit der Fokus nach einem Sprung dort sitzen kann.
+const secHead = (id, title, meta = '', metaId = '') => `<div class="sec-head"><h3 id="${id}" tabindex="-1">${title}</h3><span class="sec-meta num"${metaId ? ` id="${metaId}"` : ''}>${meta}</span></div>`;
 
 function renderPeople() {
   const d = state.rules;
@@ -1929,46 +1935,55 @@ function renderRulesMain() {
   const list = own.length
     ? `<ul class="rule-rows">${own.map((r) => `<li class="rule-row${state.fresh.has(r.id) ? ' is-changed' : ''}"><span class="row-ico">${KIND_ICON[r.kind]()}</span><span><span class="rule-text">${esc(r.text)}</span>${r.kind === 'note' ? '<br><span class="row-sub">Hinweis für Orca, wird nicht automatisch geprüft</span>' : ''}</span><span class="rule-source">${esc(SOURCE[r.source] || '')}</span><button type="button" class="rule-del" data-del="${esc(r.id)}" aria-label="Regel entfernen: ${esc(r.text)}">${I.x(14)}</button></li>`).join('')}</ul>`
     : `<p class="rules-empty">${isCompany ? 'Noch keine Firmenregeln. Lade eure Reiserichtlinie hoch oder lege die erste Regel an.' : `Für ${esc(p.name.split(' ')[0])} gelten nur die Firmenregeln. Lege hier fest, was nur für ${esc(p.name.split(' ')[0])} anders ist.`}</p>`;
-  const eff = isCompany ? '' : `<div class="widget rules-card"><div class="w-head"><span class="w-title">Das gilt für ${esc(p.name.split(' ')[0])} insgesamt</span></div><ul class="rule-list">${d.effective[state.person].map((l) => `<li>${I.check(16)}<span>${esc(l)}</span></li>`).join('')}</ul><p class="w-note">Firmenregeln plus persönliche Regeln. Persönliche Regeln gehen vor.</p></div>`;
+  const eff = isCompany ? '' : `<section class="rules-sec" aria-labelledby="h-effective">${secHead('h-effective', 'Gilt insgesamt')}<div class="widget rules-card"><ul class="rule-list">${d.effective[state.person].map((l) => `<li>${I.check(16)}<span>${esc(l)}</span></li>`).join('')}</ul><p class="w-note">Firmenregeln plus persönliche Regeln. Persönliche Regeln gehen vor.</p></div></section>`;
+  // Reihenfolge für die ganze Firma: Regeln (Liste und Hinzufügen in einer Karte), Schutz-Standard, Vollmacht. Für eine Person: ihre Regeln, dann was insgesamt gilt.
+  // Jeder Abschnitt hat denselben Kopf (secHead) über genau einer Karte, die Fußnote steht immer als letzte Zeile der Karte.
   $('rules-main').innerHTML = `
     <header class="rules-head"><h2>${esc(p.name)}</h2><p class="row-sub">${isCompany ? `Gilt für alle bei ${esc(d.company)}` : `${esc(p.role)} · persönliche Regeln`}</p></header>
-    <div class="widget rules-card"><div class="w-head"><span class="w-title">${isCompany ? 'Firmenregeln' : 'Persönliche Regeln'}</span><span class="row-sub num">${own.length}</span></div>${list}</div>
-    ${eff}
-    ${isCompany ? MANDATE_SLOT : ''}
-    <div class="widget rules-card">
-      <div class="w-head"><span class="w-title">Regel hinzufügen</span></div>
-      <div class="w-body add-rule">
-        <form class="budget-form" id="budget-form">
-          <label for="budget">Budget pro Tag</label>
-          <span class="budget-input"><input id="budget" type="number" min="10" max="2000" step="5" inputmode="numeric" placeholder="90" value="${budget ? esc(budget.value) : ''}"><span>€</span></span>
-          <button type="submit" class="btn btn-line">${budget ? 'Ändern' : 'Setzen'}</button>
-          ${LIMIT_MIRROR}
-        </form>
-        <div class="chips">${QUICK.map(([k, v, label]) => `<button type="button" class="chip" data-quick="${k}|${v}">${label}</button>`).join('')}</div>
-        <form class="rule-text-form" id="rule-text-form">
-          <label for="rule-text">In eigenen Worten</label>
-          <textarea id="rule-text" rows="2" placeholder="Zum Beispiel: Höchstens 70 € pro Tag, keine SUVs, Kombis nur bei Messen"></textarea>
-          <button type="submit" class="btn btn-line">Übernehmen</button>
-        </form>
+    <section class="rules-sec" id="rules-list" aria-labelledby="h-rules-list">
+      ${secHead('h-rules-list', isCompany ? 'Regeln' : 'Persönliche Regeln', own.length ? `${own.length} aktiv` : '')}
+      <div class="widget rules-card">
+        ${list}
+        <div class="w-body add-rule">
+          <form class="budget-form" id="budget-form">
+            <label for="budget">Budget pro Tag</label>
+            <span class="budget-input"><input id="budget" type="number" min="10" max="2000" step="5" inputmode="numeric" placeholder="90" value="${budget ? esc(budget.value) : ''}"><span>€</span></span>
+            <button type="submit" class="btn btn-line">${budget ? 'Ändern' : 'Setzen'}</button>
+            ${LIMIT_MIRROR}
+          </form>
+          <div class="quick-rules" role="group" aria-labelledby="quick-label"><span class="add-label" id="quick-label">Häufige Regeln</span>
+            <div class="chips">${QUICK.map(([k, v, label]) => `<button type="button" class="chip" data-quick="${k}|${v}">${label}</button>`).join('')}</div></div>
+          <form class="rule-text-form" id="rule-text-form">
+            <label for="rule-text">In eigenen Worten</label>
+            <textarea id="rule-text" rows="2" placeholder="Zum Beispiel: Höchstens 70 € pro Tag, keine SUVs, Kombis nur bei Messen"></textarea>
+            <button type="submit" class="btn btn-line">Übernehmen</button>
+          </form>
+        </div>
         <label class="drop" id="drop" for="pdf">
-          ${I.cal(20)}
-          <span><b>Reiserichtlinie als PDF hochladen</b><br><span class="row-sub">Orca liest die Mietwagen-Regeln heraus und übernimmt sie ${isCompany ? 'für die ganze Firma' : `für ${esc(p.name.split(' ')[0])}`}. Datei hierher ziehen oder klicken.</span></span>
+          <span class="row-ico">${RULE_PDF}</span>
+          <span><b>Reiserichtlinie als PDF hochladen</b><br><span class="row-sub">Orca übernimmt die Mietwagen-Regeln daraus. Datei hierher ziehen oder klicken.</span></span>
           <input id="pdf" type="file" accept="application/pdf,.pdf" class="sr-only">
         </label>
         <p class="rule-feedback" id="rule-feedback" role="status">${esc(state.ruleNote)}</p>
+        <p class="w-note" id="limit-foot"></p>
       </div>
-    </div>`;
+    </section>
+    ${eff}
+    ${isCompany ? `${PROTECT_SLOT}${MANDATE_SLOT}` : ''}`;
   // Bewegung: mehrere neue Regeln (etwa aus dem PDF) erscheinen nacheinander statt alle auf einmal
   $('rules-main').querySelectorAll('.rule-row.is-changed').forEach((n, i) => n.style.setProperty('--k', Math.min(i, 8)));
-  renderMandate(); // Vollmacht: sofort aus dem letzten Stand, die Zahlen kommen frisch nach (geänderte Regeln ändern, was ohne Chef läuft)
-  if (isCompany) refreshMandate();
+  renderProtect(); // Schutz-Standard und Vollmacht: sofort aus dem letzten Stand, die Zahlen kommen frisch nach (geänderte Regeln ändern, was ohne Chef läuft)
+  renderMandate();
+  if (isCompany) {
+    refreshProtect();
+    refreshMandate();
+  }
   askLimit($('budget').value, 0); // Limit-Spiegel: für den Wert im Feld, sonst für das heutige Limit
 }
 
 function renderRules() {
   if (!state.rules) return;
-  const n = state.rules.rules.length;
-  $('rules-lede').textContent = `${n === 1 ? 'Eine Regel' : `${n} Regeln`} aktiv. Orca prüft jede Buchung dagegen, Abweichungen landen zur Freigabe bei ${state.rules.approver}.`;
+  $('rules-lede').textContent = `Orca prüft jede Buchung gegen diese Vorgaben. Abweichungen gehen zur Freigabe an ${state.rules.approver}.`;
   renderPeople();
   renderRulesMain();
 }
@@ -1983,7 +1998,7 @@ async function ruleAction(call, describe) {
     state.fresh = new Set(res.rules.filter((r) => !before.has(r.id)).map((r) => r.id));
     state.ruleNote = describe(res);
   } catch (err) {
-    state.ruleNote = err.message;
+    state.ruleNote = `Das hat nicht geklappt: ${err.message}`;
   }
   renderRules();
 }
@@ -2046,13 +2061,14 @@ $('rules-main').addEventListener('drop', (ev) => {
   uploadPdf(ev.dataTransfer.files[0]);
 });
 
-// ---------- Schutz-Entscheid (Chef-Ansicht: unter den offenen Anfragen, über "Entschieden") ----------
-// Eine Aussage als Zahl (wie viele anstehende Fahrten ohne Schutz), darunter die Pakete nebeneinander, alle gleich gewichtet.
-// Ein Klick setzt den Firmenstandard und gilt für alle offenen Fahrten. Solange der Endpunkt fehlt (loadProtection liefert null), gibt es keine Karte.
-// Der Platz dafür (PROTECT_SLOT) wird von renderApprovals mitgezeichnet und hier gefüllt.
+// ---------- Schutz-Standard (Einstellungen: Firmenregeln der ganzen Firma, zwischen Regeln und Vollmacht) ----------
+// Eine stehende Firmenvorgabe, keine Entscheidung zu einer einzelnen Buchung: darum steht sie bei den Firmenregeln und nicht in der Arbeitsliste des Chefs.
+// Eine Aussage als Satz (wie viele anstehende Fahrten ohne Schutz), darunter die Pakete nebeneinander, alle gleich gewichtet.
+// Ein Klick setzt den Firmenstandard und gilt für alle offenen Fahrten. In der Chef-Ansicht steht nur der Stand als Pille (paintStanding).
+// Der Platz dafür (PROTECT_SLOT) wird von renderRulesMain mitgezeichnet und hier gefüllt.
 import { loadProtection, setProtection } from './api.js';
-const protect = { data: null, busy: '', set: '', note: '' };
-const PROTECT_SLOT = '<section class="protect-slot" id="protect" aria-label="Schutz für anstehende Fahrten"></section>';
+const protect = { data: null, current: null, tried: false, busy: '', set: '', note: '' };
+const PROTECT_SLOT = '<section class="rules-sec protect-slot" id="protect" aria-labelledby="h-protect"></section>';
 
 function protectHtml(p) {
   const n = (v, one, many) => `${v} ${v === 1 ? one : many}`;
@@ -2079,23 +2095,28 @@ function protectHtml(p) {
     </button>`;
   };
   const source = p.real === true
-    ? 'Echte SIXT-Preise.'
+    ? 'Echte Preise vom SIXT-Testserver, keine Marktpreise.'
     : 'Die Preise sind Demo-Werte, keine SIXT-Preise.';
-  return `<div class="widget protect">
-    <div class="w-head"><span class="w-title">Schutz für anstehende Fahrten</span></div>
-    <div class="verdict">${esc(claim)}</div>
-    ${lede ? `<p class="protect-lede">${esc(lede)}</p>` : ''}
+  return `${protectHead(cur?.title || 'Kein Standard')}
+  <div class="widget rules-card protect">
+    <div class="sec-lead"><p class="sec-claim num">${esc(claim)}.</p>${lede ? `<p class="sec-rest">${esc(lede)}</p>` : ''}</div>
     <div class="protect-opts" role="group" aria-label="Firmenstandard für den Schutz wählen">${p.options.map(opt).join('')}</div>
     <p class="protect-note" role="status">${esc(protect.note)}</p>
     <p class="w-note">${source} Gilt sofort für alle offenen Fahrten.</p>
   </div>`;
 }
+// Kopf des Abschnitts: Titel links, der Stand rechts. Gleich gebaut wie bei Regeln und Vollmacht (secHead).
+const protectHead = (meta) => secHead('h-protect', 'Schutz-Standard', esc(meta));
 
 function renderProtect() {
   const slot = $('protect');
   if (!slot) return;
   const focus = slot.contains(document.activeElement) ? document.activeElement.dataset.protect : null;
-  slot.innerHTML = protect.data ? protectHtml(protect.data) : '';
+  // Ohne Pakete (noch keine Fahrt mit Angebot oder SIXT antwortet nicht) bleibt der Abschnitt stehen und sagt, wann er sich füllt
+  slot.innerHTML = protect.data ? protectHtml(protect.data)
+    : `${protectHead(PROTECT_NAME[protect.current] || '')}<div class="widget rules-card"><p class="rules-empty">${protect.tried
+      ? 'Sobald eine Fahrt mit Angebot ansteht, stehen hier die Schutzpakete mit echten Preisen.'
+      : 'Schutzpakete werden geladen'}</p></div>`;
   if (focus) slot.querySelector(`[data-protect="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
 }
 
@@ -2105,11 +2126,16 @@ async function refreshProtect() {
     const p = await loadProtection();
     if (protect.busy) return;
     const next = Array.isArray(p?.options) && p.options.length ? p : null; // null: Endpunkt fehlt (404) oder noch keine Pakete, keine Karte
-    const same = JSON.stringify(next) === JSON.stringify(protect.data);
+    const same = protect.tried && JSON.stringify(next) === JSON.stringify(protect.data);
     protect.data = next;
-    if (same && ($('protect')?.firstChild || !next)) return; // nichts Neues: Hover und Fokus bleiben, wie sie sind
+    protect.current = p?.current ?? null;
+    protect.tried = true;
+    paintStanding();
+    if (same && $('protect')?.firstChild) return; // nichts Neues: Hover und Fokus bleiben, wie sie sind
   } catch {
-    // Der Schutz-Entscheid ist ein Zusatz: ohne Antwort bleibt der letzte Stand stehen, oder die Karte fehlt.
+    // Der Schutz-Standard ist ein Zusatz: ohne Antwort bleibt der letzte Stand stehen, oder die Karte fehlt.
+    protect.tried = true;
+    paintStanding();
   }
   renderProtect();
 }
@@ -2119,7 +2145,7 @@ function protectTick() {
   if (!protect.n) refreshProtect();
 }
 
-$('approval-list').addEventListener('click', async (ev) => {
+$('rules-main').addEventListener('click', async (ev) => {
   const b = ev.target.closest('[data-protect]');
   if (!b || protect.busy || b.getAttribute('aria-pressed') === 'true') return;
   const level = b.dataset.protect;
@@ -2131,13 +2157,14 @@ $('approval-list').addEventListener('click', async (ev) => {
     const p = await setProtection(level);
     if (Array.isArray(p?.options)) protect.data = p;
     const now = protect.data.options.find((o) => o.key === protect.data.current);
-    protect.set = protect.data.current;
+    protect.set = protect.current = protect.data.current;
     protect.note = now ? `${now.title} ist jetzt Firmenstandard und gilt für alle offenen Fahrten.` : '';
   } catch (err) {
     protect.note = `Das hat nicht geklappt: ${err.message}. Der Firmenstandard ist unverändert.`;
   }
   protect.busy = '';
   renderProtect();
+  paintStanding();
   protect.set = '';
 });
 
@@ -2146,7 +2173,7 @@ $('approval-list').addEventListener('click', async (ev) => {
 // Rechnet beim Tippen neu (entprellt). Gespeichert wird das Limit erst mit dem Knopf daneben.
 import { loadLimitPreview } from './api.js';
 const limitMirror = { view: null, note: '', scope: '', loading: false, timer: 0, seq: 0 };
-const LIMIT_MIRROR = '<p class="limit-mirror num" id="limit-mirror" role="status"></p><p class="limit-foot" id="limit-foot"></p>';
+const LIMIT_MIRROR = '<p class="limit-mirror num" id="limit-mirror" role="status"></p>'; // die Fußnote dazu (#limit-foot) ist die letzte Zeile der Regelkarte
 
 function limitText(v) {
   const n = v.trips;
@@ -2176,7 +2203,7 @@ function paintLimit() {
     el.textContent = '';
   }
   $('limit-foot').textContent = v && !limitMirror.note
-    ? `Echte Preise vom SIXT-Testserver für Station und Tage der anstehenden Fahrten, keine Marktpreise.${v.complete ? '' : ' Für manche Fahrten sind bisher nur die günstigsten Angebote geladen.'}`
+    ? `Echte Preise vom SIXT-Testserver, keine Marktpreise.${v.complete ? '' : ' Für manche Fahrten sind bisher nur die günstigsten Angebote geladen.'}`
     : '';
 }
 
@@ -2248,8 +2275,9 @@ function mandateEffect(m) {
 
 function mandateHtml(m) {
   const cap = (id, key, label, max, step) => `<label class="mandate-cap" for="${id}"><span>${label}</span><span class="budget-input"><input id="${id}" type="number" min="1" max="${max}" step="${step}" inputmode="numeric" value="${esc(m[key])}" data-cap="${key}"><span>€</span></span></label>`;
-  return `<section class="widget rules-card mandate" id="mandate" aria-label="Vollmacht">
-    <div class="w-head"><span class="w-title">Vollmacht</span><span class="w-meta mandate-state" id="mandate-state"></span></div>
+  return `<section class="rules-sec mandate" id="mandate" aria-labelledby="h-mandate">
+    ${secHead('h-mandate', 'Vollmacht', '', 'mandate-state')}
+    <div class="widget rules-card">
     <button type="button" class="mandate-switch" id="mandate-on" role="switch" aria-checked="${m.on === true}">
       <span><span class="row-title">Orca darf im Rahmen selbst buchen</span><span class="row-sub">Was zu den Firmenregeln passt und unter beiden Beträgen bleibt, reserviert Orca sofort. Ausnahmen kommen weiter zu dir.</span></span>
       <span class="switch" aria-hidden="true"></span>
@@ -2265,7 +2293,8 @@ function mandateHtml(m) {
       </div>
       <p class="mandate-note" id="mandate-note" role="status"></p>
     </div>
-    <p class="w-note"><span>Die Beträge der anstehenden Fahrten sind echte Preise vom SIXT-Testserver, keine Marktpreise.</span></p>
+    <p class="w-note">Echte Preise vom SIXT-Testserver, keine Marktpreise. Der Pegel zählt ab dem Start, eine Buchungshistorie eurer Firma kennt Orca noch nicht.</p>
+    </div>
   </section>`;
 }
 
@@ -2285,9 +2314,9 @@ function paintMandate() {
   meter.setAttribute('aria-valuenow', m.used);
   meter.setAttribute('aria-valuetext', `${money(m.used)} von ${money(m.per_month)}`);
   meter.style.setProperty('--fill', m.per_month > 0 ? Math.min(1, m.used / m.per_month).toFixed(4) : 0);
-  $('mandate-sub').textContent = `${m.booked_by_orca
+  $('mandate-sub').textContent = m.booked_by_orca
     ? `${plural(m.booked_by_orca, 'Fahrt', 'Fahrten')} hat Orca im Rahmen der Vollmacht gebucht.`
-    : 'Noch keine Fahrt über die Vollmacht gebucht.'} Der Pegel startet bei null, weil Orca noch keine Buchungshistorie eurer Firma kennt.`;
+    : 'Noch keine Fahrt über die Vollmacht gebucht.';
   $('mandate-note').textContent = mandate.note;
   document.querySelectorAll('#mandate [data-cap]').forEach((n) => {
     if (n !== document.activeElement) n.value = m[n.dataset.cap];
@@ -2301,26 +2330,50 @@ function renderMandate() {
   paintMandate();
 }
 
-// Stand in der Chef-Ansicht: eine Pille im Kopf, die zu den Firmenregeln führt.
-function paintMandateLink() {
+// ---------- Deine Vorgaben (Chef-Ansicht, Kopf) ----------
+// Die drei stehenden Stellgrößen des Chefs als ruhige Zeile über der Arbeitsliste: Budget, Schutz, Vollmacht, je mit aktuellem Wert.
+// Eingestellt wird bei den Firmenregeln (Einstellungen), jede Pille springt dort an ihre Stelle (JUMP). Die Zeile erscheint erst,
+// wenn alle drei Stände da sind, und zeichnet nur bei Änderung neu, damit Hover und Fokus den Zwei-Sekunden-Takt überstehen.
+const standing = { html: '', from: '' };
+const STANDING_GO = svg('<path d="m9 5 7 7-7 7"/>', 12, 2.6);
+const PROTECT_NAME = { none: 'Kein Extra-Schutz', basic: 'Basic-Schutz', smart: 'Smart-Schutz', all: 'All Inclusive-Schutz' }; // nur solange keine Fahrt mit Paketen ansteht
+
+function paintStanding() {
+  const el = $('standing');
+  const g = state.approvalsData?.guidelines;
+  if (!el || !g || !mandate.tried || !protect.tried) return;
+  const item = (key, label, value) => `<button type="button" class="standing-item" data-goto="${key}" title="Bei den Firmenregeln ändern"><span class="standing-key">${label}</span>${value}${STANDING_GO}</button>`;
+  const p = protect.data;
   const m = mandate.data;
-  const el = $('mandate-link');
-  if (!el || !m) return;
+  const level = p?.options.find((o) => o.key === p.current)?.title || PROTECT_NAME[protect.current] || 'kein Standard';
+  // Leiser Hinweis, kein Alarm: solange anstehende Fahrten ohne Schutz sind, steht die Zahl an der Pille
+  const bare = p?.uncovered > 0 ? `<small class="num">${plural(p.uncovered, 'Fahrt', 'Fahrten')} ohne Schutz</small>` : '';
+  const html = `<h2 id="standing-title">Deine Vorgaben</h2>
+    ${item('budget', 'Budget', `<b class="num">${g.max_price_per_day ? `${esc(money(g.max_price_per_day))} pro Tag` : 'kein Limit'}</b>`)}
+    ${item('protect', 'Schutz', `<b>${esc(level)}</b>${bare}`)}
+    ${m ? item('mandate', 'Vollmacht', m.on ? `<i class="live-dot" aria-hidden="true"></i><b class="num">${esc(money(m.used))} von ${esc(money(m.per_month))}</b>` : '<b>aus</b>') : ''}`;
+  if (html === standing.html) return;
+  const key = (n) => n.parentElement.dataset.goto;
+  const focus = el.contains(document.activeElement) ? document.activeElement.dataset.goto : null;
+  const was = fx.numbers(el, 'b', key);
+  standing.html = html;
+  el.innerHTML = html;
   el.hidden = false;
-  el.classList.toggle('is-on', m.on === true);
-  el.innerHTML = m.on
-    ? `<i class="live-dot" aria-hidden="true"></i><span>Vollmacht erteilt</span><small class="num">${esc(money(m.used))} von ${esc(money(m.per_month))}</small>`
-    : '<span>Vollmacht aus</span><small>Einrichten</small>';
+  fx.rollAll(el, 'b', was, key); // ein geänderter Betrag rollt
+  if (focus) el.querySelector(`[data-goto="${focus}"]`)?.focus({ preventScroll: true });
 }
 
 async function refreshMandate() {
   try {
     mandate.data = await loadMandate();
   } catch {
+    mandate.tried = true;
+    paintStanding();
     return; // die Vollmacht ist ein Zusatz: ohne Antwort bleibt der letzte Stand stehen
   }
+  mandate.tried = true;
   renderMandate();
-  paintMandateLink();
+  paintStanding();
 }
 // Chef-Ansicht: beim ersten Takt und danach bei jedem fünften (rund zehn Sekunden) nachfragen.
 function mandateTick() {
@@ -2336,7 +2389,7 @@ async function saveMandate(change, note) {
     mandate.note = `Das hat nicht geklappt: ${err.message}`;
   }
   paintMandate();
-  paintMandateLink();
+  paintStanding();
 }
 
 $('rules-main').addEventListener('click', (ev) => {
@@ -2364,22 +2417,168 @@ $('rules-main').addEventListener('input', (ev) => {
     saveMandate({ [key]: v });
   }, 300);
 });
-$('mandate-link').addEventListener('click', () => {
+$('standing').addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-goto]');
+  if (!b) return;
   state.person = 'company';
   state.fresh = new Set();
   state.ruleNote = '';
-  openSettings('rules');
+  standing.from = b.dataset.goto; // der Rückweg setzt den Fokus wieder auf diese Pille
+  fx.swap(() => openSettings('rules', { push: true, at: b.dataset.goto }));
 });
 // Solange die Karte offen ist, ändern sich die Zahlen mit den Fahrten des Teams: alle vier Sekunden nachfragen.
 setInterval(() => {
   if (!$('settings').hidden && $('mandate') && !mandate.timer) refreshMandate();
+  if (!$('settings').hidden && $('protect')) refreshProtect();
+  if (!$('settings').hidden && !$('sec-habits').hidden) refreshHabits();
 }, 4000);
 
 // Chef-Ansicht: nur Freigaben. Firmenregeln liegen in den Einstellungen.
+// Die Liste bleibt beim Zurückkommen stehen, wie sie war (ein begonnener Ablehnungsgrund, die Scrollposition): neu gezeichnet wird nur,
+// wenn sich etwas geändert hat. Der Schlüssel der Liste ist nie leer, darum zeichnet auch eine leere Liste beim ersten Mal.
 function setBossView() {
-  state.approvalsKey = null; // null statt '': sonst bleibt eine leere Liste ohne Text stehen
   tick();
 }
+
+// ---------- Wege: Adresse, Zurück-Taste, Sprünge ----------
+// Jeder Ort hat eine Adresse: ?role=markus (Rolle), ?settings=connectors|habits|rules (Einstellungen) und &at=budget|protect|mandate (Sprungziel
+// bei den Firmenregeln). Ein Wechsel per Klick legt einen Eintrag im Verlauf an, die Zurück-Taste des Browsers führt also wirklich zurück (popstate).
+// Der Start und alles, was die Seite von selbst nachzieht, ersetzt nur die Adresse. Die Einstellungen gehören zur Rolle, aus der sie geöffnet wurden:
+// sie bleibt im Umschalter markiert, und der Rückweg führt in ihre Ansicht.
+const SECTIONS = ['connectors', 'habits', 'rules'];
+const SETTINGS_HOME = { markus: 'rules' }; // wo die Einstellungen für eine Rolle aufgehen, alle anderen: Konnektoren
+const BACK_LABEL = { lena: 'Zurück zu den Fahrten', markus: 'Zurück zu den Freigaben', sixt: 'Zurück zur Nachfrage' };
+
+function viewUrl(role, section = '', at = '') {
+  const q = new URLSearchParams();
+  if (role !== 'lena') q.set('role', role);
+  if (section) q.set('settings', section);
+  if (section && at) q.set('at', at);
+  const s = q.toString();
+  return `${location.pathname}${s ? `?${s}` : ''}${location.hash}`;
+}
+function go(url, push) {
+  const here = `${location.pathname}${location.search}${location.hash}`;
+  if (push && url !== here && !$('roles').hidden) history.pushState(null, '', url);
+  else history.replaceState(null, '', url);
+}
+
+// Sprungziele bei den Firmenregeln: [Abschnitt, was kurz getönt wird, wo der Fokus sitzt, Ausrichtung beim Scrollen].
+const JUMP = {
+  budget: ['rules-list', '.budget-form', 'budget', 'center'],
+  protect: ['protect', '.widget', 'h-protect', 'start'],
+  mandate: ['mandate', '.widget', 'mandate-on', 'start'],
+};
+// Der Sprung steht sofort an seiner Stelle (er kommt mit der Überblendung der Ansicht an), die Stelle ist kurz getönt wie eine geänderte Zeile.
+function jump(at) {
+  const [sec, mark, focus, block] = JUMP[at] || [];
+  const target = sec && $(sec);
+  if (!target) return;
+  const lit = target.querySelector(mark) || target;
+  (block === 'center' ? lit : target).scrollIntoView({ block });
+  lit.classList.remove('is-landed');
+  requestAnimationFrame(() => fx.once(lit, 'is-landed', 2400));
+  $(focus)?.focus({ preventScroll: true });
+}
+
+// Rückweg aus den Einstellungen: zurück in die Ansicht der Rolle, aus der sie geöffnet wurden.
+function leaveSettings() {
+  if ($('settings').hidden) return;
+  if (state.offline) {
+    closeSettings();
+    history.replaceState(null, '', location.pathname);
+    return;
+  }
+  fx.swap(() => setRole(state.role, true));
+}
+$('settings-back').addEventListener('click', leaveSettings);
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && !$('settings').hidden && !ev.defaultPrevented && !ev.target.closest?.('input, textarea, select')) leaveSettings();
+});
+// Zurück und Vor im Browser: die Adresse sagt, wo man ist.
+window.addEventListener('popstate', () => {
+  if ($('roles').hidden) return; // Startbildschirm ohne Kalender: dort gibt es keinen Verlauf in der App
+  const q = new URLSearchParams(location.search);
+  const role = ['markus', 'sixt'].includes(q.get('role')) ? q.get('role') : 'lena';
+  const sec = q.get('settings');
+  fx.swap(() => {
+    if (!SECTIONS.includes(sec)) return setRole(role);
+    state.role = role;
+    return openSettings(sec, { at: q.get('at') || '' });
+  });
+});
+
+// ---------- Einstellungen: Meine Gewohnheiten ----------
+// Der Ort für das, was Orca sich für alle Fahrten gemerkt hat ("Wie immer"): je Zeile die Gewohnheit, woher sie stammt (Fahrt und Zeitpunkt),
+// was sie bewirkt, und ein Kreuz zum Vergessen. Gelernt wird im Chat, hier wird gezeigt und vergessen.
+import { loadPreferences } from './api.js';
+const habits = { list: null, key: '', note: '', busy: new Set() };
+const HABIT_EFFECT = { automatic: 'Wirkt auf die Autowahl', min_bags: 'Wirkt auf die Autowahl', min_seats: 'Wirkt auf die Autowahl', no_evening_pickup: 'Wirkt auf die Abholzeit', note: 'Hinweis für Orca' };
+const habitWhen = (sec) => (sec ? `${fmtShort.format(new Date(sec * 1000))}, ${fmtTime.format(new Date(sec * 1000))} Uhr` : '');
+
+function renderHabits() {
+  const el = $('habits');
+  const list = habits.list;
+  const note = `<p class="rule-feedback" role="status">${esc(habits.note)}</p>`;
+  if (!list) {
+    el.innerHTML = `<div class="widget rules-card"><p class="rules-empty">Gewohnheiten werden geladen</p>${note}</div>`;
+    return;
+  }
+  if (!list.length) {
+    // Leer: ein Satz, wie man Orca etwas beibringt, und der Weg dorthin
+    el.innerHTML = `<div class="widget rules-card"><div class="habits-empty"><span class="row-ico">${MEMO}</span>
+        <div><p class="sec-claim">Noch nichts gemerkt.</p>
+        <p class="sec-rest">Sag es einmal im Chat, zum Beispiel „Ich fahre nur Automatik“ oder „Wir haben immer den Messekoffer dabei“. Orca merkt es sich und richtet jede Fahrt danach aus.</p>
+        <button type="button" class="btn btn-line" data-to-chat>Zu meinen Fahrten</button></div></div>${note}</div>`;
+    return;
+  }
+  const row = (p) => {
+    const from = [p.from && `Gesagt bei „${p.from}“`, habitWhen(p.at), p.why && `Grund: ${p.why}`].filter(Boolean).join(' · ');
+    const gone = habits.busy.has(p.id);
+    return `<li class="rule-row${gone ? ' is-leaving' : ''}"><span class="row-ico">${MEMO}</span><span><span class="rule-text">${esc(cap(p.text))}</span><br><span class="row-sub num">${esc(from)}</span></span><span class="rule-source">${esc(HABIT_EFFECT[p.kind] || '')}</span><button type="button" class="rule-del" data-forget="${esc(p.id)}" aria-label="Vergessen: ${esc(p.text)}"${gone ? ' disabled' : ''}>${I.x(14)}</button></li>`;
+  };
+  const focus = el.contains(document.activeElement) ? document.activeElement.dataset.forget : null;
+  el.innerHTML = `<div class="widget rules-card"><ul class="rule-rows">${list.map(row).join('')}</ul>${note}<p class="w-note">Gilt für jede Fahrt. Firmenregeln gehen vor. Vergessen stellt Fahrten, die danach ausgerichtet waren, auf ihren Vorschlag davor zurück.</p></div>`;
+  if (focus) el.querySelector(`[data-forget="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+}
+
+// Lädt die Liste und zeichnet nur bei Änderung neu, damit Hover und Fokus stehen bleiben.
+async function refreshHabits() {
+  if (habits.busy.size) return;
+  let list;
+  try {
+    list = (await loadPreferences()).preferences;
+  } catch (err) {
+    if (habits.list) return; // der letzte Stand bleibt stehen
+    habits.note = `Die Gewohnheiten ließen sich nicht laden: ${err.message}`;
+    list = [];
+  }
+  const key = JSON.stringify(list);
+  if (habits.busy.size || (habits.list && key === habits.key)) return;
+  habits.key = key;
+  habits.list = list;
+  renderHabits();
+}
+
+$('habits').addEventListener('click', async (ev) => {
+  if (ev.target.closest('[data-to-chat]')) return void fx.swap(() => setRole('lena', true));
+  const b = ev.target.closest('[data-forget]');
+  if (!b || b.disabled) return;
+  const id = b.dataset.forget;
+  habits.busy.add(id);
+  habits.note = '';
+  renderHabits();
+  try {
+    habits.list = (await deletePreference(id)).preferences;
+    habits.key = JSON.stringify(habits.list);
+    habits.note = 'Vergessen.';
+  } catch (err) {
+    habits.note = `Das hat nicht geklappt: ${err.message}`;
+  }
+  habits.busy.delete(id);
+  renderHabits();
+  tick(); // Fahrten, die an der Gewohnheit hingen, sind neu gewählt
+});
 
 // ---------- Nachfrage-Vorschau (Sicht von SIXT) ----------
 // Was SIXT aus den Firmen-Agenten sieht, bevor gebucht ist: je Station eine Spur über die nächsten Tage, eine Marke je Fahrt am Abholtag.
@@ -2584,25 +2783,34 @@ function moveThumb() {
 const thumbWatch = new ResizeObserver(moveThumb); // Zähler erscheint, Namen laden, Fenster wird schmaler
 document.querySelectorAll('#roles button').forEach((b) => thumbWatch.observe(b));
 
-function setRole(role) {
+// push: der Wechsel kommt von einem Klick und bekommt einen Eintrag im Verlauf (siehe "Wege").
+function setRole(role, push = false) {
+  const back = !$('settings').hidden; // Rückweg aus den Einstellungen
+  const lost = back && $('settings').contains(document.activeElement); // der Fokus saß dort und braucht einen neuen Platz
   closeSettings();
+  if (role !== state.role) state.settingsSection = null; // jede Rolle öffnet die Einstellungen an ihrem Platz (SETTINGS_HOME)
   state.role = role;
   document.querySelectorAll('#roles button').forEach((b) => b.setAttribute('aria-selected', b.dataset.role === role));
   moveThumb();
   $('workspace').hidden = role !== 'lena';
   $('approvals').hidden = role !== 'markus';
   $('demand').hidden = role !== 'sixt';
-  const q = role === 'markus' ? '?role=markus' : role === 'sixt' ? '?role=sixt' : '';
-  history.replaceState(null, '', `${location.pathname}${q}${location.hash}`);
+  go(viewUrl(role), push);
   if (role === 'markus') setBossView();
   else if (role === 'sixt') openDemand();
   else tick();
-  if (state.pendingSettings) openSettings();
+  if (state.pendingSettings) return void openSettings();
+  if (!back) return;
+  // Zurück aus den Einstellungen: die Chef-Ansicht steht, wo sie war, und der Fokus sitzt wieder auf der Vorgabe, die dorthin geführt hat
+  if (role === 'markus') $('approvals').scrollTop = state.bossScroll || 0;
+  const from = role === 'markus' && standing.from ? $('standing').querySelector(`[data-goto="${standing.from}"]`) : null;
+  standing.from = '';
+  if (lost) (from || $('settings-btn')).focus({ preventScroll: true });
 }
 $('roles').addEventListener('click', (ev) => {
   const b = ev.target.closest('button');
-  if (b && b.dataset.role !== state.role) fx.swap(() => setRole(b.dataset.role)); // die Ansichten blenden über
-  else if (b) setRole(b.dataset.role);
+  if (b && (b.dataset.role !== state.role || !$('settings').hidden)) fx.swap(() => setRole(b.dataset.role, true)); // die Ansichten blenden über
+  else if (b) setRole(b.dataset.role, true);
 });
 
 let ticking = false;
@@ -3308,22 +3516,46 @@ function connectorTile(c) {
   </article>`;
 }
 
-async function openSettings(section = state.settingsSection || 'connectors') {
+// push: der Aufruf kommt von einem Klick und bekommt einen Eintrag im Verlauf. at: Sprungziel bei den Firmenregeln (JUMP). Siehe "Wege".
+async function openSettings(section = state.settingsSection || SETTINGS_HOME[state.role] || 'connectors', { push = false, at = state.settingsAt || '' } = {}) {
   state.pendingSettings = false;
   state.settingsSection = section;
+  state.settingsAt = '';
   if (!$('disconnected').hidden) state.offline = true; // Startbildschirm ohne Kalender: nach dem Schließen dorthin zurück
+  if (!$('approvals').hidden) state.bossScroll = $('approvals').scrollTop; // die Arbeitsliste steht beim Zurückkommen, wo sie war
+  const moved = $('settings').hidden || $(`sec-${section}`).hidden; // neuer Ort: oben anfangen
   ['workspace', 'approvals', 'demand', 'disconnected'].forEach((x) => { $(x).hidden = true; });
-  document.querySelectorAll('#roles button').forEach((b) => b.setAttribute('aria-selected', 'false'));
-  $('roles').classList.add('is-away'); // Auswahl-Pille ausblenden, solange die Einstellungen offen sind
+  // Die Rolle bleibt im Umschalter markiert, nur leiser (.is-away): die Einstellungen gehören zu ihr, und ein Klick auf sie führt zurück
+  document.querySelectorAll('#roles button').forEach((b) => b.setAttribute('aria-selected', b.dataset.role === state.role));
+  $('roles').classList.add('is-away');
+  moveThumb();
   $('settings').hidden = false;
   $('settings-btn').setAttribute('aria-pressed', 'true');
-  history.replaceState(null, '', `${location.pathname}?settings=${section}`);
+  $('settings-back-label').textContent = state.offline ? 'Zurück zum Start' : BACK_LABEL[state.role];
+  go(viewUrl(state.role, section, at), push);
   document.querySelectorAll('#settings-nav button').forEach((b) => (b.dataset.section === section ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
-  $('sec-connectors').hidden = section !== 'connectors';
-  $('sec-rules').hidden = section !== 'rules';
+  SECTIONS.forEach((s) => { $(`sec-${s}`).hidden = s !== section; });
+  if (moved) $('settings').scrollTop = 0;
   if (section === 'rules') {
-    state.rules = await loadRules();
+    if (!state.rules) $('rules-lede').textContent = 'Firmenregeln werden geladen';
+    try {
+      // Schutz und Vollmacht gleich mit holen: so steht die Seite in voller Länge, bevor ein Sprung an seine Stelle scrollt
+      [state.rules] = await Promise.all([loadRules(), mandate.tried ? null : refreshMandate(), protect.tried ? null : refreshProtect()]);
+    } catch (err) {
+      if (!state.rules) {
+        $('rules-lede').textContent = `Die Firmenregeln ließen sich nicht laden: ${err.message}. Bitte die Seite neu laden.`;
+        return;
+      }
+    }
     renderRules();
+    jump(at);
+    return;
+  }
+  if (section === 'habits') {
+    habits.note = '';
+    renderHabits(); // sofort aus dem letzten Stand, die Liste kommt frisch nach
+    habits.key = '';
+    await refreshHabits();
     return;
   }
   const err = new URLSearchParams(location.search).get('error') || state.settingsError;
@@ -3341,9 +3573,8 @@ function closeSettings() {
   if (state.offline) $('disconnected').hidden = false;
 }
 $('settings-btn').addEventListener('click', () => {
-  if ($('settings').hidden) openSettings();
-  else if (state.offline) { closeSettings(); history.replaceState(null, '', location.pathname); }
-  else setRole(state.role);
+  if ($('settings').hidden) fx.swap(() => openSettings(undefined, { push: true }));
+  else leaveSettings();
 });
 $('connectors').addEventListener('click', async (ev) => {
   const b = ev.target.closest('[data-disconnect]');
@@ -3357,8 +3588,9 @@ $('settings-btn').hidden = false;
 {
   const q = new URLSearchParams(location.search);
   const sec = q.get('settings') || (q.get('view') === 'rules' ? 'rules' : null); // alter Link ?role=markus&view=rules
-  if (sec === 'connectors' || sec === 'rules') {
+  if (SECTIONS.includes(sec)) {
     state.settingsSection = sec;
+    state.settingsAt = q.get('at') || ''; // Sprungziel aus der Adresse, z. B. ?settings=rules&at=protect
     state.settingsError = q.get('error');
     state.pendingSettings = true; // setRole öffnet die Seite nach dem Start, damit die Rollenansicht sie nicht überschreibt
     setTimeout(() => { if (state.pendingSettings && !$('disconnected').hidden) openSettings(); }, 1500); // ohne Kalender gibt es kein setRole
@@ -3367,7 +3599,7 @@ $('settings-btn').hidden = false;
 
 $('settings-nav').addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-section]');
-  if (b) openSettings(b.dataset.section);
+  if (b && b.getAttribute('aria-current') !== 'page') fx.swap(() => openSettings(b.dataset.section, { push: true }));
 });
 
 // ---------- Eintrag löschen: erster Klick fragt nach, zweiter löscht ----------

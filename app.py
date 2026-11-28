@@ -187,6 +187,7 @@ def simplify(e: dict) -> dict:
         "location": e.get("location"),
         "online": bool(e.get("hangoutLink") or e.get("conferenceData")),
         "attendees": len(e.get("attendees", [])),
+        "description": (e.get("description") or "")[:600],  # Kontext für das Modell beim Vorschlag (cases._think_intro)
         "link": e.get("htmlLink"),
     }
 
@@ -211,6 +212,7 @@ def mock_events() -> list[dict]:
             "location": m.get("location"),
             "online": bool(m.get("online")),
             "attendees": m.get("attendees", 0),
+            "description": m.get("description", ""),
             "link": None,
         })
     return out
@@ -442,14 +444,15 @@ def read_case(case_id: str):
 
 @app.post("/api/cases/{case_id}/messages")
 def post_message(case_id: str, body: dict = Body(...)):
-    """Body: { text } für eine Chatnachricht oder { action: {type, ...}, label } für Chip und Widget."""
+    """Body: { text } für eine Chatnachricht oder { action: {type, ...}, label, voice? } für Chip und Widget.
+    voice: true (der Chat): die Aktion wirkt sofort, den Antworttext schreibt das Modell danach (Nachricht mit writing, Text über /activity)."""
     c = get_case(case_id)
     if c["status"] == "draft":  # Ad-hoc-Buchung: erst Ziel, Tag und Uhrzeit im Chat sammeln
         text = (body.get("text") or (body.get("action") or {}).get("text") or body.get("label") or "").strip()
         if not text:
             raise HTTPException(400, "Leere Nachricht")
         return cases.detail(cases.adhoc_chat(c, text[:1000]))
-    if not c["booking"]:
+    if not c["booking"] or c["status"] == "preparing":  # preparing mit Buchung: das Modell schaut gerade noch auf den Vorschlag
         raise HTTPException(409, "Der Vorschlag wird noch vorbereitet")
     action = body.get("action")
     if action is not None and not isinstance(action, dict):
@@ -466,7 +469,7 @@ def post_message(case_id: str, body: dict = Body(...)):
         elif action:
             if label:
                 c["messages"].append(cases._msg("user", label[:200]))
-            cases.act(c, action)
+            cases.act(c, action, say=label[:200] if body.get("voice") is True else None)
         elif str(body.get("text") or "").strip():
             cases.chat(c, str(body["text"]).strip()[:1000])
         else:
@@ -561,7 +564,8 @@ def llm_status():
     else:
         chat = "Regel-Agent, kein Schlüssel gefunden"
     return {"chat": chat, "regeln_aus_text_und_pdf": "SIXT-Gateway" if rules.LLM_KEY else "Regel-Parser ohne Modell",
-            "schluessel": {n: (o or "nicht gesetzt") for n, o in keys.items()}}
+            "schluessel": {n: (o or "nicht gesetzt") for n, o in keys.items()},
+            "modell_seit_start": cases.STATS}  # wie oft das Modell Eröffnungen und Antworttexte geschrieben hat, aus dem Cache kam oder die Vorlage galt
 
 
 @app.post("/api/connectors/{cid}/disconnect")

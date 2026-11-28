@@ -94,8 +94,8 @@
 <main class="approvals" id="approvals" hidden>
   <div class="approvals-head">
     <h1 id="boss-title">Freigaben</h1>
-    <button type="button" class="mandate-link" id="mandate-link" title="Vollmacht bei den Firmenregeln einstellen" hidden></button>
     <p class="lede" id="approvals-lede"></p>
+    <div class="standing" id="standing" role="group" aria-labelledby="standing-title" hidden></div>
   </div>
   <div id="approval-list"></div>
 </main>
@@ -103,9 +103,15 @@
 <main class="settings" id="settings" hidden>
   <div class="settings-inner">
     <nav class="settings-nav" id="settings-nav" aria-label="Einstellungen">
-      <p class="settings-crumb">Einstellungen</p>
+      <button type="button" class="settings-back" id="settings-back">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+        <span id="settings-back-label">Zurück</span>
+      </button>
+      <p class="settings-crumb" id="nav-me">Für mich</p>
       <button type="button" data-section="connectors" aria-current="page">Konnektoren<small>Kalender, E-Mail, SIXT</small></button>
-      <button type="button" data-section="rules">Firmenregeln<small>Budget und Vorgaben für das Team</small></button>
+      <button type="button" data-section="habits">Meine Gewohnheiten<small>Was Orca sich für jede Fahrt merkt</small></button>
+      <p class="settings-crumb" id="nav-company">Für die Firma</p>
+      <button type="button" data-section="rules">Firmenregeln<small>Regeln, Schutz und Vollmacht</small></button>
     </nav>
     <div class="settings-body">
       <section id="sec-connectors" aria-labelledby="h-connectors">
@@ -113,6 +119,11 @@
         <p class="lede">Verbinde die Quellen, aus denen Orca deine Fahrten erkennt. Orca liest nur, was es für die Buchung braucht, und ändert nichts.</p>
         <div class="error settings-error" id="settings-error" role="alert" hidden></div>
         <div class="connectors" id="connectors"></div>
+      </section>
+      <section id="sec-habits" aria-labelledby="h-habits" hidden>
+        <h1 id="h-habits">Meine Gewohnheiten</h1>
+        <p class="lede">Was du Orca einmal sagst, gilt für jede Fahrt. Hier siehst du, was gemerkt ist, und kannst es wieder vergessen lassen.</p>
+        <div class="habits" id="habits"></div>
       </section>
       <section id="sec-rules" aria-labelledby="h-rules" hidden>
         <h1 id="h-rules">Firmenregeln</h1>

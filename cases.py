@@ -107,7 +107,8 @@ def _end(c: dict):
 def activity(c: dict) -> dict:
     """Live-Protokoll des laufenden Zugs. text: die Antwort, soweit das Modell sie schon geschrieben hat, writing: es schreibt gerade."""
     return {"busy": bool(c.get("busy")), "steps": [s["text"] for s in c.get("activity") or []],
-            "text": c.get("say") or "", "writing": bool(c.get("saying"))}
+            "text": c.get("say") or "", "writing": bool(c.get("saying")),
+            "voices": dict(c.get("voices") or {})}  # Nachrichten, deren Text das Modell gerade nachträglich schreibt (_voice): id auf Text bisher
 
 
 def _join(a: str, b: str) -> str:
@@ -193,7 +194,7 @@ def _map_places(lines: list, marks: list) -> list[dict]:
     """Größere Orte entlang und um die Strecke für die Karte im Chat. Die Karte blendet die Ortsnamen der Kacheln aus
     und setzt stattdessen wenige eigene: die wichtigsten zuerst, ohne die Orte, an denen schon ein Marker steht.
     Quelle: demo/orte.json (Name, Breite, Länge, Gewicht, rund 350 Orte), sonst die Orte aus demo/chat.json.
-    Die UI zeigt davon höchstens acht, und nur, was frei steht."""
+    Die UI zeigt davon höchstens acht, und nur, was frei steht. Die Datei wird einmal je Serverstart gelesen."""
     pts = [p for line in lines for p in line[::max(1, len(line) // 60)]]
     if not pts:
         return []
@@ -505,6 +506,8 @@ def ensure(events: list[dict]):
             c = CASES[e["id"]] = {"id": e["id"], "event": e, "status": "preparing", "plan": trips.plan(e, events, COMPANY), "flight_event": flight,
                                   "booking": None, "messages": [], "merge": None, "linked_to": None, "error": None,
                                   "approval": None, "seq": 0}
+            c["day"] = [{k: x.get(k) for k in ("title", "start", "end", "location")} for x in events
+                        if x is not e and x["start"][:10] == e["start"][:10]][:6]  # weitere Termine am selben Tag: Kontext für das Modell (_think_intro)
             if old:  # Termin verschoben: Vorschlag neu bauen, aber Chat und Antworten behalten
                 c["messages"], c["seq"] = old["messages"], old["seq"] + 1
                 for k in ("trip_info", "own_prefs", "note"):
@@ -552,6 +555,9 @@ def _build(c: dict):
         with LOCK:
             c["booking"] = b
             _finish(c)
+            if _mind_on():  # ein Modell ist da: es schaut einmal auf Termin und Vorschlag und schreibt die Eröffnung (_open, eigener Pool, Zeitlimit, Cache)
+                _minds.submit(_open, c)
+                return
             c["messages"].append(_intro(c))
             c["status"] = "open"
         _prefetch(b)
@@ -790,7 +796,8 @@ def _snap(b: dict) -> dict:
             "extras": ",".join(b.get("extras") or []), "price": b.get("price_total"), "note": b.get("note")}
 
 
-def _intro(c: dict) -> dict:
+def _intro(c: dict, said: dict | None = None) -> dict:
+    """Eröffnungsnachricht zum fertigen Vorschlag. said = {text, chips} kommt vom Modell (_think_intro), ohne said gilt die Vorlage."""
     b, e = c["booking"], c["event"]
     o = b["offer"]
     if not o:
@@ -819,6 +826,10 @@ def _intro(c: dict) -> dict:
              {"label": "Geht das günstiger?", "action": {"type": "show", "what": "savings"}},
              {"label": "Station wechseln", "action": {"type": "show", "what": "stations"}}]
     widgets = [_trip_widget(c)] + ([_mileage_widget(c)] if km_chip else [])  # Kilometer-Check von selbst, wenn die Strecke nicht reicht
+    if said:  # vom Modell geschrieben: der Text und die eine Frage kommen von dort, Widgets und Aktionen bleiben Code
+        m = _msg("agent", said["text"], widgets, (said["chips"] + ([km_chip] if km_chip else [])) if said.get("chips") else chips)
+        m["by"] = "model"
+        return m
     if qs:
         text += "\n\n" + qs[0]["text"]
         chips = qs[0]["chips"] + ([km_chip] if km_chip else [])
@@ -1373,6 +1384,7 @@ def _chain_offer(a: dict, z: dict):
                         f"Durchmieten kostet {eur(one['price_total'])} statt {eur(w['two'])}"
                         + (f" und du bist pünktlich." if late else ".") + " Soll ich?")
                 a["messages"].append(_msg("agent", text, [w], _chain_chips()))
+                _voice(a, a["messages"][-1], "zwei Fahrten hintereinander ab derselben Station lassen sich als eine Miete durchmieten")  # das Modell formuliert, die Zahlen bleiben die des Codes
                 a["alert"] = True
                 a["seq"] += 1
                 return
@@ -1764,8 +1776,10 @@ def tool_ev(c: dict, city: str = "") -> tuple[str, list]:
     return text, widgets
 
 
-def act(c: dict, action: dict) -> dict:
-    """Führt eine Aktion aus Chip oder Widget aus und antwortet als Agent."""
+def act(c: dict, action: dict, say: str | None = None) -> dict:
+    """Führt eine Aktion aus Chip oder Widget aus und antwortet als Agent.
+    say (Beschriftung des Chips): Der Chat will den Antworttext vom Modell. Die Aktion wirkt sofort und kommt sofort zurück,
+    den Text schreibt das Modell danach (_voice). Ohne say, ohne Modell und für reine Anzeigen (show) bleibt die Vorlage."""
     t = action.get("type")
     _begin(c, "Auswahl übernommen")
     try:
@@ -1777,7 +1791,11 @@ def act(c: dict, action: dict) -> dict:
                 text, widgets = _act(c, t, action)
             except (httpx.HTTPError, RuntimeError) as err:
                 text, widgets = _restore(c, saved, err), []
-            return _reply(c, before, text, widgets, c.pop("_chips", None))  # _chips: Aktion will eigene Antwortknöpfe (engine.py)
+                say = None  # eine Fehlermeldung formuliert niemand um
+            m = _reply(c, before, text, widgets, c.pop("_chips", None))  # _chips: Aktion will eigene Antwortknöpfe (engine.py)
+            if say is not None and t in VOICED:
+                _voice(c, m, "click", say)
+            return m
     finally:
         _end(c)
 
@@ -1941,9 +1959,13 @@ def _chat(c: dict, text: str) -> dict:
         c["messages"].append(_msg("user", text))
         before = _snap(c["booking"])
         c["alert"] = False
+        # Freitext gehört dem Modell, sobald eins da ist: es versteht auch "zwei Kollegen, ein Messestand, und abends noch nach Ulm" in einem Satz
+        # (trip_details, add_stop, answer_question, note_for_approver). Die Regex-Abkürzung _typed_answer greift nur noch ohne Modell.
         # eine Gewohnheit ("immer den Messekoffer dabei") ist mehr als die Antwort auf die offene Frage: der Agent merkt sie sich
-        typed = None if _habit(text) else _typed_answer(c, text)
-        typed = typed or _said_returned(c, text)  # "Auto ist zurück" bei einer reservierten Fahrt: der Beleg liegt sofort bereit
+        model_on = (bool(_claude) and time.time() > _pause["claude_until"]) or bool(LLM_KEY and not MOCK_LLM)
+        typed = None if model_on or _habit(text) else _typed_answer(c, text)
+        # Sofort-Fall, der Code bleibt: "Auto ist zurück" bei einer reservierten Fahrt ist ein Zustandswechsel mit Beleg, kein Gespräch
+        typed = typed or _said_returned(c, text)
         if typed:
             return _reply(c, before, typed[0], typed[1])
     out = None
@@ -1965,7 +1987,10 @@ def _chat(c: dict, text: str) -> dict:
     if out is None:
         saved = _save(c)
         try:
-            out = _agent_rules(c, text)
+            if model_on and not _habit(text):  # das Modell ist gerade ausgefallen: jetzt darf die Regex-Abkürzung doch antworten
+                with LOCK:
+                    out = _typed_answer(c, text)
+            out = out or _agent_rules(c, text)
         except (httpx.HTTPError, RuntimeError) as err:
             out = (_restore(c, saved, err), [])
     with LOCK:
@@ -2199,6 +2224,8 @@ def _system(c: dict) -> str:
         "Bei ungenauen Zeiten nimm die naheliegendste zulässige Zeit innerhalb der Öffnungszeiten ('Freitagabend' heißt 30 Minuten vor Schließung am Freitag) und nenne sie. "
         "Jede Änderung lässt sich mit einem Satz zurücknehmen, also handle lieber, als zu fragen. "
         "Wenn du doch eine Rückfrage stellst, setze mit quick_replies zwei bis drei kurze Antwortvorschläge. "
+        "Stellst du eine der Fragen aus 'Offene Fragen' unten, nimm stattdessen ask_open_question. "
+        "Sagt sie etwas über Mitfahrende, Gepäck, Material oder das Projekt dieser Fahrt, halte es mit trip_details fest, auch wenn es nur nebenbei fällt. "
         "Wenn sie etwas sehen oder vergleichen will, zeige ein Widget (find_cars, ev_route, show), statt Daten in den Text zu schreiben. "
         "Nennt sie ein weiteres Ziel auf derselben Fahrt, trag es mit add_stop ein. Bei Extras nutze suggest_extras und begründe höchstens drei aus dem Termin, statt die ganze Liste aufzuzählen. "
         "Priority Service betrifft nur die Abholung (Schlüssel ohne Warteschlange). Fragt sie, ob es günstiger geht, rechne mit find_savings echte Varianten durch, statt zu schätzen. "
@@ -2216,7 +2243,8 @@ def _system(c: dict) -> str:
         "Deutsch, per Du, ein bis drei kurze Sätze, freundlich und direkt. Wichtige Namen und Preise darfst du mit **doppelten Sternen** hervorheben. "
         "Keine Listen, keine Überschriften, keine Gedankenstriche, keine Pfeilzeichen, keine Emojis. "
         "Wiederhole nicht, was ein Widget schon zeigt, sondern sag in einem Satz, was daraus folgt. "
-        "Schreib erst, wenn deine Tool-Aufrufe durch sind: davor kein Text, danach immer selbst ein abschließender Satz. Sprich nie von Widgets, Tools oder Systemen, sag einfach 'hier' oder 'unten'. "
+        "Schreib erst, wenn deine Tool-Aufrufe durch sind: davor kein Text, danach immer selbst ein abschließender Satz. "
+        "Nur quick_replies und ask_open_question rufst du im selben Zug wie deinen Text auf. Sprich nie von Widgets, Tools oder Systemen, sag einfach 'hier' oder 'unten'. "
         "Wenn du Autos zeigst, empfiehl genau eins davon mit Grund, statt nur aufzuzählen. "
         "Nenne nur Autos und Preise, die wörtlich im Ergebnis von find_cars aus diesem Zug stehen, nie welche aus dem Gedächtnis oder aus früheren Zügen. "
         "Korrigiere oder entschuldige dich nicht für frühere Antworten, sag einfach, was jetzt gilt. "
@@ -2263,8 +2291,8 @@ def _system(c: dict) -> str:
 def _history(c: dict, text: str) -> list[dict]:
     msgs = []
     for m in c["messages"][-13:-1]:
-        if m["text"]:
-            msgs.append({"role": "assistant" if m["role"] == "agent" else "user", "content": m["text"]})
+        if m["text"] or m.get("draft"):  # draft: der Text dieser Nachricht wird gerade noch vom Modell geschrieben (_voice), solange zählt die Vorlage
+            msgs.append({"role": "assistant" if m["role"] == "agent" else "user", "content": m["text"] or m["draft"]})
     if not msgs or msgs[0]["role"] != "user":
         msgs.insert(0, {"role": "user", "content": f"(Neuer Kalendertermin erkannt: {c['event']['title']})"})
     msgs.append({"role": "user", "content": text})
@@ -2338,7 +2366,7 @@ def _agent_claude(c: dict, text: str) -> tuple:
                     results.append({"type": "tool_result", "tool_use_id": blk.id, "content": res or "ok"})
                 except Exception as err:  # auch falsche Argumenttypen vom Modell
                     results.append({"type": "tool_result", "tool_use_id": blk.id, "is_error": True, "content": _restore(c, saved, err)})
-        if said and all(blk.name == "quick_replies" for blk in r.content if blk.type == "tool_use"):
+        if said and all(blk.name in UI_TOOLS for blk in r.content if blk.type == "tool_use"):
             return spoken, widgets  # die Antwort steht schon, dazu kamen nur Antwortknöpfe: keine weitere Modellrunde (spart rund eine Sekunde)
         msgs.append({"role": "user", "content": results})
         results_seen = True
@@ -2776,6 +2804,7 @@ def flight_cancelled() -> dict | None:
         chips = [{"label": "Umplanung übernehmen", "action": {"type": "apply_replan"}},
                  {"label": "Beim alten Plan bleiben", "action": {"type": "answer", "key": "replan", "value": "no"}}]
         c["messages"].append(_msg("agent", text, [widget], chips))
+        _voice(c, c["messages"][-1], "der Flug zu diesem Termin fällt aus, du hast die Anfahrt mit dem Mietwagen schon umgeplant")  # das Modell formuliert, die Fakten bleiben die des Codes
         c["alert"] = True
         c["seq"] += 1
     return c
@@ -3043,7 +3072,8 @@ def adhoc_chat(c: dict, text: str) -> dict:
             end = start + timedelta(hours=2)
         dest = d["dest"].title()
         e = {"id": c["id"], "title": d.get("purpose") or f"Fahrt nach {dest}", "start": start.isoformat(), "end": end.isoformat(),
-             "all_day": False, "location": dest, "online": False, "attendees": 0, "link": None}
+             "all_day": False, "location": dest, "online": False, "attendees": 0, "link": None,
+             "description": " ".join(m["text"] for m in c["messages"] if m["role"] == "user")[:600]}  # ihre eigenen Worte: Kontext für das Modell beim Vorschlag
         c["event"] = e
         plan = trips.plan(e, [e], COMPANY)
         if d.get("pickup"):
@@ -3087,6 +3117,7 @@ def detail(c: dict) -> dict:
 
 def recheck(what: str):
     """Nach geänderten Firmenregeln: Angebote neu prüfen und offene Fahrten im Chat informieren."""
+    told = 0
     with LOCK:
         for _, lst in list(_offers.values()):
             for o in lst:
@@ -3106,6 +3137,9 @@ def recheck(what: str):
                            else f"Dein Vorschlag **{o['title']}** passt nicht mehr: {b['check']['reason']}."))
                 chips = [] if b["check"]["compliant"] else [{"label": "Autos im Budget zeigen", "action": {"type": "show", "what": "offers"}}]
                 c["messages"].append(_msg("agent", text, chips=chips))
+                told += 1
+                if told <= 3:  # das Modell formuliert die Meldung, bei vielen betroffenen Fahrten nur die ersten drei (Kosten)
+                    _voice(c, c["messages"][-1], f"{EMP['approver']} hat gerade die Firmenregeln geändert, das betrifft den Vorschlag dieser Fahrt")
             c["seq"] += 1
 
 
@@ -4075,3 +4109,373 @@ def demand(today, days: int = 28, ids=None) -> dict:
         "hotspots": [{"station": k[0], "day": k[1], **count(part)} for k, part in peaks if len(part) > 1],
         "trips": rows,
     }
+
+
+# ---------- LLM-first: das Modell denkt beim Vorschlag mit und schreibt, was Orca von sich aus sagt ----------
+# Drei Wege neben dem Chat, jeder mit Zeitlimit und der Code-Vorlage als Rückfall (ohne Schlüssel und mit MOCK_LLM=1 läuft nichts davon):
+# 1. Eröffnung (_think_intro): Nach _build schaut das Modell einmal auf Termin, Vorlieben, Regeln und Vorschlag, darf ihn mit
+#    den Tools anpassen und schreibt die erste Nachricht. Das Ergebnis liegt in .llm_cache.json: ein Neustart kostet keinen Aufruf.
+# 2. Antworten auf Klicks und proaktive Meldungen (_voice): Der Code führt aus und liefert sofort, das Modell formuliert den Text
+#    danach (Streaming über activity().voices). Die Fakten kommen aus der Vorlage des Codes, _grounded prüft Beträge und Uhrzeiten.
+# 3. Zwei Tools für Freitext: trip_details (Mitfahrende, Gepäck, Projekt) und ask_open_question (Antwortknöpfe des Codes).
+# Ob eine Buchung zu den Firmenregeln passt, entscheidet weiter nur trips.check.
+
+import hashlib  # noqa: E402
+
+_minds = ThreadPoolExecutor(max_workers=8)  # Modellaufrufe im Hintergrund, parallel über die Fahrten
+MIND_VERSION = "3"  # hochzählen, wenn sich die Aufgaben unten ändern: alte Cache-Einträge gelten dann nicht mehr
+INTRO_LIMIT = float(os.environ.get("ORCA_INTRO_LIMIT", "12"))  # Sekunden je Vorschlag, danach gilt die Vorlage
+VOICE_LIMIT = float(os.environ.get("ORCA_VOICE_LIMIT", "6"))   # Sekunden je Antworttext, danach gilt die Vorlage
+LLM_CACHE = Path(__file__).with_name(".llm_cache.json")
+_cache_lock = threading.Lock()
+_cache_mem: dict = {}
+_cache_read = False
+STATS = {"eroeffnung_modell": 0, "eroeffnung_cache": 0, "eroeffnung_vorlage": 0, "text_modell": 0, "text_vorlage": 0}  # Zähler seit dem Start, für GET /api/llm
+UI_TOOLS = ("quick_replies", "ask_open_question")  # setzen nur Antwortknöpfe, das Modell erfährt daraus nichts Neues
+INTRO_TOOLS = ("find_cars", "select_car", "change_trip", "set_mileage", *UI_TOOLS)
+VOICED = {"select_offer", "set_times", "set_station", "set_return", "set_protection", "set_mileage", "set_extra", "answer", "apply_replan"}
+
+
+def _mind_on() -> bool:
+    return bool(_claude) and time.time() > _pause["claude_until"]
+
+
+def _mind_failed(err: Exception):
+    """Schlüssel abgelehnt oder Limit erreicht: dieselbe Pause wie im Chat, damit nicht jeder Hintergrundlauf erneut anklopft."""
+    code = getattr(err, "status_code", 0)
+    limit = "usage limits" in str(err)
+    if code in (401, 403, 429) or limit:
+        _pause["claude_until"] = time.time() + (600 if code in (401, 403) or limit else 30)
+
+
+def _cache_get(key: str) -> dict | None:
+    global _cache_read
+    with _cache_lock:
+        if not _cache_read:
+            _cache_read = True
+            try:
+                _cache_mem.update(json.loads(LLM_CACHE.read_text()))
+            except (OSError, ValueError):
+                pass
+        return _cache_mem.get(key)
+
+
+def _cache_put(key: str, value: dict):
+    _cache_get(key)  # Datei einmal lesen, bevor sie überschrieben wird
+    with _cache_lock:
+        _cache_mem[key] = {**value, "at": time.time()}
+        for old in sorted(_cache_mem, key=lambda k: _cache_mem[k].get("at", 0))[:-400]:
+            _cache_mem.pop(old)
+        try:  # erst daneben schreiben, dann tauschen: ein Neustart mitten im Schreiben hinterlässt keine halbe Datei
+            tmp = LLM_CACHE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(_cache_mem, ensure_ascii=False))
+            tmp.replace(LLM_CACHE)
+        except OSError:
+            pass
+
+
+def _figures(s: str) -> set[float]:
+    """Alle Zahlen eines Textes, deutsch (1.234,50) und wie Python sie schreibt (142.5)."""
+    out = set()
+    for raw in re.findall(r"\d[\d.]*(?:,\d+)?", s):
+        for form in (raw.replace(".", "").replace(",", "."), raw.rstrip(".") if "," not in raw else ""):
+            try:
+                out.add(float(form))
+            except ValueError:
+                pass
+    return out
+
+
+def _clocks(s: str) -> set[str]:
+    return {f"{int(h):02d}:{m}" for h, m in re.findall(r"(?<![\d:])(\d{1,2}):(\d{2})(?![\d:])", s)}
+
+
+def _grounded(text: str, facts: str) -> bool:
+    """Das Modell erfindet nichts: jeder Eurobetrag und jede Uhrzeit in seinem Text muss in den Fakten des Codes stehen
+    (Stand der Buchung, Vorlage, Tool-Ergebnisse). Glatte Beträge dürfen gerundet sein. Sonst gilt die Vorlage."""
+    have = _figures(facts)
+    for raw in re.findall(r"(\d[\d.]*(?:,\d+)?)\s*(?:€|Euro\b|EUR\b)", text):
+        if not any(abs(v - f) < 0.006 or (v.is_integer() and abs(v - f) <= 0.5) for v in _figures(raw) for f in have):
+            return False
+    # Wochentage rechnet das Modell nicht selbst aus: genannt werden dürfen nur die Tage, die als Datum in den Fakten stehen
+    days = {d.weekday() for d in (_safe(lambda x=x: datetime.fromisoformat(x)) for x in re.findall(r"\d{4}-\d{2}-\d{2}", facts)) if d}
+    days |= {i for i, ab in enumerate(DAYS) if re.search(rf"\b{ab}, \d", facts)}  # so schreibt _day den Wochentag in die Vorlagen
+    said = {i for i, w in enumerate(WEEKDAYS) if re.search(rf"\b{w}s?\b", text.lower())}
+    return _clocks(text) <= _clocks(facts) and said <= days
+
+
+def _tidy(text: str) -> str:
+    """Hausregeln für Modelltext: keine langen Gedankenstriche, keine Pfeile."""
+    text = re.sub(r"\s*[—–]\s*", ", ", text or "")
+    return re.sub(r"[ \t]{2,}", " ", re.sub(r"\s*(?:→|->|=>)\s*", " ", text)).strip()
+
+
+def _state(c: dict) -> str:
+    return _system(c).split("\n\nFirmenregeln:", 1)[1]
+
+
+def _mind(c: dict, msgs: list, allowed: tuple = (), rounds: int = 3, limit: float = 10.0, live=None) -> tuple[str, list, str]:
+    """Begrenzter Modelllauf neben dem Chat: derselbe Systemblock und dieselbe Tool-Liste wie im Chat (ein gemeinsamer Prompt-Cache),
+    ausgeführt werden aber nur die Tools aus allowed. live(text) bekommt den wachsenden Text. Liefert (Text, Tool-Aufrufe, Tool-Ergebnisse).
+    Wirft bei Zeitlimit, Fehler oder Ablehnung: der Aufrufer nimmt dann die Vorlage des Codes."""
+    tools = [{"name": t["name"], "description": t["description"], "input_schema": t["parameters"]} for t in TOOLS]
+    t0, ops, seen, text, nudged = time.time(), [], [], "", False
+    for _ in range(rounds + 1):
+        left = limit - (time.time() - t0)
+        if left < 1.5:
+            break
+        rules_part, state_part = _system(c).split("\n\nFirmenregeln:", 1)
+        args = dict(model=CLAUDE_MODEL, max_tokens=3000, tools=tools, messages=msgs, output_config={"effort": CLAUDE_EFFORT},
+                    system=[{"type": "text", "text": rules_part, "cache_control": {"type": "ephemeral"}},
+                            {"type": "text", "text": "Firmenregeln:" + state_part}])
+        if not allowed:
+            args["tool_choice"] = {"type": "none"}  # nur formulieren: ändert den Cache von Tools und Systemblock nicht
+        part = ""
+        with _claude.with_options(timeout=left, max_retries=0).messages.stream(**args) as stream:
+            for ev in stream:
+                if time.time() - t0 > limit:
+                    raise TimeoutError("Zeitlimit für das Modell überschritten")
+                if ev.type == "text":
+                    part += ev.text
+                    if live:
+                        live(_join(text, part))
+            r = stream.get_final_message()
+        if r.stop_reason == "refusal":
+            raise RuntimeError("Modell hat abgelehnt")
+        said = "".join(blk.text for blk in r.content if blk.type == "text").strip()
+        text = _join(text, said)
+        calls = [blk for blk in r.content if blk.type == "tool_use"]
+        if r.stop_reason != "tool_use" or not calls:
+            if text or nudged or not ops:
+                return text, ops, " ".join(seen)
+            nudged = True  # Tools gelaufen, aber kein Satz dazu: einmal nachfassen, wie im Chat
+            msgs = msgs + [{"role": "assistant", "content": r.content or "(fertig)"}, {"role": "user", "content": "(Schreib jetzt deine Nachricht an die Reisende.)"}]
+            continue
+        results = []
+        for blk in calls:
+            a = blk.input if isinstance(blk.input, dict) else {}
+            if blk.name not in allowed:
+                results.append({"type": "tool_result", "tool_use_id": blk.id, "is_error": True, "content": "Dieses Tool steht hier nicht zur Verfügung."})
+                continue
+            with LOCK:
+                saved = _save(c)
+                try:
+                    res, _ = _run_tool(c, blk.name, a)
+                    ops.append([blk.name, a])
+                    seen.append(res or "")
+                    results.append({"type": "tool_result", "tool_use_id": blk.id, "content": res or "ok"})
+                except Exception as err:  # auch falsche Argumenttypen vom Modell
+                    results.append({"type": "tool_result", "tool_use_id": blk.id, "is_error": True, "content": _restore(c, saved, err)})
+        if said and all(blk.name in UI_TOOLS for blk in calls):
+            return text, ops, " ".join(seen)  # Text steht, dazu kamen nur Antwortknöpfe: keine weitere Runde
+        msgs = msgs + [{"role": "assistant", "content": r.content}, {"role": "user", "content": results}]
+    raise TimeoutError("Zeitlimit für das Modell überschritten")
+
+
+# ----- 1. Eröffnung: das Modell schaut auf Termin und Vorschlag -----
+
+def _event_brief(c: dict) -> str:
+    e = c["event"]
+    last = (_dt(e["end"][:10] + "T00:00") - timedelta(days=1)) if e.get("all_day") else None  # ganztägig: das Ende im Kalender ist der Tag danach
+    when = (f"ganztägig, {_day(_dt(e['start'][:10] + 'T00:00'))}" + (f" bis einschließlich {_day(last)}" if last and f"{last:%Y-%m-%d}" > e["start"][:10] else "")
+            if e.get("all_day") else f"{_when(e['start'])} bis {_dt(e['end']):%H:%M}")
+    lines = [f"Titel: {e['title']}", f"Zeit: {when}", f"Ort: {e.get('location') or 'unbekannt'}",
+             f"Teilnehmer laut Kalender: {e.get('attendees') or 'keine Angabe'} (das sind Eingeladene, nicht automatisch Mitfahrende)"]
+    if e.get("description"):
+        lines.append(f"Beschreibung: {' '.join(str(e['description']).split())[:600]}")
+    day = [f"{x['title']} ({'ganztägig' if len(x['start']) <= 10 else x['start'][11:16]}{', ' + x['location'] if x.get('location') else ''})" for x in c.get("day") or []]
+    lines.append("Weitere Termine am selben Tag: " + ("; ".join(day) if day else "keine"))
+    return "\n".join(lines)
+
+
+def _mark(b: dict) -> list:
+    return [(b.get("offer") or {}).get("title"), b["pickup"], b["return"], round(b.get("price_total") or 0, 2)]
+
+
+def _think_intro(c: dict) -> dict | None:
+    """Das Modell schaut einmal auf Termin, Vorlieben, Firmenregeln und den fertigen Vorschlag, darf ihn mit den Tools aus INTRO_TOOLS anpassen
+    und schreibt die Eröffnungsnachricht. Liefert {text, chips} für _intro oder None, dann gilt die Vorlage.
+    Der Code behält das letzte Wort: Beträge und Uhrzeiten müssen in den Fakten stehen (_grounded), und ein Vorschlag, der
+    vorher zu den Firmenregeln gepasst hat, darf danach nicht dagegen verstoßen. Sonst wird alles zurückgestellt."""
+    b = c["booking"]
+    if not _mind_on() or not b.get("offer"):
+        return None
+    with LOCK:
+        draft, state, saved, was_ok = _intro(c)["text"], _state(c), _save(c), b["check"]["compliant"]
+        c.pop("_chips", None)
+    user = ("(Neuer Kalendertermin erkannt. Der Code hat dazu den Vorschlag gebaut, der unten im Stand steht. Schau einmal auf Termin und Vorschlag "
+            "und schreib die Eröffnungsnachricht an die Reisende.)\n"
+            f"{_event_brief(c)}\n"
+            f"Entwurf des Codes, alle Zahlen darin stimmen: {draft}\n\n"
+            "Erstens: Passt der Vorschlag zu genau diesem Termin? Verlangt der Termin erkennbar mehr (Messestand oder Material, mehrere Mitfahrende, "
+            "sehr lange Strecke), darfst du ihn anpassen: find_cars mit budget_only=true und select=true für ein anderes Auto (bei Material group STATION_WAGON), "
+            "set_mileage für die Kilometer, change_trip für die Zeiten. Nur innerhalb der Firmenregeln und der gemerkten Vorlieben und nur mit einem Grund, "
+            "der im Termin steht. Im Zweifel änderst du nichts und fragst lieber.\n"
+            "Zweitens die Nachricht, höchstens 30 Wörter, im knappen Ton des Entwurfs: Auto und Gesamtpreis, dann der eine Punkt, den sie zu genau "
+            "diesem Termin wissen muss (dein Grund für eine Anpassung, sonst das Wichtigste aus dem Entwurf), dann höchstens eine Frage. Nimm die Frage, "
+            "deren Antwort die Buchung am stärksten ändert. Steht sie unter 'Offene Fragen', stell sie in deinen Worten und ruf im selben Zug "
+            "ask_open_question mit ihrem key auf. Ist es eine eigene Frage, setz im selben Zug quick_replies. Ist nichts offen, stell keine Frage.\n"
+            "Nichts erfinden: Beträge, Uhrzeiten und Kilometer nur aus dem Stand, dem Entwurf oder Tool-Ergebnissen. Probleme mit Zeiten und Öffnungszeiten "
+            "erkennt der Code: nenne nur, was im Entwurf oder unter 'Offene Fragen' steht, und rechne keine Wochentage oder Uhrzeiten selbst aus. "
+            "Zähl keine Kennzahlen auf (Sitze, Fahrzeit, Kilometer), außer genau eine davon ist der Grund oder das Problem. "
+            "Kein Füllsatz wie 'das passt zu deinem Termin', keine Begrüßung, kein Hinweis auf den Buchen-Knopf.")
+    # Schlüssel aus allem, was das Modell sieht (Termin, Vorschlag, Regeln, Vorlieben, Aufgabe): gleiche Eingaben nach einem Neustart kosten keinen
+    # neuen Aufruf. Die Liste der buchbaren Extras bleibt draußen: SIXT Stage liefert sie bei jedem Entwurf in anderer Auswahl und Reihenfolge.
+    seen_by_model = re.sub(r"\nExtras: \[.*?\]\.\n", "\n", _system(c), flags=re.S)
+    key = hashlib.sha256(json.dumps([MIND_VERSION, CLAUDE_MODEL, CLAUDE_EFFORT, seen_by_model, user], ensure_ascii=False).encode()).hexdigest()[:32]
+
+    def undo():
+        with LOCK:
+            c["booking"].update(saved)
+            c.pop("_chips", None)
+            _finish(c)
+
+    hit = _cache_get(key)
+    if hit and not hit.get("text"):  # beim letzten Mal hat der Code den Modelltext verworfen: gleiche Eingaben, gleiche Vorlage, kein neuer Aufruf
+        STATS["eroeffnung_cache"] += 1
+        return None
+    if hit:  # schon einmal gedacht (z. B. vor dem Neustart): dieselben Tool-Aufrufe noch einmal ausführen, kein Modellaufruf
+        try:
+            with LOCK:
+                for name, a in hit.get("ops") or []:
+                    _run_tool(c, name, a)
+                if _mark(b) == hit.get("after") and (b["check"]["compliant"] or not was_ok):
+                    STATS["eroeffnung_cache"] += 1
+                    return {"text": hit["text"], "chips": c.pop("_chips", None), "cached": True}
+        except Exception:
+            pass
+        undo()  # SIXT liefert inzwischen etwas anderes: neu denken
+    try:
+        text, ops, seen = _mind(c, [{"role": "user", "content": user}], INTRO_TOOLS, rounds=3, limit=INTRO_LIMIT)
+        text = _tidy(text)
+        with LOCK:
+            facts = " ".join([state, draft, seen, _state(c), _intro(c)["text"]])
+            why = ("kein Text" if not text else "zu lang" if len(text) > 700 else "Betrag, Uhrzeit oder Wochentag nicht belegt" if not _grounded(text, facts)
+                   else "kein Angebot mehr" if not b.get("offer") else "verstößt gegen die Firmenregeln" if was_ok and not b["check"]["compliant"] else "")
+        if why:
+            _cache_put(key, {"text": "", "why": why})  # verworfen ist auch ein Ergebnis: der Neustart fragt nicht noch einmal
+    except Exception as err:  # Zeitlimit, Netz, Limit: nicht merken, beim nächsten Mal neu versuchen
+        _mind_failed(err)
+        why = type(err).__name__
+    if why:
+        print(f"[orca] Eröffnung {c['id']}: Vorlage statt Modell ({why})")  # nur der Grund, nie Inhalte oder Schlüssel
+        STATS["eroeffnung_vorlage"] += 1
+        undo()
+        return None
+    STATS["eroeffnung_modell"] += 1
+    _cache_put(key, {"text": text, "ops": ops, "after": _mark(b)})
+    return {"text": text, "chips": c.pop("_chips", None)}
+
+
+def _open(c: dict):
+    """Zweiter Teil von _build, wenn ein Modell da ist: erst denkt das Modell mit, dann steht die Fahrt offen. Läuft im Pool _minds,
+    damit die Vorschläge der anderen Fahrten währenddessen weitergebaut werden."""
+    try:
+        said = _safe(lambda: _think_intro(c))
+        with LOCK:
+            try:
+                m = _intro(c, said)
+            except Exception:
+                m = _intro(c)
+            c["messages"].append(m)
+            c["status"] = "open"
+        _prefetch(c["booking"])
+    except Exception as err:
+        with LOCK:
+            c["status"], c["error"] = "error", str(err)[:200]
+
+
+# ----- 2. Antworten auf Klicks und proaktive Meldungen: der Code liefert sofort, das Modell formuliert danach -----
+
+def _voice(c: dict, m: dict, why: str, label: str = ""):
+    """Lässt das Modell den Text einer Nachricht schreiben, die der Code schon mit Widgets, Chips und Vorlagentext angehängt hat.
+    Die Nachricht geht sofort raus (text leer, draft = Vorlage, writing = true), der Text wächst danach in activity().voices[id].
+    Am Ende steht in text der Modelltext oder, bei Zeitlimit, Fehler oder erfundenen Zahlen, die Vorlage."""
+    if not _mind_on() or not (m.get("text") or "").strip():
+        return
+    m["draft"], m["text"], m["writing"] = m["text"], "", True
+    c.setdefault("voices", {})[m["id"]] = ""
+    _minds.submit(_voice_run, c, m, why, label)
+
+
+def _voice_run(c: dict, m: dict, why: str, label: str):
+    draft, text = m["draft"], ""
+    try:
+        with LOCK:
+            state = _state(c)
+            upto = next((i for i, x in enumerate(c["messages"]) if x is m), len(c["messages"]))
+            msgs = [{"role": "assistant" if x["role"] == "agent" else "user", "content": x["text"] or x.get("draft") or ""}
+                    for x in c["messages"][max(0, upto - 8):upto] if x["text"] or x.get("draft")]
+        if not msgs or msgs[0]["role"] != "user":
+            msgs.insert(0, {"role": "user", "content": f"(Neuer Kalendertermin erkannt: {c['event']['title']})"})
+        if why == "click":
+            task = (f"(Sie hat gerade „{label}“ angetippt. Der Code hat das schon ausgeführt, die Buchung rechts zeigt es. Ergebnis laut Code: «{draft}»\n"
+                    "Schreib jetzt deine Antwort an sie, höchstens zwei kurze Sätze: was sich dadurch geändert hat und was daraus für genau diese Fahrt folgt. "
+                    "Steht im Ergebnis am Ende eine Frage, bleibt genau diese Frage dein letzter Satz, in deinen Worten. "
+                    "Beträge und Uhrzeiten nur aus dem Ergebnis oder dem Stand, nichts dazuerfinden, kein Tool.)")
+        else:
+            task = (f"(Du meldest dich von selbst, sie hat nichts gefragt. Anlass: {why}. Meldung des Codes mit allen Fakten: «{draft}»\n"
+                    "Schreib diese Meldung in deinen Worten, höchstens drei kurze Sätze: zuerst, was passiert ist, dann, was du schon getan hast oder vorschlägst. "
+                    "Steht in der Meldung eine Frage, bleibt sie dein letzter Satz. Beträge, Uhrzeiten und Namen nur aus der Meldung, nichts dazuerfinden, kein Tool.)")
+        msgs.append({"role": "user", "content": task})
+        said, _, _ = _mind(c, msgs, (), rounds=1, limit=VOICE_LIMIT, live=lambda t: c["voices"].__setitem__(m["id"], t) if m["id"] in c.get("voices", {}) else None)
+        said = _tidy(said)
+        if said and len(said) <= max(420, 2 * len(draft)) and _grounded(said, draft + " " + state) and ("?" in said or "?" not in draft):
+            text = said
+    except Exception as err:
+        _mind_failed(err)
+    finally:
+        with LOCK:
+            m["text"] = text or draft
+            STATS["text_modell" if text else "text_vorlage"] += 1
+            if text:
+                m["by"] = "model"
+            m.pop("writing", None)
+            m.pop("draft", None)
+            (c.get("voices") or {}).pop(m["id"], None)
+            c["seq"] += 1
+
+
+# ----- 3. Tools für Freitext -----
+
+def tool_trip_details(c: dict, a: dict) -> tuple[str, list]:
+    """Mitfahrende, Gepäck und Projekt aus einem frei formulierten Satz. Die Größe des Autos richtet der Code danach (_trip_answer)."""
+    info, out = c.setdefault("trip_info", {}), []
+    if a.get("people") is not None or a.get("luggage") is not None:
+        try:
+            n = min(9, max(1, int(a["people"]))) if a.get("people") is not None else int(info.get("passengers") or 1)
+        except (TypeError, ValueError):
+            n = 1
+        bags = bool(a["luggage"]) if a.get("luggage") is not None else bool(info.get("bags"))
+        out.append(_trip_answer(c, "passengers", "bags" if bags and n < 4 else str(min(n, 4)))[0])
+        info["passengers"], info["bags"] = n, bags or n >= 4  # die genaue Zahl bleibt stehen (Schalter-Check, Gegenvorschlag)
+    if isinstance(a.get("project"), str):
+        out.append(_trip_answer(c, "project", a["project"])[0])
+    return " ".join(out) or "Nichts festgehalten.", []
+
+
+def tool_ask(c: dict, a: dict) -> tuple[str, list]:
+    q = next((x for x in c.get("questions") or [] if x["key"] == a.get("key")), None)
+    if not q:
+        return "Diese Frage ist nicht offen.", []
+    c["_chips"], c["asked"] = q["chips"], q["key"]
+    return "Die Antwortknöpfe zu dieser Frage hängen an deiner Nachricht. Stell die Frage in einem Satz.", []
+
+
+TOOLS.append(
+    {"name": "trip_details", "description": "Festhalten, was die Reisende über genau diese Fahrt sagt: wie viele Personen insgesamt fahren (sie selbst mitgezählt, "
+     "'Thomas kommt mit' heißt people=2, 'zwei Kollegen' heißt people=3), ob viel Gepäck oder Material dabei ist (Messestand, Musterkoffer, Werkzeug) "
+     "und auf welches Projekt oder welchen Kunden die Fahrt läuft. Der Code prüft danach, ob das Auto reicht, und wechselt sonst auf ein passendes "
+     "innerhalb der Firmenregeln: übernimm aus dem Ergebnis, was sich geändert hat. Nutze es sofort, wenn sie so etwas erwähnt, auch mitten in einem "
+     "längeren Satz. Setz nur die Felder, zu denen sie etwas gesagt hat.",
+     "parameters": {"type": "object", "properties": {
+         "people": {"type": "integer", "description": "Personen im Auto insgesamt, die Reisende mitgezählt"},
+         "luggage": {"type": "boolean", "description": "true bei viel Gepäck oder Material"},
+         "project": {"type": "string", "description": "Projekt oder Kunde, leer für 'nur Kostenstelle'"}}}})
+TOOLS.append(
+    {"name": "ask_open_question", "description": "Du stellst in deiner Nachricht eine der Fragen aus 'Offene Fragen' in deinen eigenen Worten: "
+     "damit hängt der Code die passenden Antwortknöpfe an (sie wirken sofort, ohne Umweg). Im selben Zug wie dein Text aufrufen, statt quick_replies.",
+     "parameters": {"type": "object", "properties": {"key": {"type": "string", "description": "key der Frage aus 'Offene Fragen'"}}, "required": ["key"]}})
+MORE_TOOLS["trip_details"] = tool_trip_details
+MORE_TOOLS["ask_open_question"] = tool_ask
+STEP_LABELS["trip_details"] = "Mitfahrende und Gepäck übernehmen"
