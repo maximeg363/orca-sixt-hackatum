@@ -219,7 +219,7 @@ def mock_events() -> list[dict]:
 def fetch_events(request: Request) -> tuple[str, list[dict]]:
     """(source, events) der nächsten 12 Wochen. Wirft 401, wenn kein Kalender verbunden ist."""
     if MOCK_CALENDAR:
-        evs = mock_events()
+        evs = trips.annotate(mock_events())
         CALENDAR.observe(evs, lambda e: trips.classify(e, COMPANY))
         return "demo", evs
     sid = session_id(request)
@@ -242,6 +242,7 @@ def fetch_events(request: Request) -> tuple[str, list[dict]]:
         raise HTTPException(401, "Verbindung abgelaufen")
     r.raise_for_status()
     evs = [simplify(e) for e in r.json().get("items", []) if e.get("status") != "cancelled"]
+    trips.annotate(evs)  # Ort aus dem Titel ("Dienstreise Paris"), Termine innerhalb einer Dienstreise gehören zu ihr
     CALENDAR.observe(evs, lambda e: trips.classify(e, COMPANY))  # Änderungen seit dem letzten Abruf werden Signale
     return "google", evs
 
