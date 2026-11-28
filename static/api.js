@@ -90,6 +90,13 @@ export const loadActivity = (id) => json(`/api/cases/${encodeURIComponent(id)}/a
 // Demo-Auslöser: Flug fällt aus. Der Agent plant die betroffene Fahrt um und meldet sich von selbst (summary.alert = true).
 export const demoFlightCancelled = () => post('/api/demo/flight-cancelled');
 
+// ---------- Wie immer: gemerkte Gewohnheiten der Reisenden ----------
+// { preferences: [{ id, text, kind: automatic|min_bags|min_seats|no_evening_pickup|note, value, why, from, at }] }.
+// Dieselbe Liste kommt mit loadCases und mit jedem Case (preferences), damit die Schiene sie ohne eigene Abfrage aktuell hält.
+export const loadPreferences = () => json('/api/preferences');
+// Vergisst eine Vorliebe für alle Fahrten. Offene Fahrten, die sie angepasst hat, gehen auf ihren Vorschlag davor zurück. Antwort wie loadPreferences.
+export const deletePreference = (id) => json(`/api/preferences/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
 // ---------- Firmenregeln (Chef) ----------
 // Antwort jeweils: { company, approver, people: [{id, name, role, count}], rules: [{id, scope, kind, value, text, source}],
 //   effective: {personId: [Zeile]}, groups, parser: 'llm' | 'regeln' }, nach dem Hinzufügen zusätzlich added und how.

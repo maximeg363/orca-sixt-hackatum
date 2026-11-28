@@ -51,6 +51,9 @@ const state = {
 // Bei reduzierter Bewegung entfällt jeder Ortswechsel und der Endzustand steht sofort, Zählwerk und Ansichtswechsel blenden kurz über.
 const fx = {
   spring: 'cubic-bezier(.2, .9, .25, 1)', // wie --spring in styles.css
+  // Weite Wege (über 80 px): kritisch gedämpfte Feder aus dem Stand, ohne Überschwingen. Fährt weich an, statt loszuspringen.
+  travel: CSS.supports('animation-timing-function', 'linear(0, 1)') ? 'linear(0, .108, .306, .498, .653, .768, .849, .903, .94, .963, .978, .988, .994, .998, 1)' : 'cubic-bezier(.3, .6, .2, 1)',
+  ease: (dist) => (dist > 80 ? { duration: 520, easing: fx.travel } : { duration: 380, easing: fx.spring }),
   still: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
   rolling: new WeakMap(),
 
@@ -146,22 +149,22 @@ const fx = {
   },
   glide(root, sel, was, ghost = '') {
     if (fx.still() || !was?.size) return;
-    const seen = new Set();
-    root.querySelectorAll(sel).forEach((n) => {
-      const k = fx.key(n);
-      seen.add(k);
-      const a = was.get(k)?.box;
+    const nodes = [...root.querySelectorAll(sel)];
+    const seen = new Set(nodes.map(fx.key));
+    const gone = ghost ? [...was.entries()].filter(([k, v]) => !seen.has(k) && v.box.width && v.node.matches(ghost)).map(([, v]) => v) : [];
+    // Erst löst sich auf, was wegfällt, dann schließen die übrigen die Lücke: so kreuzt sich nichts
+    const delay = gone.length ? 110 : 0;
+    nodes.forEach((n) => {
+      const a = was.get(fx.key(n))?.box;
       const b = n.getBoundingClientRect();
       if (!a || !a.width || !b.width) return;
       const dx = a.left - b.left;
       const dy = a.top - b.top;
       if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
-      n.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0px, 0px)' }], { duration: Math.min(520, 340 + Math.hypot(dx, dy) * 0.4), easing: fx.spring, composite: 'add' });
+      n.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0px, 0px)' }], { ...fx.ease(Math.hypot(dx, dy)), delay, fill: 'backwards', composite: 'add' });
     });
-    if (!ghost) return;
     const base = root.getBoundingClientRect();
-    was.forEach(({ box, node }, k) => {
-      if (seen.has(k) || !box.width || !node.matches(ghost)) return;
+    gone.forEach(({ box, node }) => {
       const g = node.cloneNode(true);
       g.classList.add('is-ghost');
       g.setAttribute('aria-hidden', 'true');
@@ -169,7 +172,7 @@ const fx = {
       g.style.setProperty('left', `${box.left - base.left - root.clientLeft}px`);
       g.style.setProperty('top', `${box.top - base.top - root.clientTop}px`);
       root.append(g);
-      g.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.9)' }], { duration: 240, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' })
+      g.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.92)' }], { duration: 170, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' })
         .finished.then(() => g.remove(), () => g.remove());
     });
   },
@@ -189,10 +192,21 @@ const fx = {
     bubble.parentElement.classList.add('is-flown');
     const dx = from.left - to.left;
     const dy = from.top + from.height / 2 - (to.top + to.height / 2);
-    bubble.animate([
+    const frames = [
       { transform: `translate(${dx}px, ${dy}px) scale(.88)`, transformOrigin: '0 50%' },
       { transform: 'translate(0px, 0px) scale(1)', transformOrigin: '0 50%' },
-    ], { duration: 460, easing: fx.spring });
+    ];
+    fx.flight = { frames, at: performance.now(), how: fx.ease(Math.hypot(dx, dy)) };
+    bubble.animate(frames, fx.flight.how);
+  },
+  // Kommt die Antwort, bevor die Blase gelandet ist, ersetzt renderThread die vorläufige Blase durch die echte: die fliegt von derselben Stelle weiter.
+  flight: null,
+  land(bubble) {
+    const f = fx.flight;
+    fx.flight = null;
+    if (!f || !bubble || fx.still()) return;
+    const gone = performance.now() - f.at;
+    if (gone < f.how.duration) bubble.animate(f.frames, f.how).currentTime = gone;
   },
 
   // Ansichtswechsel (Rolle, Bereich des Chefs): der Inhalt blendet über, statt hart zu schneiden. Die Kopfzeile bleibt dabei stehen (styles.css).
@@ -247,7 +261,7 @@ const fmtMonth = new Intl.DateTimeFormat('de-DE', { month: 'short' });
 const SPIN = '<span class="spinner" aria-hidden="true"></span>';
 const rail = { html: '', shown: null }; // zuletzt gezeichnete Liste und zuletzt in Sicht gerollte Fahrt
 // Entscheidungs-Stapel (Logik weiter unten): offene Grundfragen aller Fahrten, je eine Karte in der Mitte anstelle des Chats.
-const stack = { open: false, data: null, items: [], done: 0, sending: 0, queue: Promise.resolve(), caseId: null, sig: '', card: '', side: '', booked: null, busy: false, error: '', shownAt: 0, ready: new Set(), fresh: new Map() };
+const stack = { open: false, data: null, items: [], done: 0, sending: 0, queue: Promise.resolve(), caseId: null, sig: '', card: '', side: '', booked: null, busy: false, error: '', failed: [], shownAt: 0, ready: new Set(), fresh: new Map() };
 
 // Statuszeile einer Fahrt: immer Zeichen plus Text, rechts der Preis.
 function caseLine(c) {
@@ -394,7 +408,15 @@ function kmCheck(w) {
 // und bleiben bei jeder Breite gleich groß (13px Schrift auch auf dem Beamer). Darunter die Kennzahlen in der Display-Schrift.
 // m = { line: [[lat, lon], ...], real, points: [{ kind, label, lat, lon, time }], legs: [{ line, real }], stops: [{ lat, lon, near, near_km, km, at }] }
 // o = { label (Text für Screenreader), figs: [[Beschriftung, Wert als HTML]], head (HTML über der Karte) }
-const MAP = { w: 640, h: 320, l: 60, r: 60, t: 54, b: 50 };
+const MAP = {
+  w: 640, h: 320, l: 60, r: 60, t: 54, b: 62,
+  // Ton der Kacheln: invertiert und entsättigt, dann über eine Kurve stark gedämpft. Land fast schwarz, Wald und Straßen als feine Struktur,
+  // die Ortsnamen der Kacheln (das Hellste im Bild) nur knapp darüber, mit leicht kühlem Stich. Steht in jeder Karte, gleiche Kennung, gleicher Inhalt.
+  tone: `<defs><filter id="map-tone" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+    <feColorMatrix type="matrix" values="-.2126 -.7152 -.0722 0 1  -.2126 -.7152 -.0722 0 1  -.2126 -.7152 -.0722 0 1  0 0 0 1 0"/>
+    <feComponentTransfer><feFuncR type="table" tableValues=".064 .13 .174 .2 .22 .236"/><feFuncG type="table" tableValues=".068 .138 .184 .211 .232 .248"/><feFuncB type="table" tableValues=".078 .154 .204 .234 .256 .274"/></feComponentTransfer>
+  </filter></defs>`,
+};
 const mapDur = (min) => `${min >= 60 ? `${Math.floor(min / 60)}<small>h</small>` : ''}${min >= 60 ? String(min % 60).padStart(2, '0') : min % 60}<small>min</small>`;
 const mapText = (() => {
   let ctx;
@@ -404,6 +426,35 @@ const mapText = (() => {
     return ctx.measureText(text).width;
   };
 })();
+
+// Lage der Pillen bei einer Breite in CSS-Pixeln. marks: [{ x, y, r, lw }] (x, y in Karteneinheiten), samples: die Route als Punkte.
+// 14 Lagen je Marker (daneben, darüber, darunter, je auch mit etwas Abstand). Nie abgeschnitten, nie über einem anderen Marker
+// oder einer anderen Pille, und so wenig wie möglich über der Route. Liefert je Marker { dx, dy }: linke obere Ecke ab Markermitte.
+function mapPlace(marks, samples, width) {
+  const s = width / MAP.w;
+  const LH = 26;
+  const hit = (ax, ay, aw, ah, bx, by, bw, bh) => ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
+  const placed = [];
+  marks.forEach((k) => {
+    const { lw } = k;
+    const off = k.r + 6;
+    const far = off + 14;
+    let best = null;
+    [[off, -LH / 2, 0], [-off - lw, -LH / 2, 0], [-lw / 2, -off - LH, 2], [-lw / 2, off, 2], [-k.r, -off - LH, 3], [k.r - lw, -off - LH, 3], [-k.r, off, 3], [k.r - lw, off, 3],
+      [-lw / 2, -far - LH, 6], [-lw / 2, far, 6], [-k.r, -far - LH, 7], [k.r - lw, -far - LH, 7], [-k.r, far, 7], [k.r - lw, far, 7]].forEach(([dx, dy, base]) => {
+      const x = k.x * s + dx;
+      const y = k.y * s + dy;
+      let cost = base;
+      if (x < 8 || y < 8 || x + lw > width - 8 || y + LH > MAP.h * s - 30) cost += 1e6; // unten liegt der Fuß mit den Kennzahlen über der Karte
+      marks.forEach((q) => { if (q !== k && hit(x - 4, y - 4, lw + 8, LH + 8, q.x * s - q.r, q.y * s - q.r, 2 * q.r, 2 * q.r)) cost += 1e4; });
+      placed.forEach((q) => { if (hit(x - 4, y - 4, lw + 8, LH + 8, q.k.x * s + q.dx, q.k.y * s + q.dy, q.k.lw, LH)) cost += 1e4; });
+      cost += 3 * samples.filter(([px, py]) => px * s > x - 6 && px * s < x + lw + 6 && py * s > y - 6 && py * s < y + LH + 6).length;
+      if (!best || cost < best.cost) best = { cost, dx, dy };
+    });
+    placed.push({ k, dx: best.dx, dy: best.dy });
+  });
+  return placed;
+}
 
 function mapSvg(m, o = {}) {
   const { w: Wd, h: Hd } = MAP;
@@ -449,41 +500,29 @@ function mapSvg(m, o = {}) {
     ...m.points.map((p, i) => ({ kind: p.kind === 'pickup' ? 'a' : 'b', x: X(p.lon), y: Y(p.lat), r: 11, name: p.label, extra: p.time || '', when: i === 0 ? '' : i === 1 ? ' is-end' : ' is-late' })),
     ...(m.stops || []).map((s) => ({ kind: 'c', x: X(s.lon), y: Y(s.lat), r: 10, name: s.near_km <= 25 ? `Laden bei ${s.near}` : 'Laden', extra: `km ${s.km}`, at: Math.min(9, Math.max(1, Math.round(s.at * 10))) })),
   ];
-  // Pillen setzen: acht Lagen je Marker, geprüft bei schmaler und voller Breite. Nie abgeschnitten, nie über einem anderen Marker
-  // oder einer anderen Pille, und möglichst nicht über der Route.
-  const samples = [main, ...legs.map((g) => g.line)].flatMap((l) => l.map((p) => [X(p[1]), Y(p[0])]));
-  const LH = 26;
-  const hit = (ax, ay, aw, ah, bx, by, bw, bh) => ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
-  const placed = [];
-  marks.forEach((k) => {
-    const lw = Math.ceil(mapText(k.name, 700) + (k.extra ? 8 + mapText(k.extra, 500) : 0)) + 24;
-    const off = k.r + 6;
-    let best = null;
-    [[off, -LH / 2], [-off - lw, -LH / 2], [-lw / 2, -off - LH], [-lw / 2, off], [-k.r, -off - LH], [k.r - lw, -off - LH], [-k.r, off], [k.r - lw, off]].forEach(([dx, dy], i) => {
-      let cost = i < 2 ? 0 : i < 4 ? 2 : 4;
-      [340, 640].forEach((width) => {
-        const s = width / Wd;
-        const x = k.x * s + dx;
-        const y = k.y * s + dy;
-        if (x < 8 || y < 8 || x + lw > width - 8 || y + LH > Hd * s - 8) cost += 1e6;
-        marks.forEach((q) => { if (q !== k && hit(x - 4, y - 4, lw + 8, LH + 8, q.x * s - q.r, q.y * s - q.r, 2 * q.r, 2 * q.r)) cost += 1e4; });
-        placed.forEach((q) => { if (hit(x - 4, y - 4, lw + 8, LH + 8, q.k.x * s + q.dx, q.k.y * s + q.dy, q.lw, LH)) cost += 1e4; });
-        cost += 3 * samples.filter(([px, py]) => px * s > x - 3 && px * s < x + lw + 3 && py * s > y - 3 && py * s < y + LH + 3).length;
-      });
-      if (!best || cost < best.cost) best = { cost, dx, dy };
+  // Pillen: erste Lage für die übliche Breite, orca-map setzt sie für die echte Breite neu (mapPlace).
+  const samples = []; // die Route als Punkte in gleichem Abstand (4 Einheiten), damit jedes Stück Strecke gleich viel zählt
+  [main, ...legs.map((g) => g.line)].forEach((l) => {
+    let t = 0;
+    l.slice(1).forEach((p, i) => {
+      const [ax, ay, bx, by] = [X(l[i][1]), Y(l[i][0]), X(p[1]), Y(p[0])];
+      const len = Math.hypot(bx - ax, by - ay);
+      for (; t < len; t += 4) samples.push([ax + ((bx - ax) * t) / len, ay + ((by - ay) * t) / len]);
+      t -= len;
     });
-    placed.push({ k, lw, dx: best.dx, dy: best.dy });
   });
+  marks.forEach((k) => { k.lw = Math.ceil(mapText(k.name, 700) + (k.extra ? 8 + mapText(k.extra, 500) : 0)) + 24; });
+  const spots = mapPlace(marks, samples, 592);
   const icon = { a: I.key(13), b: I.pin(13), c: '<svg width="13" height="13" viewBox="-7 -8 14 16" aria-hidden="true"><path class="map-bolt" d="M1.500-7.500-4.500 1.500h4l-1 6 6-9h-4Z"/></svg>' };
-  const pins = placed.map(({ k, lw, dx, dy }) => `<svg class="map-mark is-${k.kind}${k.when || ''}" x="${((k.x / Wd) * 100).toFixed(2)}%" y="${((k.y / Hd) * 100).toFixed(2)}%"${k.at ? ` data-at="${k.at}"` : ''}>
+  const pins = marks.map((k, i) => `<svg class="map-mark is-${k.kind}${k.when || ''}" x="${((k.x / Wd) * 100).toFixed(2)}%" y="${((k.y / Hd) * 100).toFixed(2)}%" data-x="${k.x.toFixed(1)}" data-y="${k.y.toFixed(1)}" data-r="${k.r}"${k.at ? ` data-at="${k.at}"` : ''}>
       ${k.kind === 'b' ? `<circle class="map-ping" r="${k.r}"/>` : ''}<g class="map-pin"><circle r="${k.r}"/><svg x="-6.500" y="-6.500" width="13" height="13">${icon[k.kind]}</svg></g>
-      <g class="map-tag"><rect x="${dx}" y="${dy}" width="${lw}" height="${LH}" rx="${LH / 2}"/><text x="${dx + 12}" y="${dy + 17.5}">${esc(k.name)}${k.extra ? `<tspan dx="8">${esc(k.extra)}</tspan>` : ''}</text></g></svg>`).join('');
+      <g class="map-tag"><rect x="${spots[i].dx}" y="${spots[i].dy}" width="${k.lw}" height="26" rx="13"/><text x="${spots[i].dx + 12}" y="${spots[i].dy + 17.5}">${esc(k.name)}${k.extra ? `<tspan dx="8">${esc(k.extra)}</tspan>` : ''}</text></g></svg>`).join('');
 
   const geo = `viewBox="0 0 ${Wd} ${Hd}" preserveAspectRatio="xMidYMid slice" aria-hidden="true"`;
   const figs = (o.figs || []).map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join('');
   return `<orca-map class="w-map${m.real ? '' : ' is-guess'}">${o.head || ''}
     <div class="map-view" role="img" aria-label="${esc(o.label || `Karte der Strecke ${m.points.map((p) => p.label).join(' nach ')}`)}">
-      <svg class="map-tiles" ${geo}>${tiles}</svg>
+      <svg class="map-tiles" ${geo}>${MAP.tone}<g filter="url(#map-tone)">${tiles}</g></svg>
       <svg class="map-geo" ${geo}>${more}${line('is-shadow')}${line('is-glow')}${line('is-ink')}${run}</svg>
       <svg class="map-marks" aria-hidden="true">${pins}</svg>
     </div>${figs ? `<dl class="map-hud">${figs}</dl>` : ''}</orca-map>`;
@@ -493,9 +532,36 @@ function mapSvg(m, o = {}) {
 // Der Grundzustand im CSS ist das fertige Bild: so steht es bei reduzierter Bewegung und ohne dieses Element sofort da.
 if (!customElements.get('orca-map')) {
   customElements.define('orca-map', class extends HTMLElement {
+    // Pillen für die echte Breite setzen: Textbreite messen, dann die beste Lage je Marker wählen
+    layout(width) {
+      if (!width) return;
+      this.samples ??= [...this.querySelectorAll('.map-line.is-ink, .map-leg')].flatMap((p) => Array.from({ length: Math.ceil(p.getTotalLength() / 4) + 1 }, (_, i) => {
+        const q = p.getPointAtLength(i * 4);
+        return [q.x, q.y];
+      }));
+      const nodes = [...this.querySelectorAll('.map-mark')];
+      const marks = nodes.map((n) => {
+        const rect = n.querySelector('.map-tag rect');
+        const tw = n.querySelector('.map-tag text').getComputedTextLength();
+        if (tw) rect.setAttribute('width', Math.ceil(tw) + 24);
+        return { x: Number(n.dataset.x), y: Number(n.dataset.y), r: Number(n.dataset.r), lw: Number(rect.getAttribute('width')) };
+      });
+      mapPlace(marks, this.samples, width).forEach(({ dx, dy }, i) => {
+        const rect = nodes[i].querySelector('.map-tag rect');
+        const text = nodes[i].querySelector('.map-tag text');
+        rect.setAttribute('x', dx);
+        rect.setAttribute('y', dy);
+        text.setAttribute('x', dx + 12);
+        text.setAttribute('y', dy + 17.5);
+      });
+    }
+
     connectedCallback() {
-      if (this.dataset.ready || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      if (this.dataset.ready) return;
       this.dataset.ready = '1';
+      const view = this.querySelector('.map-view');
+      if (view && 'ResizeObserver' in window) new ResizeObserver(() => this.layout(view.clientWidth)).observe(view);
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
       this.classList.add('is-wait');
       const start = () => {
         this.classList.replace('is-wait', 'is-run');
@@ -593,6 +659,20 @@ const W = {
       <p class="save-lede">${esc(w.car)} kostet jetzt ${eur.format(w.base)}. Tipp einen Hebel an, dann stelle ich die Buchung um.</p>
       <div class="rows">${w.levers.map((l) => `<button type="button" class="row is-tall" aria-pressed="false" ${act(l.action, l.label)}><span class="row-ico">${ico(l)}</span><span class="row-main"><span class="row-title">${esc(l.title)}</span><span class="row-sub">${esc(l.sub)}</span></span><span class="row-end save">−${eur.format(l.saving)}</span><span class="row-pick">${I.check(13, 3)}</span></button>`).join('')}</div>
       <p class="w-note">${esc(w.checked)}, echte Preise von SIXT für denselben Zeitraum. Die Ersparnis gilt für den Mietpreis.${fee}</p>
+    </div>`;
+  },
+  // Rückgabe-Retter: bis zu drei echte Auswege von SIXT, wenn die Rückgabe nicht zu den Öffnungszeiten passt.
+  // Jede Zeile nennt die Konsequenz und den Aufpreis. Ein Tipp stellt Rückgabezeit bzw. Rückgabestation um (Aktion set_return).
+  returns: (w) => {
+    const ico = (o) => (o.kind === 'morning' || o.kind === 'same' ? I.clock(15) : stationIcon(o.icon));
+    const flat = (o) => Math.abs(o.delta) < 0.005;
+    const cost = (o) => `${o.delta < -0.005 ? '−' : '+'}${eur.format(Math.abs(o.delta))}`;
+    const note = [w.estimate ? 'Die Entfernung ist über die Luftlinie geschätzt.' : w.options.some((o) => o.kind === 'late') ? 'Entfernung als Straßenroute (OpenStreetMap).' : '', w.assumed ? 'Die Rückkehrzeit ist angenommen, nenn mir deine, dann rechne ich neu.' : ''].filter(Boolean).join(' ');
+    return `<div class="widget" role="group" aria-label="Auswege für die Rückgabe">
+      <div class="verdict">${esc(w.verdict)}</div>
+      <p class="save-lede">${esc(w.car)} kostet jetzt ${eur.format(w.base)}. Rechts steht, was der Ausweg mehr kostet.</p>
+      <div class="rows">${w.options.map((o) => `<button type="button" class="row is-tall" aria-pressed="${o.key === w.selected}" data-return="${esc(o.key)}" ${act(o.action, o.label)}><span class="row-ico">${ico(o)}</span><span class="row-main"><span class="row-title">${esc(o.title)}</span><span class="row-why">${esc(o.why)}</span><span class="row-sub">${esc(o.sub)}</span></span><span class="row-end cost${flat(o) ? ' is-flat' : ''}">${cost(o)}</span><span class="row-pick">${I.check(13, 3)}</span></button>`).join('')}</div>
+      <p class="w-note">Echte Preise von SIXT für die ganze Miete mit dieser Rückgabe. Schutz und Extras rechnen je Miettag dazu.${note ? ` ${note}` : ''}</p>
     </div>`;
   },
   // Chef-Brief: so kommt die Anfrage beim Chef an, darunter Begründungen zum Antippen.
@@ -712,6 +792,7 @@ function syncSelection(d = state.detail) {
   thread.querySelectorAll('.row[data-station]').forEach((n) => n.setAttribute('aria-pressed', n.dataset.station === b.station?.id));
   thread.querySelectorAll('.row[data-protection]').forEach((n) => n.setAttribute('aria-pressed', n.dataset.protection === b.protection));
   thread.querySelectorAll('.row[data-mileage]').forEach((n) => n.setAttribute('aria-pressed', n.dataset.mileage === b.mileage));
+  thread.querySelectorAll('.row[data-return]').forEach((n) => n.setAttribute('aria-pressed', n.dataset.return === `${(b.return_station || b.station)?.id}|${b.return}`));
   thread.querySelectorAll('.row[data-extra]').forEach((n) => {
     const on = (b.extras || []).includes(n.dataset.extra);
     n.setAttribute('aria-checked', on);
@@ -766,6 +847,7 @@ function renderThread(full) {
       const mine = n.classList.contains('msg-user');
       if (!live || (mine && echoed)) n.classList.add('is-still');
       else if (!mine) reveal(n);
+      if (mine && echoed) fx.land(n.querySelector('.bubble')); // eine Blase, die noch vom Chip herüberfliegt, fliegt weiter
     });
     if (!live) {
       thread.classList.remove('is-swap');
@@ -891,7 +973,7 @@ function factsHtml(b, changed = () => '') {
   const extras = b.extras_info || [];
   return `<dl class="facts">
     <div class="fact${changed('station', 'pickup')}"><dt>${I.key(15)}Abholung</dt><dd>${whenHtml(b.pickup)}<small title="${esc(b.station.address || '')}">${esc(b.station.title)}</small></dd></div>
-    <div class="fact${changed('station', 'return')}"><dt>${I.back(15)}Rückgabe</dt><dd>${whenHtml(b.return)}<small>${esc(b.station.title)}</small></dd></div>
+    <div class="fact${changed('station', 'return', 'return_station')}"><dt>${I.back(15)}Rückgabe</dt><dd>${whenHtml(b.return)}<small${b.return_station ? ` title="${esc(b.return_station.address || '')}"` : ''}>${esc((b.return_station || b.station).title)}${b.return_station ? ' <b class="fact-tag">Einweg</b>' : ''}</small></dd></div>
     <div class="fact${changed('protection')}"><dt>${I.shield(15)}Schutz</dt><dd>${esc(b.protection_info.title)}<small>${esc(b.protection_info.text || '')}</small></dd></div>
     ${km ? `<div class="fact${changed('mileage')}"><dt>${ICO.road}Kilometer</dt><dd>${esc(km.title)}<small>${b.trip_km != null ? `Strecke rund ${esc(b.trip_km)} km` : esc(km.text || '')}${over ? ` <b class="fact-warn">${esc(over)} km darüber</b>` : ''}</small></dd></div>` : ''}
     ${extras.length ? `<div class="fact${changed('extras')}"><dt>${ICO.plus}Extras</dt><dd>${extras.map((x) => esc(x.title || x.label)).join(', ')}</dd></div>` : ''}
@@ -970,7 +1052,7 @@ function passHtml(d, fresh = false, newAdj = 0) {
     </div>
     <div class="pass-res"><b class="pass-no num">${esc(a.reservation || 'Nummer folgt')}</b><span>${a.real === true ? 'Testreservierung bei SIXT (Stage)' : a.reservation ? 'Simulierte Nummer' : 'Reservierungsnummer wird noch vergeben'}</span></div>
     <dl class="pass-rows">
-      ${row(I.tag(15), 'Vereinbarter Preis', `${eur.format(b.price_total)}<small>${esc(days)}</small>`)}
+      ${row(I.tag(15), adj.length ? 'Preis mit Änderung' : 'Vereinbarter Preis', `${eur.format(b.price_total)}<small>${esc(days)}</small>`)}
       ${km ? row(ICO.road, 'Kilometer', `${esc(km.title)}${km.included_km != null && !km.price_total ? '<small>inklusive</small>' : ''}`) : ''}
       ${row(I.back(15), 'Rückgabe spätestens', whenHtml(b.return))}
       ${risk || prot.title ? row(I.shield(15), 'Im Schadensfall zahlst du', esc(risk || prot.title)) : ''}
@@ -1011,7 +1093,7 @@ function bookingFoot(d, prev = null) {
     // Freigegeben: die Spalte ist jetzt der Abholpass (passHtml). Die drei Schritte bleiben als eine kompakte Zeile stehen.
     if (ok) {
       return `${peek}${passPeek(passClock(b))}<ol class="steps is-approved is-compact${fresh}" aria-label="Stand der Buchung">
-      ${['Gebucht', 'Freigegeben', 'Reserviert'].map((t, i) => `<li class="is-done${i === 2 ? ' is-goal' : ''}${isNew(i)}"><i>${I.check(11, 3.4)}</i><span>${t}</span></li>`).join('')}
+      ${['Gebucht', d.approval?.by === 'orca' ? 'Per Vollmacht' : 'Freigegeben', 'Reserviert'].map((t, i) => `<li class="is-done${i === 2 ? ' is-goal' : ''}${isNew(i)}"><i>${I.check(11, 3.4)}</i><span>${t}</span></li>`).join('')}
     </ol>`;
     }
     return `${head}${total}<ol class="steps${ok ? ' is-approved' : ''}${fresh}">
@@ -1091,6 +1173,7 @@ function applyDetail(d, full = false) {
   if (full) renderChatHead();
   renderThread(full);
   renderBooking();
+  renderPrefs(d.preferences); // Wie immer: die Antwort kann eine Gewohnheit gemerkt oder vergessen haben
   const locked = d.status !== 'open' && d.status !== 'declined';
   $('message').disabled = d.status === 'draft' ? false : locked && d.status !== 'pending' && d.status !== 'approved' ? true : !d.booking;
 }
@@ -1413,11 +1496,13 @@ function renderApprovals(data) {
   const grew = (d) => (knownAdj.has(d.id) ? Math.max(0, (d.adjustments || []).length - knownAdj.get(d.id)) : 0);
   const card = (d) => approvalCard(d, max, was(d), grew(d));
   // Bewegung: eine entschiedene Karte gleitet von ihrem alten Platz unter "Entschieden", die übrigen rücken nach
-  const moved = fx.places($('approval-list'), '.approval, .approvals-sub');
+  const moved = fx.places($('approval-list'), '.approval, .approvals-sub, .protect-slot');
   $('approval-list').innerHTML = (open.length || done.length)
-    ? `${open.map(card).join('')}${done.length ? `<h2 class="approvals-sub">Entschieden</h2>${done.map(card).join('')}` : ''}`
-    : '<div class="empty">Sobald jemand aus deinem Team bucht, erscheint die Anfrage hier.</div>';
-  fx.glide($('approval-list'), '.approval, .approvals-sub', moved);
+    ? `${open.map(card).join('')}${PROTECT_SLOT}${done.length ? `<h2 class="approvals-sub">Entschieden</h2>${done.map(card).join('')}` : ''}`
+    : `<div class="empty">Sobald jemand aus deinem Team bucht, erscheint die Anfrage hier.</div>${PROTECT_SLOT}`;
+  renderProtect(); // Schutz-Entscheid: sofort aus dem letzten Stand, die Zahlen kommen frisch nach
+  fx.glide($('approval-list'), '.approval, .approvals-sub, .protect-slot', moved);
+  refreshProtect();
   data.approvals.forEach((d) => {
     known.set(d.id, d.status);
     knownAdj.set(d.id, (d.adjustments || []).length);
@@ -1489,7 +1574,6 @@ function renderRulesMain() {
   const eff = isCompany ? '' : `<div class="widget rules-card"><div class="w-head"><span class="w-title">Das gilt für ${esc(p.name.split(' ')[0])} insgesamt</span></div><ul class="rule-list">${d.effective[state.person].map((l) => `<li>${I.check(16)}<span>${esc(l)}</span></li>`).join('')}</ul><p class="w-note">Firmenregeln plus persönliche Regeln. Persönliche Regeln gehen vor.</p></div>`;
   $('rules-main').innerHTML = `
     <header class="rules-head"><h2>${esc(p.name)}</h2><p class="row-sub">${isCompany ? `Gilt für alle bei ${esc(d.company)}` : `${esc(p.role)} · persönliche Regeln`}</p></header>
-    ${isCompany ? '<section class="protect-slot" id="protect" aria-label="Schutz für anstehende Fahrten"></section>' : ''}
     <div class="widget rules-card"><div class="w-head"><span class="w-title">${isCompany ? 'Firmenregeln' : 'Persönliche Regeln'}</span><span class="row-sub num">${own.length}</span></div>${list}</div>
     ${eff}
     <div class="widget rules-card">
@@ -1514,6 +1598,8 @@ function renderRulesMain() {
         <p class="rule-feedback" id="rule-feedback" role="status">${esc(state.ruleNote)}</p>
       </div>
     </div>`;
+  // Bewegung: mehrere neue Regeln (etwa aus dem PDF) erscheinen nacheinander statt alle auf einmal
+  $('rules-main').querySelectorAll('.rule-row.is-changed').forEach((n, i) => n.style.setProperty('--k', Math.min(i, 8)));
 }
 
 function renderRules() {
@@ -1522,7 +1608,6 @@ function renderRules() {
   $('rules-lede').textContent = `${n === 1 ? 'Eine Regel' : `${n} Regeln`} aktiv. Orca prüft jede Buchung dagegen, Abweichungen landen zur Freigabe bei ${state.rules.approver}.`;
   renderPeople();
   renderRulesMain();
-  renderProtect();
 }
 
 async function ruleAction(call, describe) {
@@ -1598,11 +1683,13 @@ $('rules-main').addEventListener('drop', (ev) => {
   uploadPdf(ev.dataTransfer.files[0]);
 });
 
-// ---------- Schutz-Entscheid (Chef, bei den Firmenregeln der ganzen Firma) ----------
+// ---------- Schutz-Entscheid (Chef-Ansicht: unter den offenen Anfragen, über "Entschieden") ----------
 // Eine Aussage als Zahl (wie viele anstehende Fahrten ohne Schutz), darunter die Pakete nebeneinander, alle gleich gewichtet.
 // Ein Klick setzt den Firmenstandard und gilt für alle offenen Fahrten. Solange der Endpunkt fehlt (loadProtection liefert null), gibt es keine Karte.
+// Der Platz dafür (PROTECT_SLOT) wird von renderApprovals mitgezeichnet und hier gefüllt.
 import { loadProtection, setProtection } from './api.js';
 const protect = { data: null, busy: '', set: '', note: '' };
+const PROTECT_SLOT = '<section class="protect-slot" id="protect" aria-label="Schutz für anstehende Fahrten"></section>';
 
 function protectHtml(p) {
   const n = (v, one, many) => `${v} ${v === 1 ? one : many}`;
@@ -1631,7 +1718,7 @@ function protectHtml(p) {
   const source = p.real === true
     ? `Echte SIXT-Preise aus den Entwürfen der anstehenden Fahrten: pro Tag im Schnitt, die Summe über alle ${n(p.days, 'Miettag', 'Miettage')}.`
     : 'Die Preise sind Demo-Werte, keine SIXT-Preise.';
-  return `<div class="widget rules-card protect">
+  return `<div class="widget protect">
     <div class="w-head"><span class="w-title">Schutz für anstehende Fahrten</span>${p.approver ? `<span class="w-meta">Entscheidet ${esc(p.approver)}</span>` : ''}</div>
     <div class="verdict">${esc(claim)}</div>
     ${lede ? `<p class="protect-lede">${esc(lede)}</p>` : ''}
@@ -1650,16 +1737,18 @@ function renderProtect() {
 }
 
 async function refreshProtect() {
+  if (protect.busy) return; // gerade wird gesetzt: die Antwort darauf bringt den neuen Stand mit
   try {
     const p = await loadProtection();
-    protect.data = Array.isArray(p?.options) && p.options.length ? p : null;
+    if (protect.busy) return;
+    protect.data = Array.isArray(p?.options) && p.options.length ? p : null; // null: Endpunkt fehlt (404), keine Karte
   } catch {
-    protect.data = null; // Der Schutz-Entscheid ist ein Zusatz: ohne Antwort bleibt die Ansicht, wie sie war.
+    // Der Schutz-Entscheid ist ein Zusatz: ohne Antwort bleibt der letzte Stand stehen, oder die Karte fehlt.
   }
   renderProtect();
 }
 
-$('rules-main').addEventListener('click', async (ev) => {
+$('approval-list').addEventListener('click', async (ev) => {
   const b = ev.target.closest('[data-protect]');
   if (!b || protect.busy || b.getAttribute('aria-pressed') === 'true') return;
   const level = b.dataset.protect;
@@ -1761,6 +1850,8 @@ function demandCell(s, iso, rows, fresh, weekend) {
 function drawDemand(fresh = new Set()) {
   const d = demand.data;
   const T = d.totals;
+  const numSel = '#demand-claim span, #demand-keys b, .d-sum b'; // Kennzahlen: geänderte Ziffern rollen (fx.roll)
+  const nums = fx.numbers($('demand'), numSel);
   demand.cells = new Map();
   [...d.trips].sort((a, b) => D_ORDER[a.state] - D_ORDER[b.state] || a.simulated - b.simulated).forEach((t) => {
     const k = dKey(t.station, t.pickup.slice(0, 10));
@@ -1797,6 +1888,7 @@ function drawDemand(fresh = new Set()) {
   // Mögliche Engpässe: reine Ableitung aus den Marken darüber (die Tage mit den meisten Abholungen an einer Station), als Sprungmarken.
   $('demand-hot').innerHTML = d.hotspots.length ? `<p class="d-hots-label"><b>Mögliche Engpässe:</b> die Tage mit den meisten Abholungen an einer Station, abgeleitet aus den gezeigten Fahrten.</p>
     <div class="d-hots-row">${d.hotspots.map((h) => `<button type="button" class="d-hot" data-station="${esc(h.station)}" data-day="${esc(h.day)}" aria-pressed="${dSame(demand.sel, h)}"><span class="num">${esc(fmtShort.format(date(h.day)))}</span><b>${esc(h.station)}</b><span class="d-hot-n num">${h.trips}<span class="sr-only"> Abholungen</span></span></button>`).join('')}</div>` : '';
+  fx.rollAll($('demand'), numSel, nums);
   demand.panel = '';
   drawDemandPanel(fresh);
 }
@@ -1925,6 +2017,7 @@ async function tick() {
     if (!data.connected) return;
     state.cases = data.cases;
     renderRail();
+    renderPrefs(data.preferences);
     const cur = state.cases.find((c) => c.id === state.selected);
     if (cur && !state.detail && !state.busy) {
       select(cur.id); // erstes Laden war fehlgeschlagen: nachholen
@@ -1974,6 +2067,68 @@ async function init() {
   setRole(state.role);
   setInterval(tick, 2000);
 }
+
+// ---------- Wie immer: Gedächtnis für Gewohnheiten ----------
+// Sagt die Reisende einmal, was für sie immer gilt, merkt Orca es sich für alle Fahrten. Unter der Antwort steht die Vorliebe
+// mit "Nur diesmal" (dann gilt sie nur für diese Fahrt), im Fuß der Schiene stehen alle gemerkten Vorlieben zum Vergessen.
+import { deletePreference } from './api.js';
+
+const cap = (s) => String(s || '').replace(/^./u, (c) => c.toUpperCase());
+const MEMO = svg('<path d="M7 3.500h10a1 1 0 0 1 1 1V20.500l-6-4.200-6 4.200V4.500a1 1 0 0 1 1-1Z"/>', 15);
+const memory = { list: [], key: null, known: null };
+
+W.memory = (w) => {
+  const trips = (w.trips || []).map((t) => `<li><button type="button" class="memo-trip" data-open="${esc(t.id)}"><span class="row-main"><span class="row-title">${esc(t.title)}</span><span class="row-sub">${esc(cap(t.text))}</span></span>${chevron.right}</button></li>`).join('');
+  return `<div class="widget w-memo" role="group" aria-label="Gemerkt für alle Fahrten" data-pref="${esc(w.id)}">
+      <div class="memo-main"><span class="row-ico">${MEMO}</span><span class="row-main"><span class="row-title">${esc(cap(w.text))}</span><span class="row-sub"><span class="memo-on">Gemerkt für alle Fahrten</span><span class="memo-off">Gilt nicht mehr für alle Fahrten</span>${w.why ? ` · Grund: ${esc(w.why)}` : ''}</span></span>
+      <button type="button" class="chip memo-once" ${act({ type: 'pref_once', id: w.id }, 'Nur diesmal')}>Nur diesmal</button></div>
+      ${trips ? `<p class="memo-also">${w.trips.length === 1 ? 'Eine weitere Fahrt' : `${w.trips.length} weitere Fahrten`} gleich angepasst</p><ul class="memo-trips">${trips}</ul>` : ''}
+    </div>`;
+};
+
+// Eine Vorliebe, die es nicht mehr gibt (vergessen oder "nur diesmal"), verliert im Verlauf ihren Knopf.
+function syncMemory() {
+  const ids = new Set(memory.list.map((p) => p.id));
+  $('thread').querySelectorAll('.w-memo[data-pref]').forEach((n) => n.classList.toggle('is-gone', !ids.has(n.dataset.pref)));
+}
+
+// Fuß der Schiene. Zeichnet nur bei Änderung neu, damit Fokus und Hover den Zwei-Sekunden-Takt überstehen. Nur neue Pillen bewegen sich.
+function renderPrefs(list) {
+  if (!Array.isArray(list)) return;
+  const fresh = new Set(memory.known ? list.filter((p) => !memory.known.has(p.id)).map((p) => p.id) : []);
+  memory.list = list;
+  memory.known = new Set(list.map((p) => p.id));
+  const key = JSON.stringify(list.map((p) => [p.id, p.text, p.why]));
+  if (key !== memory.key) {
+    memory.key = key;
+    const el = $('prefs');
+    const n = list.length;
+    el.innerHTML = `<div class="prefs-head"><h2>Wie immer</h2>${n ? `<span class="rail-count">${n} gemerkt</span>` : ''}</div>${n
+      ? `<ul class="prefs-list">${list.map((p) => `<li class="pref${fresh.has(p.id) ? ' is-new' : ''}" title="${esc([p.from && `Gesagt bei: ${p.from}`, p.why && `Grund: ${p.why}`].filter(Boolean).join('. '))}"><span>${esc(cap(p.text))}</span><button type="button" class="pref-del" data-forget="${esc(p.id)}" aria-label="Vergessen: ${esc(p.text)}">${I.x(12)}</button></li>`).join('')}</ul>`
+      : '<p class="prefs-empty">Sag Orca einmal, was für dich immer gilt. Es steht dann hier und gilt für jede Fahrt.</p>'}`;
+    el.hidden = false;
+  }
+  syncMemory();
+}
+
+$('prefs').addEventListener('click', async (ev) => {
+  const b = ev.target.closest('[data-forget]');
+  if (!b || b.disabled) return;
+  b.disabled = true;
+  b.closest('.pref').classList.add('is-leaving');
+  try {
+    renderPrefs((await deletePreference(b.dataset.forget)).preferences);
+  } catch (err) {
+    console.warn(`Vorliebe nicht gelöscht: ${err.message}`);
+    memory.key = null; // Liste beim nächsten Takt neu zeichnen
+  }
+  tick(); // Fahrten, die an der Vorliebe hingen, sind neu gewählt
+});
+// Im Gedächtnis-Widget: Sprung zu einer Fahrt, die gleich mit angepasst wurde.
+$('thread').addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-open]');
+  if (b && !state.busy) select(b.dataset.open);
+});
 
 // ---------- Versteckte Demo-Steuerung und Sprungmarken ----------
 // Strg+Umschalt+F: Flug fällt aus. Der Agent plant die betroffene Fahrt um und meldet sich von selbst im Chat.
@@ -2041,13 +2196,13 @@ function stackRow() {
   if (mode === 'none' || (mode !== 'card' && !stack.open && d.ready.count < 2)) return '';
   const head = (num, word) => `<span class="case-date">${STACK_ICON}<span class="case-day num">${num}</span><span class="case-month">${word}</span></span>`;
   const row = (date, title, place, line) => `<button type="button" class="case case-stack" data-stack>${date}<span class="case-body"><span class="case-title">${title}</span><span class="case-place">${place}</span><span class="case-line">${line}</span></span></button>`;
-  if (mode === 'booked') return row(head(stack.booked.count, 'gebucht'), stack.booked.count === 1 ? 'Fahrt gebucht' : 'Fahrten gebucht', 'In einem Zug', `<span class="tag tag-ready">${I.check(13, 3)}Erledigt</span><span class="case-price">${eur.format(stack.booked.total)}</span>`);
+  if (mode === 'booked') return row(head(stack.booked.count, 'heute'), stack.booked.count === 1 ? 'Fahrt gebucht' : 'Fahrten gebucht', 'In einem Zug', `<span class="tag tag-ready">${I.check(13, 3)}Erledigt</span><span class="case-price">${eur.format(stack.booked.total)}</span>`);
   if (mode === 'card' || mode === 'wait') {
     return row(head(n || stack.sending, 'offen'), (n || stack.sending) === 1 ? 'Entscheidung' : 'Entscheidungen', `Dann ${d.trips === 1 ? 'ist eine Fahrt' : `sind ${d.trips} Fahrten`} fertig`,
       `<span class="tag tag-ask"><i></i>Ein Tipp je Frage</span><span class="case-price">${eur.format(d.total)}</span>`);
   }
   return row(head(d.ready.count, 'fertig'), d.ready.count === 1 ? 'Fahrt fertig' : 'Fahrten fertig', 'Alle auf einmal buchen',
-    `<span class="tag tag-ready">${I.check(13, 3)}Fertig</span><span class="case-price">${eur.format(d.ready.total)}</span>`);
+    `<span class="tag tag-ready">${I.check(13, 3)}Geklärt</span><span class="case-price">${eur.format(d.ready.total)}</span>`);
 }
 
 // Der Stapel ist gewählt (weiße Karte), die Fahrt der aktuellen Karte ist leise hinterlegt.
@@ -2148,7 +2303,8 @@ function flyOut(card, btn) {
   card.classList.add('is-leaving');
   card.inert = true;
   const to = quiet ? { opacity: 0 } : { transform: `translate(${Math.round(dir * 48)}%, ${Math.round(-8 - (1 - Math.abs(dir)) * 26)}%) rotate(${(dir * 5).toFixed(1)}deg) scale(.96)`, opacity: 0 };
-  card.animate([from, to], { duration: quiet ? 160 : 380, easing: 'cubic-bezier(.4, 0, .9, .6)', fill: 'forwards' }).finished.then(() => card.remove(), () => card.remove());
+  // Die Karte bleibt im ersten Drittel deckend und blendet erst im Flug aus, so liest man kurz noch, was gewählt wurde.
+  card.animate(quiet ? [from, to] : [from, { opacity: 1, offset: 0.35 }, to], { duration: quiet ? 160 : 400, easing: 'cubic-bezier(.4, 0, .9, .6)', fill: 'forwards' }).finished.then(() => card.remove(), () => card.remove());
 }
 
 function renderStack(how = '') {
@@ -2181,12 +2337,13 @@ function renderStack(how = '') {
   if (key !== stack.card) {
     stack.card = key;
     setCard(mode === 'card' ? decisionCard(item, stack.done + 1, total)
-      : mode === 'wait' ? '<article class="dcard dcard-wait"><div class="dcard-body"><div class="live-now" role="status"><span class="typing" aria-hidden="true"></span><span>Orca übernimmt deine Antworten</span></div></div></article>'
+      : mode === 'wait' ? '<article class="dcard dcard-wait"><div class="dcard-body"><div class="live-now" role="status"><span class="typing" aria-hidden="true"></span><span id="stack-wait"></span></div></div></article>'
         : sumCard(), how);
   } else if (mode === 'card') {
     const step = $('deck').querySelector('.dcard:not(.is-leaving) .dcard-step');
     if (step) step.textContent = `${stack.done + 1} von ${total}`;
   }
+  if ($('stack-wait')) $('stack-wait').textContent = stackWaitText();
   const foot = mode === 'card'
     ? `<div class="stack-keys" aria-hidden="true"><span><span class="key">Enter</span>nimmt die Empfehlung</span><span>Zahlen wählen direkt</span></div><button type="button" class="btn btn-text stack-chat" data-open="${esc(item.case_id)}">${CHAT_ICON}Fahrt im Chat öffnen</button>`
     : '';
@@ -2241,10 +2398,16 @@ function stackApplied(d) {
     state.cases[i] = { ...state.cases[i], ...Object.fromEntries(Object.keys(state.cases[i]).map((k) => [k, d[k]])) };
   }
   renderRail();
-  if (stack.open && stack.caseId === d.id) {
+  // Während die letzten Antworten noch laufen, zeigt die Spalte rechts jeweils die Fahrt, deren Antwort gerade angekommen ist.
+  if (stack.open && (stack.caseId === d.id || stackMode() === 'wait')) {
+    stack.caseId = d.id;
     state.detail = d;
     renderBooking();
+    markStackRail($('list'));
   }
+}
+function stackWaitText() {
+  return stack.sending > 1 ? `Orca übernimmt deine Antworten, noch ${stack.sending}` : 'Orca übernimmt deine letzte Antwort';
 }
 
 // Ein Tipp: die Karte gleitet sofort weg und die nächste rückt nach. Gesendet wird der Reihe nach im Hintergrund,
@@ -2267,10 +2430,10 @@ function pickAnswer(i) {
   stack.sending += 1;
   stack.error = '';
   stack.queue = stack.queue.then(() => sendAction(id, opt.action, opt.label)).then(stackApplied, (err) => {
-    stack.done = Math.max(0, stack.done - 1);
-    stack.error = `Eine Antwort kam nicht an (${err.message}). Die Frage liegt wieder im Stapel.`;
+    stack.failed.push({ case_id: id, key: item.key, why: err.message }); // ob die Frage wirklich wieder offen ist, zeigt der Abgleich
   }).finally(() => {
     stack.sending -= 1;
+    if ($('stack-wait')) $('stack-wait').textContent = stackWaitText();
     if (!stack.sending) loadStack(true);
   });
   renderStack('next');
@@ -2318,6 +2481,12 @@ async function loadStack(force = false) {
   stack.sig = sig;
   stack.data = data;
   stack.items = data.decisions;
+  const back = stack.failed.filter((f) => stack.items.some((x) => x.case_id === f.case_id && x.key === f.key));
+  stack.failed = [];
+  if (back.length) {
+    stack.done = Math.max(0, stack.done - back.length);
+    stack.error = `Eine Antwort kam nicht an (${back[0].why}). Die Frage liegt wieder im Stapel.`;
+  }
   data.ready.cases.forEach((c) => stack.open && stack.ready.add(c.id));
   const hash = decodeURIComponent(location.hash.slice(1));
   const named = state.cases.some((c) => c.id === hash && c.status !== 'linked');
@@ -2452,7 +2621,6 @@ async function openSettings(section = state.settingsSection || 'connectors') {
   if (section === 'rules') {
     state.rules = await loadRules();
     renderRules();
-    refreshProtect();
     return;
   }
   const err = new URLSearchParams(location.search).get('error') || state.settingsError;

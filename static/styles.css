@@ -23,6 +23,8 @@
   --scrim: rgb(12 12 14 / .52);
   --on-stage-2: rgb(255 255 255 / .82); --on-stage-3: rgb(255 255 255 / .62);
   --out: cubic-bezier(.16, 1, .3, 1);
+  /* Bewegung, Ergänzungen: Abgang (kürzer und beschleunigend, Gegenstück zu --out) und der Schein einer neuen Meldung in der Schiene */
+  --exit: cubic-bezier(.4, 0, 1, 1); --alert-glow: rgb(255 95 0 / .2);
   /* Nachfrage-Vorschau: mittlere Stufe der Marken (gebucht, Freigabe offen) und Tönung der Wochenendspalten */
   --mark-mid: #8a8b92; --weekend: #f6f6f8;
   /* Kartenbühne im Chat: Grund im Ton der Fahrzeugbühne, Raster ohne Kacheln, Pillen und ihre Haarlinie */
@@ -158,6 +160,26 @@ button { font: inherit; color: inherit; }
 .case[aria-current="true"] .tag-no { color: var(--danger); }
 .case[aria-current="true"] .tag-prep { color: var(--ink-2); }
 .spinner { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; opacity: .7; animation: spin .7s linear infinite; }
+/* Wie immer: was Orca sich für alle Fahrten gemerkt hat, leise im Fuß der Schiene. Jede Gewohnheit ist eine Pille, das Kreuz vergisst sie. */
+.rail-prefs { flex: none; display: grid; gap: 10px; max-height: 38%; overflow-y: auto; padding: 14px 20px 18px; border-top: 1px solid var(--black-line); scrollbar-color: #4a4a50 transparent; }
+.prefs-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.prefs-head h2 { font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase; font-size: 17px; letter-spacing: .04em; line-height: 1; color: var(--on-black-2); }
+.prefs-empty { color: var(--on-black-3); font-size: 13px; line-height: 1.45; text-wrap: pretty; }
+.prefs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.pref { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; min-height: 32px; padding: 0 4px 0 12px; border-radius: var(--pill); background: var(--black-2); box-shadow: inset 0 0 0 1px var(--black-line); color: var(--on-black); font-size: 13px; font-weight: 600; line-height: 1.2; transition: opacity .2s ease-out; }
+.pref > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pref.is-new { animation: pop .45s var(--out) both; }
+.pref.is-leaving { opacity: .45; }
+.pref-del { position: relative; flex: none; width: 24px; height: 24px; border: 0; border-radius: 50%; background: transparent; color: var(--on-black-3); display: grid; place-items: center; cursor: pointer; touch-action: manipulation; transition: background-color .15s ease-out, color .15s ease-out, transform .1s ease-out; }
+.pref-del::after { content: ""; position: absolute; inset: -6px -4px; }
+.pref-del:hover { background: var(--black-3); color: var(--on-black); }
+.pref-del:active { transform: scale(.86); }
+@media (max-height: 800px) {
+  .rail-prefs { gap: 8px; padding: 10px 20px 12px; }
+}
+@media (max-width: 960px) {
+  .rail-prefs { display: none; }
+}
 
 /* Chat */
 .chat { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--ground); --lane: 720px; --chat-head-h: 96px; --pop: cubic-bezier(.16, 1, .3, 1); }
@@ -405,6 +427,9 @@ button { font: inherit; color: inherit; }
 /* Sparhebel: die Ersparnis ist die führende Zahl jeder Zeile (Grün als Status: günstiger) */
 .save-lede { padding: 6px 16px 14px; border-bottom: 1px solid var(--line); color: var(--ink-2); font-size: 15px; line-height: 1.4; font-variant-numeric: tabular-nums; }
 .row .row-end.save, .row[aria-pressed="true"] .row-end.save { margin-top: 1px; font-family: var(--display); font-weight: 900; font-stretch: condensed; font-size: 22px; line-height: 1.1; letter-spacing: .012em; color: var(--ok); }
+/* Rückgabe-Retter: der Aufpreis ist die führende Zahl jeder Zeile. Kostet der Ausweg nichts extra, steht sie in Grün (Status: günstig). */
+.row .row-end.cost, .row[aria-pressed="true"] .row-end.cost { margin-top: 1px; font-family: var(--display); font-weight: 900; font-stretch: condensed; font-size: 22px; line-height: 1.1; letter-spacing: .012em; color: var(--ink); }
+.row .row-end.cost.is-flat, .row[aria-pressed="true"] .row-end.cost.is-flat { color: var(--ok); }
 .w-more { width: 100%; min-height: 48px; padding: 10px 16px; border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--ink); font-size: 15px; font-weight: 700; text-align: left; cursor: pointer; transition: background-color .12s ease-out; }
 .w-more:hover { background: var(--ground); }
 .w-more:active { background: var(--line); }
@@ -488,7 +513,6 @@ button { font: inherit; color: inherit; }
 .w-map .verdict { padding: 16px 16px 12px; }
 .map-view { position: relative; aspect-ratio: 2 / 1; overflow: hidden; isolation: isolate; background-color: var(--map-ground); background-image: linear-gradient(var(--map-grid) 1px, transparent 1px), linear-gradient(90deg, var(--map-grid) 1px, transparent 1px); background-size: 40px 40px; background-position: center; }
 .map-view > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.map-tiles { filter: invert(1) grayscale(1) brightness(.55) contrast(.85); }
 /* Lichtkegel in der Mitte, Vignette zu den Rändern, unten läuft die Karte in den Fuß mit den Kennzahlen aus */
 .map-view::before { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: radial-gradient(60% 76% at 50% 46%, rgb(168 178 198 / .1), transparent 72%), radial-gradient(92% 104% at 50% 44%, transparent 50%, var(--map-ground) 100%), linear-gradient(to bottom, transparent 72%, var(--map-ground)); }
 .map-geo { z-index: 2; }
@@ -520,7 +544,7 @@ button { font: inherit; color: inherit; }
 .map-tag text { font: 700 13px var(--text); fill: var(--on-black); }
 .map-tag tspan { font-weight: 500; fill: var(--on-black-2); font-variant-numeric: tabular-nums; }
 /* Fuß der Bühne: Kennzahlen in der Display-Schrift, Beschriftung darunter */
-.map-hud { display: flex; flex-wrap: wrap; gap: 12px 28px; margin: 0; padding: 4px 16px 16px; }
+.map-hud { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 12px 28px; margin: -22px 0 0; padding: 0 16px 16px; }
 .map-hud > div { display: grid; gap: 5px; min-width: 0; }
 .map-hud dt { order: 2; color: var(--on-stage-3); font-size: 13px; line-height: 1.3; white-space: nowrap; }
 .map-hud dd { margin: 0; font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase; font-size: 32px; line-height: .9; letter-spacing: .012em; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -570,6 +594,27 @@ button { font: inherit; color: inherit; }
   8% { opacity: 1; }
   90% { opacity: 1; }
   100% { stroke-dashoffset: -1; opacity: 0; }
+}
+
+/* Wie immer (Gedächtnis): die gemerkte Gewohnheit als eine Zeile unter der Antwort. Das Zeichen ist schwarz, solange sie für alle Fahrten gilt.
+   "Nur diesmal" nimmt sie für die anderen Fahrten zurück, danach steht nur noch der Hinweis da. Darunter die Fahrten, die gleich mit angepasst wurden. */
+.memo-main { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 12px; align-items: center; min-height: 64px; padding: 12px 16px; }
+.w-memo .memo-main .row-ico { background: var(--black); color: var(--on-black); }
+.memo-off, .w-memo.is-gone .memo-on, .w-memo.is-gone .memo-once { display: none; }
+.w-memo.is-gone .memo-off { display: inline; }
+.w-memo.is-gone .memo-main .row-ico { background: var(--ground); color: var(--ink-3); }
+.memo-once { min-height: 36px; padding: 6px 14px; white-space: nowrap; }
+.memo-also { padding: 10px 16px 4px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 13px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.memo-trips { list-style: none; margin: 0; padding: 0 0 6px; }
+.memo-trip { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; width: 100%; min-height: 52px; padding: 7px 14px 7px 16px; border: 0; background: transparent; text-align: left; cursor: pointer; transition: background-color .12s ease-out; }
+.memo-trip > svg { color: var(--ink-3); transition: transform .2s var(--spring), color .15s ease-out; }
+.memo-trip:hover { background: var(--ground); }
+.memo-trip:hover > svg { color: var(--ink); transform: translateX(2px); }
+.memo-trip:active { background: var(--line); }
+.memo-trip:focus-visible { outline-offset: -3px; border-radius: 10px; }
+@container (max-width: 400px) {
+  .memo-main { grid-template-columns: 32px minmax(0, 1fr); }
+  .memo-once { grid-column: 2; justify-self: start; }
 }
 
 /* Eingabe */
@@ -627,8 +672,9 @@ button { font: inherit; color: inherit; }
 .spec svg { color: var(--on-stage-3); }
 .spec-ev { color: #fff; font-weight: 700; }
 .spec-ev svg { color: #fff; }
-.stage-head.is-in, .stage-foot.is-in { animation: stage-text .5s var(--out) both; }
-.stage-foot.is-in { animation-delay: .08s; }
+/* Autowechsel: Name und Ausstattung blenden neu ein. Der Tagespreis bleibt stehen und zählt um (tween in app.js), wie der Gesamtpreis. */
+.stage-head.is-in, .stage-foot.is-in .stage-specs { animation: stage-text .5s var(--out) both; }
+.stage-foot.is-in .stage-specs { animation-delay: .08s; }
 .stage-empty { grid-row: 1 / -1; display: grid; place-items: center; align-content: center; gap: 14px; color: var(--on-black-2); font-size: 15px; text-align: center; }
 
 .b-scroll { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
@@ -646,6 +692,8 @@ button { font: inherit; color: inherit; }
 .fact:last-child:nth-child(odd) dd { margin: 0; text-align: right; }
 .fact:last-child:nth-child(odd) dd small { display: inline; margin-left: 6px; }
 .fact-warn { display: inline-block; color: var(--orange-ink); font-weight: 700; white-space: nowrap; }
+/* Einweg: die Rückgabestation weicht von der Abholstation ab. Marke als Pille, wie an der Fahrzeugkarte. */
+.fact-tag { display: inline-block; margin-left: 4px; padding: 0 8px; border-radius: var(--pill); background: var(--ground); color: var(--ink); font-size: 13px; font-weight: 700; line-height: 20px; white-space: nowrap; vertical-align: 1px; }
 /* Vom Chat geändert: die Zeile leuchtet einmal auf, der neue Wert rückt ein */
 .fact.is-changed::after { content: ""; position: absolute; inset: 6px 6px -6px -10px; z-index: -1; border-radius: var(--radius-sm); background: var(--orange-soft); animation: tint 1.8s ease-out both; }
 .fact:nth-child(-n + 2).is-changed::after { inset-block-start: -8px; }
@@ -785,6 +833,9 @@ button { font: inherit; color: inherit; }
   .pass-peek b { color: var(--ink); font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase; font-size: 22px; line-height: 1; letter-spacing: .012em; white-space: nowrap; }
   .booking.is-pass .b-foot { padding-block: 10px calc(10px + env(safe-area-inset-bottom)); }
 }
+@media (min-width: 620px) and (max-width: 960px) {
+  .booking.is-pass .b-foot { grid-template-columns: minmax(0, 1fr) auto auto; } /* die drei Schritte behalten ihre Breite */
+}
 @media (prefers-reduced-motion: reduce) {
   /* Ohne Bewegung bleibt die Auskunft: die neue Änderung ist kurz getönt */
   .pass-adj li.is-new::after { animation: tint 2.4s step-end both !important; animation-duration: 2.4s !important; }
@@ -910,9 +961,13 @@ button { font: inherit; color: inherit; }
 .drop:focus-within { outline: 2px solid var(--orange); outline-offset: 2px; }
 .rule-feedback { min-height: 1.4em; font-size: 15px; font-weight: 700; color: var(--ink-2); }
 .rule-feedback:empty { display: none; }
-/* Schutz-Entscheid: eine Aussage als Zahl, darunter die Pakete nebeneinander, alle gleich gewichtet (auch "Kein Extra-Schutz").
-   Spalten mit Haarlinien statt Karten in der Karte. Nur der gewählte Firmenstandard trägt Orange: die verbindliche Entscheidung dieser Ansicht. */
+/* Schutz-Entscheid (Chef-Ansicht, zwischen den offenen Anfragen und "Entschieden"): eine Aussage als Zahl, darunter die Pakete nebeneinander,
+   alle gleich gewichtet (auch "Kein Extra-Schutz"). Spalten mit Haarlinien statt Karten in der Karte.
+   Nur der gewählte Firmenstandard trägt Orange: eine verbindliche Entscheidung des Chefs, wie "Freigeben". */
+.protect-slot { margin-top: 20px; }
+.approval + .protect-slot { margin-top: 28px; }
 .protect-slot:empty { display: none; }
+.protect { max-width: none; }
 .protect .verdict { padding-top: 10px; }
 .protect-lede { padding: 6px 16px 0; color: var(--ink-2); font-size: 15px; line-height: 1.45; max-width: 64ch; text-wrap: pretty; }
 .protect-opts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 16px; border-top: 1px solid var(--line); }
@@ -1009,6 +1064,95 @@ button { font: inherit; color: inherit; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .chat-head { background: var(--ground); backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+
+/* ---------- Bewegung: Ergänzungen ---------- */
+/* Leitlinie: jede Bewegung erklärt eine Veränderung oder bestätigt eine Handlung. Kurz (150 bis 450 ms), klein, ohne Überschwingen.
+   Gemessen und ausgelöst wird in app.js (Objekt fx): Zählwerk (roll), Gleiten (glide), Flug der Blase (fly), Auswahl der Schiene (select), Überblenden (swap). */
+
+/* Zählwerk: nur geänderte Ziffern bewegen sich. Die neue Ziffer (.rd-n) steht im Fluss und hält die Breite (Tabellenziffern), die alte liegt als ::after darüber.
+   --ry: 1 rollt nach oben (mehr), -1 nach unten (weniger). --rd staffelt von der letzten Stelle her. */
+.rd { position: relative; display: inline-block; }
+.rd-n { display: inline-block; animation: rd-in .44s var(--out) both; animation-delay: var(--rd, 0ms); }
+.rd::after { content: attr(data-was); position: absolute; left: 0; top: 0; pointer-events: none; animation: rd-out .24s var(--exit) both; animation-delay: var(--rd, 0ms); }
+@keyframes rd-in { from { opacity: 0; transform: translateY(calc(var(--ry, 1) * min(.36em, 12px))); filter: blur(2px); } }
+@keyframes rd-out { to { opacity: 0; transform: translateY(calc(var(--ry, 1) * -1 * min(.36em, 12px))); filter: blur(2px); } }
+
+/* Schiene: die weiße Auswahl ist eine Fläche (::before der Liste), die zur gewählten Fahrt gleitet, statt zu springen. Lage und Höhe setzt fx.select.
+   Die Höhe geht als Transition mit (wie die Breite des Schiebers im Rollenumschalter), weil die Karten verschieden hoch sind. */
+@media (min-width: 961px) {
+  .rail-list { position: relative; --sel-y: 0px; --sel-h: 0px; }
+  .rail-list::before { content: ""; position: absolute; left: 10px; right: 10px; top: 0; height: var(--sel-h); border-radius: var(--radius); background: var(--surface); box-shadow: 0 10px 28px rgb(0 0 0 / .4); transform: translateY(var(--sel-y)); opacity: 0; pointer-events: none; }
+  .rail-list.has-sel::before { opacity: 1; }
+  .rail-list.sel-live::before { transition: transform .42s var(--spring), height .42s var(--spring); }
+  .rail-list.has-sel .case[aria-current="true"], .rail-list.has-sel .case[aria-current="true"]:hover { background: transparent; box-shadow: none; }
+  .rail-list.is-boot::before { animation: fade .4s ease-out backwards; }
+}
+/* Erstes Erscheinen: die Fahrten steigen einmal gestaffelt ein (.is-boot, nur beim ersten Zeichnen). Danach bewegt sich nur, was sich ändert:
+   eine neue Fahrt steigt ein, ein neuer Status rückt ein, "Reserviert" setzt seinen Haken, eine neue Meldung tönt die Zeile einmal. */
+.rail-list.is-boot .case { animation: rise .42s var(--out) backwards; animation-delay: calc(var(--n, 0) * 34ms); }
+.rail-list .case:nth-child(2) { --n: 1; }
+.rail-list .case:nth-child(3) { --n: 2; }
+.rail-list .case:nth-child(4) { --n: 3; }
+.rail-list .case:nth-child(5) { --n: 4; }
+.rail-list .case:nth-child(n + 6) { --n: 5; }
+.case.is-new { animation: rise .42s var(--out) backwards; }
+.case-line > .is-shift { animation: step-in .36s var(--spring) backwards; }
+.case-line > .tag-done.is-shift svg { animation: pop .5s var(--out) .08s backwards; }
+.case.is-alerted::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--alert-glow); pointer-events: none; animation: tint 1.8s ease-out both; }
+/* Der Punkt der neuen Meldung pulsiert viermal und steht dann still: keine Dauerschleife neben Text */
+.tag-alert i::after { animation-iteration-count: 4; }
+
+/* Buchung: beim Öffnen einer Fahrt blenden Fakten und Fuß ein (das Auto fährt ohnehin ein). Läuft nur beim Aufbau der Spalte, nicht bei jeder Änderung. */
+.booking .b-scroll, .booking .b-foot { animation: fade .28s ease-out; }
+/* Regelstatus wechselt (passt, über Budget): die Zeile rückt neu ein, ihr Zeichen setzt sich */
+.check.is-shift { animation: fact-in .5s var(--out) backwards; }
+.check.is-shift svg { animation: pop .45s var(--out) .06s backwards; }
+/* Beantworteter Punkt: blendet an seiner alten Stelle aus (fx.glide), die übrigen Teile des Fußes rücken nach */
+.is-ghost { position: absolute; margin: 0; pointer-events: none; }
+/* Jetzt buchen, Freigeben: der gedrückte Knopf tauscht seinen Inhalt weich gegen den Ladezustand */
+:is(.cta, .btn).is-busy > span:not(.spinner) { animation: step-in .28s var(--spring) backwards; }
+:is(.cta, .btn).is-busy > .spinner { animation: spin .7s linear infinite, fade .2s ease-out backwards; }
+/* Gebucht: der Verlauf löst den Knopf ab und baut sich nacheinander auf. Erst "Gebucht", dann die Strecke, dann "Freigabe läuft". */
+.steps.is-fresh:not(.from-half, .is-compact) { animation: step-in .4s var(--spring) backwards; }
+.steps.is-fresh:not(.from-half, .is-compact)::after { animation-delay: .14s; }
+.steps.is-fresh:not(.from-half, .is-compact) li.is-now > * { animation: fade .32s ease-out .32s backwards; }
+.steps.is-fresh + .b-fine { animation: fade .4s ease-out .3s backwards; }
+/* Jeder Haken zeichnet sich, sobald sein Punkt gesetzt ist */
+.steps li.is-new svg path { animation: check-draw .3s ease-out .14s backwards; }
+.steps li.is-new + li.is-new svg path { animation-delay: .42s; }
+.steps.is-compact li.is-new + li.is-new svg path { animation-delay: .34s; }
+/* Reserviert: der ruhige Höhepunkt. Das Ziel wird grün, ein Ring läuft genau einmal nach außen. */
+.steps li.is-goal i { position: relative; }
+.steps li.is-goal.is-new i::after { content: ""; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 2px var(--ok); opacity: 0; pointer-events: none; animation: goal-ring 1.1s var(--out) .46s; }
+@keyframes check-draw { from { stroke-dasharray: 20; stroke-dashoffset: 20; } to { stroke-dasharray: 20; stroke-dashoffset: 0; } }
+@keyframes goal-ring { from { opacity: .55; transform: scale(1); } to { opacity: 0; transform: scale(2.3); } }
+/* Chef: die eben entschiedene Karte gleitet unter "Entschieden" (fx.glide), ihr Zeichen setzt sich */
+.approval.is-fresh .approval-result svg { animation: pop .45s var(--out) .14s backwards; }
+
+/* Firmenregeln: neue Regeln (etwa aus dem PDF) erscheinen nacheinander, jede leuchtet einmal auf. --k setzt renderRulesMain. */
+.rule-row.is-changed { animation: flash 1.8s ease-out backwards, part .4s var(--spring) backwards; animation-delay: calc(var(--k, 0) * 70ms); }
+
+/* Antwort per Chip: die eigene Blase kommt vom angetippten Chip (fx.fly), die Einblendung von unten entfällt dann */
+.msg-user.is-flown .bubble { animation: none; }
+
+/* Rollenwechsel: die Ansichten blenden über (fx.swap). Die Kopfzeile nimmt nicht teil, damit der Schieber ungestört gleitet. Klicks gehen durch. */
+.top { view-transition-name: orca-top; }
+::view-transition { pointer-events: none; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .26s; animation-timing-function: ease-out; }
+::view-transition-old(orca-top) { display: none; }
+::view-transition-new(orca-top) { animation: none; mix-blend-mode: normal; }
+
+/* Druck auf das Zeichen oben links */
+.brand img { transition: transform .12s ease-out; }
+.brand:active img { transform: scale(.94); }
+
+@media (prefers-reduced-motion: reduce) {
+  /* Zählwerk: kurze Überblendung statt Rollen. Ansichtswechsel: kürzere Blende. Neue Meldung: die Zeile bleibt kurz getönt. */
+  .rd-n { animation: fade .18s ease-out both !important; animation-duration: .18s !important; animation-delay: 0s !important; }
+  .rd::after { animation: hide .18s ease-out both !important; animation-duration: .18s !important; animation-delay: 0s !important; }
+  .case.is-alerted::after { animation: tint 1.8s step-end both !important; animation-duration: 1.8s !important; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .12s; }
 }
 
 /* ---------- Entscheidungs-Stapel ---------- */

@@ -307,7 +307,7 @@ def list_cases(request: Request):
     adhoc = sorted((c for c in cases.CASES.values() if c.get("adhoc")), key=lambda c: (c["status"] != "draft", c["event"]["start"]))
     items = adhoc + items  # Ad-hoc-Buchungen oben, Entwürfe zuerst
     return {"source": source, "events": len(evs), "employee": COMPANY["employee"], "company": COMPANY["company"],
-            "cases": [cases.summary(c) for c in items]}
+            "cases": [cases.summary(c) for c in items], "preferences": cases.preferences()}
 
 
 @app.post("/api/cases/new")
@@ -492,6 +492,20 @@ def delete_rule(rule_id: str):
 def case_activity(case_id: str):
     """Live-Protokoll: was der Agent im laufenden Zug gerade tut. { busy, steps: [Text] }"""
     return cases.activity(get_case(case_id))
+
+
+@app.get("/api/preferences")
+def list_preferences():
+    """Wie immer: was sich Orca für alle Fahrten gemerkt hat. { preferences: [{ id, text, kind, value, why, from, at }] }"""
+    return {"preferences": cases.preferences()}
+
+
+@app.delete("/api/preferences/{pref_id}")
+def delete_preference(pref_id: str):
+    """Vergisst eine Vorliebe. Offene Fahrten, die sie angepasst hat, gehen auf ihren Vorschlag davor zurück."""
+    if not cases.forget(pref_id):
+        raise HTTPException(404, "Diese Vorliebe gibt es nicht mehr")
+    return {"preferences": cases.preferences()}
 
 
 @app.post("/api/demo/flight-cancelled")
