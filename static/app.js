@@ -913,6 +913,7 @@ function approvalCard(d, limit, was = '') {
     <div class="approval-main">
       ${top}
       ${checkHtml(b, b.check.notes.join('. ') || b.check.reason)}
+      ${a.alternative ? `<p class="approval-note"><b>Mehrkosten ${eur.format(a.alternative.extra)}</b> gegenüber dem günstigsten passenden Auto im Budget (${esc(a.alternative.title)}, ${eur.format(a.alternative.price_total)}).</p>` : ''}
       ${d.note ? `<p class="approval-note"><b>Begründung von ${first}:</b> ${esc(d.note)}</p>` : ''}
       ${factsHtml(b)}
       <div class="approval-actions">

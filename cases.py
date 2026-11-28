@@ -1706,7 +1706,14 @@ def checkout(c: dict) -> dict:
         if not b or not b["can_checkout"] or c["status"] not in ("open", "declined"):
             raise ValueError("Die Buchung ist noch nicht vollständig.")
         c["status"] = "pending"
-        c["approval"] = {"requested_at": time.time(), "note": c.get("note"), "decided_at": None, "decision": None, "comment": None, "reservation": None}
+        alt = None
+        if not b["check"]["compliant"]:  # für die Karte des Chefs: was hätte das Auto im Budget gekostet
+            best = _safe(lambda: _choose([o for o in offers_for(b) if o["compliant"]], c))
+            if best and best["id"] != (b["offer"] or {}).get("id"):
+                alt = {"title": best["title"], "price_total": best["price_total"],
+                       "extra": round(b["offer"]["price_total"] - best["price_total"], 2)}
+        c["approval"] = {"requested_at": time.time(), "note": c.get("note"), "decided_at": None, "decision": None, "comment": None,
+                         "reservation": None, "alternative": alt}
         b["changed"] = []
         c["seq"] += 1
         c["messages"].append(_msg("agent", f"Gebucht. Die Freigabe liegt jetzt bei **{EMP['approver']}**, ich melde mich, sobald er entschieden hat.",
