@@ -5,6 +5,12 @@ import re
 from datetime import date, datetime, timedelta
 
 
+def demo_day0(today: date) -> date:
+    """Tag 0 der Demo-Daten (demo/calendar.json, demo/signals.json): der nächste Montag, heute eingeschlossen.
+    So liegen die Demo-Termine immer auf denselben Wochentagen, egal an welchem Tag die Demo läuft."""
+    return today + timedelta(days=-today.weekday() % 7)
+
+
 # Flughafen-Codes in Termintiteln wie "Flug MUC-PAR". ponytail: kleine Liste, bei Bedarf ergänzen.
 IATA = {"MUC": "München", "PAR": "Paris", "CDG": "Paris", "ORY": "Paris", "HAM": "Hamburg", "DUS": "Düsseldorf", "BER": "Berlin",
         "STR": "Stuttgart", "FRA": "Frankfurt", "CGN": "Köln", "NUE": "Nürnberg", "HAJ": "Hannover", "LEJ": "Leipzig", "DRS": "Dresden",

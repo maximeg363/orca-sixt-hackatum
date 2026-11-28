@@ -19,6 +19,8 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+import trips
+
 TZ = ZoneInfo("Europe/Berlin")
 DEMO = Path(__file__).with_name("demo")
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
@@ -38,7 +40,7 @@ class Source:
 
 def _fill(text: str) -> str:
     """Platzhalter relativ zu heute: {date+3} December 3, 2026, {dow+3} Thursday, {iso+3 09:40} 2026-12-03T09:40, {day+3} 2026-12-03."""
-    today = datetime.now(TZ).date()
+    today = trips.demo_day0(datetime.now(TZ).date())  # same day 0 as demo/calendar.json
 
     def rep(m):
         kind, n, rest = m.group(1), int(m.group(2)), (m.group(3) or "").strip()

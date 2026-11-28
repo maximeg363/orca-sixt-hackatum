@@ -194,7 +194,7 @@ def simplify(e: dict) -> dict:
 
 def mock_events() -> list[dict]:
     """Demo-Termine relativ zu heute, damit sie immer in den nächsten 4 Wochen liegen."""
-    today = datetime.now(BERLIN).date()
+    today = trips.demo_day0(datetime.now(BERLIN).date())  # Tag 0 ist ein Montag: die Termine fallen nie aufs Wochenende
     out = []
     for i, m in enumerate(json.loads(Path(__file__).with_name("demo").joinpath("calendar.json").read_text())):
         day = today + timedelta(days=m["day"])
@@ -417,9 +417,9 @@ def list_cases(request: Request):
     source, evs = fetch_events(request)
     cases.ensure(evs)
     order = {e["id"]: i for i, e in enumerate(evs)}
-    items = sorted((c for c in cases.CASES.values() if c["id"] in order), key=lambda c: order[c["id"]])
-    adhoc = sorted((c for c in cases.CASES.values() if c.get("adhoc")), key=lambda c: (c["status"] != "draft", c["event"]["start"]))
-    items = adhoc + items  # Ad-hoc-Buchungen oben, Entwürfe zuerst
+    items = [c for c in cases.CASES.values() if c["id"] in order or c.get("adhoc")]
+    # Entwürfe (noch ohne Tag) oben, danach alle Fahrten nach Datum, Ad-hoc und Kalender gemischt
+    items.sort(key=lambda c: (c["status"] != "draft", c["event"]["start"][:16], order.get(c["id"], -1)))
     return {"source": source, "events": len(evs), "employee": COMPANY["employee"], "company": COMPANY["company"],
             "cases": [cases.summary(c) for c in items], "preferences": cases.preferences()}
 
@@ -452,6 +452,8 @@ def post_message(case_id: str, body: dict = Body(...)):
         if not text:
             raise HTTPException(400, "Empty message")
         return cases.detail(cases.adhoc_chat(c, text[:1000]))
+    if c["status"] == "linked":  # läuft über eine andere Fahrt: hier gibt es nichts zu ändern
+        return cases.detail(cases.linked_reply(c, str(body.get("text") or body.get("label") or "").strip()[:1000]))
     if not c["booking"] or c["status"] == "preparing":  # preparing mit Buchung: das Modell schaut gerade noch auf den Vorschlag
         raise HTTPException(409, "The proposal is still being prepared")
     action = body.get("action")

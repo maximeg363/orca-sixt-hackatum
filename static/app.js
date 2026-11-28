@@ -1058,7 +1058,7 @@ function renderThread(full) {
     watchBuild(d.id);
     scrollDown(!full);
   }
-  if (d.status === 'error') thread.innerHTML = agentMsg(`<div class="msg-text"><p>I could not get an offer from SIXT for this meeting: ${esc(d.error || 'unknown error')}.</p></div><div class="chips"><button type="button" class="chip" data-retry>Try again</button></div>`, 'is-temp');
+  if (d.status === 'error') thread.insertAdjacentHTML('beforeend', agentMsg(`<div class="msg-text"><p>I could not get an offer from SIXT for this meeting: ${esc(d.error || 'unknown error')}.</p></div><div class="chips"><button type="button" class="chip" data-retry>Try again</button></div>`, 'is-temp')); // the conversation before stays visible
   syncSelection(d);
   renderSuggest(d);
   watchWriting(); // eine Nachricht, deren Text das Modell gerade erst schreibt, wächst live weiter
@@ -1189,7 +1189,7 @@ function factsHtml(b, changed = () => '') {
     <div class="fact${changed('station', 'pickup')}"><dt>${I.key(15)}Pickup</dt><dd>${whenHtml(b.pickup)}<small title="${esc(b.station.address || '')}">${esc(b.station.title)}</small></dd></div>
     <div class="fact${changed('station', 'return', 'return_station')}"><dt>${I.back(15)}Return</dt><dd>${whenHtml(b.return)}<small${b.return_station ? ` title="${esc(b.return_station.address || '')}"` : ''}>${esc((b.return_station || b.station).title)}${b.return_station ? ' <b class="fact-tag">One-way</b>' : ''}</small></dd></div>
     <div class="fact${changed('protection')}"><dt>${I.shield(15)}Protection</dt><dd>${esc(b.protection_info.title)}<small>${esc(b.protection_info.text || '')}</small></dd></div>
-    ${km ? `<div class="fact${changed('mileage')}"><dt>${ICO.road}Mileage</dt><dd>${esc(km.title)}<small>${b.trip_km != null ? `${b.trip_round ? 'Round trip' : 'Whole trip'} about ${esc(b.trip_km)} km` : esc(km.text || '')}${over ? ` <b class="fact-warn">${esc(over)} km over</b>` : ''}</small></dd></div>` : ''}
+    ${km ? `<div class="fact${changed('mileage')}"><dt>${ICO.road}Mileage</dt><dd>${esc(km.title)}${km.included_km != null ? ' included' : ''}<small>${b.trip_km != null ? `Your route: ${b.trip_round ? 'round trip' : 'whole trip'} about ${esc(b.trip_km)} km` : esc(km.text || '')}${over ? ` <b class="fact-warn">${esc(over)} km over</b>` : ''}</small></dd></div>` : ''}
     ${extras.length ? `<div class="fact${changed('extras')}"><dt>${ICO.plus}Extras</dt><dd>${extras.map((x) => esc(x.title || x.label)).join(', ')}</dd></div>` : ''}
     <div class="fact"><dt>${I.tag(15)}Cost center</dt><dd>${esc(kst)}${b.project ? `<small>${esc(b.project)}</small>` : ''}</dd></div>
   </dl>`;
@@ -1327,7 +1327,7 @@ function bookingFoot(d, prev = null) {
   const soft = (b.assumed || []).filter((m) => m.key !== 'project');
   const asks = n || soft.length ? `<div class="open-list">${b.missing.map((m) => `<button type="button" class="open-item" data-ask="${esc(m.key)}">${esc(m.label)}</button>`).join('')}${soft.map((m) => `<button type="button" class="open-item is-soft" data-ask="${esc(m.key)}" title="Not right? Click and Orca will ask in the chat">${esc(m.label)}</button>`).join('')}</div>` : '';
   // Der Knopf heißt immer nach der Aktion. Gesperrt trägt er ein Schloss, der Grund steht als offene Punkte direkt darüber.
-  const label = d.status === 'declined' ? 'Book again' : b.check.compliant ? 'Book now' : 'Book and request approval';
+  const label = d.status === 'declined' ? 'Request again' : b.check.compliant ? 'Book now' : 'Book and request approval';
   const why = n === 1 ? 'Locked, 1 question is still open' : `Locked, ${n} questions are still open`;
   // Was nach dem Klick passiert, in einem Satz: mit Vollmacht reserviert Orca selbst (booking.self_approve), sonst entscheidet der Chef.
   const fine = b.can_checkout ? `<p class="b-fine">${b.self_approve ? `Within ${esc(b.approver)}'s booking mandate, Orca reserves right away.` : `${esc(b.approver)} approves next.`} You pay at pickup.</p>` : '';
@@ -2052,7 +2052,7 @@ function ruleAsk(d) {
   const first = esc(d.employee.name.split(' ')[0]);
   const r = ruleAnswers.get(ruleKey(d));
   if (!r) {
-    return `<div class="rule-ask" role="group" aria-label="Turn decline reason into a rule"><span class="rule-ask-q">Apply this from now on?</span>
+    return `<div class="rule-ask" role="group" aria-label="Turn decline reason into a rule"><span class="rule-ask-q">Turn “${esc(a.comment)}” into a rule?</span>
       <button type="button" class="chip" data-rule-scope="company">For everyone</button>
       <button type="button" class="chip" data-rule-scope="${esc(d.employee.id)}">Only for ${first}</button>
       <button type="button" class="chip" data-rule-scope="once">Just this once</button></div>`;
@@ -2894,6 +2894,12 @@ async function tick() {
 }
 
 async function init() {
+  const linked = new URLSearchParams(location.search); // Link mit ?case=demo-3: dieselbe Fahrt wie #demo-3
+  if (linked.get('case')) {
+    const id = linked.get('case');
+    linked.delete('case');
+    history.replaceState(null, '', `${location.pathname}${linked.toString() ? `?${linked}` : ''}#${encodeURIComponent(id)}`);
+  }
   let data;
   try {
     data = await loadCases();
