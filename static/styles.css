@@ -1094,11 +1094,11 @@ button { font: inherit; color: inherit; }
 .person[aria-current="true"] .row-sub { color: var(--on-black-2); }
 .person-ico { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); font-size: 13px; font-weight: 700; color: var(--ink-2); }
 .person[aria-current="true"] .person-ico { background: #fff; box-shadow: none; color: var(--ink); }
-.person-count { font-size: 13px; font-weight: 700; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.person[aria-current="true"] .person-count { color: var(--on-black-2); }
+.person-count { font-size: 12px; font-weight: 700; color: var(--ink); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); padding: 2px 8px; border-radius: var(--pill); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.person[aria-current="true"] .person-count { color: var(--on-black); background: rgb(255 255 255 / .12); box-shadow: none; }
 .rules-main { display: grid; gap: 16px; min-width: 0; }
 .rules-head h2 { font-size: 22px; font-weight: 700; line-height: 1.2; letter-spacing: -.01em; }
-.rules-head .row-sub { display: block; margin-top: 3px; color: var(--ink-2); font-size: 15px; }
+.rules-head .row-sub { color: var(--ink-3); font-size: 17px; font-weight: 400; }
 .rules-card { max-width: none; }
 .rule-rows { list-style: none; margin: 0; padding: 6px 0 4px; }
 .rule-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto 36px; gap: 12px; align-items: center; padding: 9px 10px 9px 16px; }
@@ -1112,12 +1112,12 @@ button { font: inherit; color: inherit; }
 .rules-empty { padding: 6px 16px 16px; color: var(--ink-2); font-size: 15px; line-height: 1.45; max-width: 62ch; }
 .add-rule { display: grid; gap: 20px; padding: 14px 16px 16px; }
 .add-rule form label { font-weight: 700; font-size: 15px; }
-.budget-form { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
-.budget-input { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); transition: border-color .15s ease-out; }
-.budget-input:focus-within { border-color: var(--ink); }
-.budget-input input { width: 72px; border: 0; outline: none; font: inherit; font-size: 17px; font-weight: 700; background: transparent; color: var(--ink); font-variant-numeric: tabular-nums; }
-.budget-input span { color: var(--ink-3); font-weight: 700; }
-.budget-form .btn, .rule-text-form .btn { min-height: 44px; padding: 0 18px; font-size: 15px; }
+.budget-form { display: grid; gap: 10px; }
+.budget-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.budget-val { font-family: var(--display); font-weight: 900; font-stretch: condensed; font-size: 30px; line-height: 1; }
+.budget-val small { font-family: var(--text); font-size: 13px; font-weight: 700; color: var(--ink-3); text-transform: uppercase; letter-spacing: .06em; }
+.budget-form input[type="range"] { width: 100%; margin: 4px 0; accent-color: var(--black); cursor: pointer; }
+.rule-text-form .btn { min-height: 44px; padding: 0 18px; font-size: 15px; }
 .rule-text-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 10px; align-items: end; }
 .rule-text-form label { grid-column: 1 / -1; }
 .rule-text-form textarea { font: inherit; font-size: 15px; line-height: 1.45; resize: vertical; min-height: 44px; padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); transition: border-color .15s ease-out; }
@@ -1165,11 +1165,12 @@ button { font: inherit; color: inherit; }
 
 /* ---------- Limit-Spiegel (Einstellungen, direkt unter dem Budgetfeld) ---------- */
 /* Eine Zeile Text, kein eigener Kasten: Sie gehört zum Feld darüber. Beim Neurechnen wird sie kurz blasser, die Höhe bleibt stehen. */
-.limit-mirror { flex: 1 1 100%; max-width: 80ch; min-height: 2.9em; color: var(--ink-2); font-size: 15px; line-height: 1.45; text-wrap: pretty; transition: opacity .15s ease-out; }
-.limit-mirror b { color: var(--ink); }
-.limit-then { display: block; }
+.limit-mirror { display: flex; flex-wrap: wrap; gap: 10px 28px; min-height: 2.9em; color: var(--ink-2); font-size: 13px; line-height: 1.35; transition: opacity .15s ease-out; }
+.lm-fig { display: grid; gap: 4px; min-width: 0; }
+.lm-fig b { font-family: var(--display); font-weight: 900; font-stretch: condensed; font-size: 24px; line-height: 1; color: var(--ink); }
+.limit-then { flex-basis: 100%; font-size: 14px; }
 .limit-mirror.is-loading { opacity: .5; }
-.limit-foot { flex: 1 1 100%; max-width: 78ch; margin-top: -4px; color: var(--ink-3); font-size: 13px; line-height: 1.45; }
+.limit-foot { margin: 0; color: var(--ink-3); font-size: 13px; line-height: 1.45; }
 .limit-mirror:empty, .limit-foot:empty { display: none; }
 
 /* ---------- Vollmacht mit Deckel (Einstellungen, bei den Firmenregeln der ganzen Firma) ---------- */

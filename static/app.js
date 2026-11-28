@@ -2150,7 +2150,7 @@ function renderPeople() {
   $('people').innerHTML = d.people.map((p) => `<button type="button" class="person" data-person="${esc(p.id)}" aria-current="${p.id === state.person}">
       <span class="person-ico">${p.id === 'company' ? I.tag(16) : esc(p.name.split(' ').map((w) => w[0]).join(''))}</span>
       <span><span class="row-title">${esc(p.name)}</span><br><span class="row-sub">${esc(p.role)}</span></span>
-      <span class="person-count num">${p.count || ''}</span>
+      ${p.count ? `<span class="person-count num">${p.count} ${p.id === 'company' ? '' : 'own '}${p.count === 1 ? 'rule' : 'rules'}</span>` : ''}
     </button>`).join('');
 }
 
@@ -2160,24 +2160,26 @@ function renderRulesMain() {
   const own = d.rules.filter((r) => r.scope === state.person);
   const isCompany = state.person === 'company';
   const budget = own.find((r) => r.kind === 'max_price_per_day');
-  const list = own.length
-    ? `<ul class="rule-rows">${own.map((r) => `<li class="rule-row${state.fresh.has(r.id) ? ' is-changed' : ''}"><span class="row-ico">${KIND_ICON[r.kind]()}</span><span><span class="rule-text">${esc(r.text)}</span>${r.kind === 'note' ? '<br><span class="row-sub">Note for Orca, not checked automatically</span>' : ''}</span><span class="rule-source">${esc(SOURCE[r.source] || '')}</span><button type="button" class="rule-del" data-del="${esc(r.id)}" aria-label="Remove rule: ${esc(r.text)}">${I.x(14)}</button></li>`).join('')}</ul>`
-    : `<p class="rules-empty">${isCompany ? 'No company rules yet. Upload your travel policy or add the first rule.' : `Only the company rules apply to ${esc(p.name.split(' ')[0])}. Set here what is different for ${esc(p.name.split(' ')[0])}.`}</p>`;
+  const base = d.rules.find((r) => r.scope === 'company' && r.kind === 'max_price_per_day'); // ohne eigenes Budget gilt das der Firma
+  const rows = own.filter((r) => r.kind !== 'max_price_per_day'); // das Budget steht nur am Regler darunter
+  const list = rows.length
+    ? `<ul class="rule-rows">${rows.map((r) => `<li class="rule-row${state.fresh.has(r.id) ? ' is-changed' : ''}"><span class="row-ico">${KIND_ICON[r.kind]()}</span><span><span class="rule-text">${esc(r.text)}</span>${r.kind === 'note' ? '<br><span class="row-sub">Note for Orca, not checked automatically</span>' : ''}</span><span class="rule-source">${esc(SOURCE[r.source] || '')}</span><button type="button" class="rule-del" data-del="${esc(r.id)}" aria-label="Remove rule: ${esc(r.text)}">${I.x(14)}</button></li>`).join('')}</ul>`
+    : own.length ? '' : `<p class="rules-empty">${isCompany ? 'No company rules yet. Upload your travel policy or add the first rule.' : `Only the company rules apply to ${esc(p.name.split(' ')[0])}. Set here what is different for ${esc(p.name.split(' ')[0])}.`}</p>`;
   const eff = isCompany ? '' : `<section class="rules-sec" aria-labelledby="h-effective">${secHead('h-effective', 'What applies overall')}<div class="widget rules-card"><ul class="rule-list">${d.effective[state.person].map((l) => `<li>${I.check(16)}<span>${esc(l)}</span></li>`).join('')}</ul><p class="w-note">Company rules plus personal rules. Personal rules take priority.</p></div></section>`;
   // Reihenfolge für die ganze Firma: Regeln (Liste und Hinzufügen in einer Karte), Schutz-Standard, Vollmacht. Für eine Person: ihre Regeln, dann was insgesamt gilt.
   // Jeder Abschnitt hat denselben Kopf (secHead) über genau einer Karte, die Fußnote steht immer als letzte Zeile der Karte.
   $('rules-main').innerHTML = `
-    <header class="rules-head"><h2>${esc(p.name)}</h2><p class="row-sub">${isCompany ? `Applies to everyone at ${esc(d.company)}` : `${esc(p.role)} · personal rules`}</p></header>
+    <header class="rules-head"><h2>${esc(p.name)}<span class="row-sub"> · ${esc(isCompany ? d.company : p.role)}</span></h2></header>
     <section class="rules-sec" id="rules-list" aria-labelledby="h-rules-list">
       ${secHead('h-rules-list', isCompany ? 'Rules' : 'Personal rules', own.length ? `${own.length} active` : '')}
       <div class="widget rules-card">
         ${list}
         <div class="w-body add-rule">
           <form class="budget-form" id="budget-form">
-            <label for="budget">Budget per day</label>
-            <span class="budget-input"><input id="budget" type="number" min="10" max="2000" step="5" inputmode="numeric" placeholder="90" value="${budget ? esc(budget.value) : ''}"><span>€</span></span>
-            <button type="submit" class="btn btn-line">${budget ? 'Change' : 'Set'}</button>
+            <span class="budget-top"><label for="budget">Budget per day</label><output class="budget-val num" id="budget-val" for="budget">${budget ? esc(money(budget.value)) : base && !isCompany ? `${esc(money(base.value))} <small>company</small>` : 'No limit'}</output></span>
+            <input id="budget" type="range" min="20" max="${Math.max(300, budget?.value || 0)}" step="5" value="${esc((budget || base)?.value ?? 90)}" aria-describedby="limit-mirror">
             ${LIMIT_MIRROR}
+            <p class="limit-foot" id="limit-foot"></p>
           </form>
           <div class="quick-rules" role="group" aria-labelledby="quick-label"><span class="add-label" id="quick-label">Common rules</span>
             <div class="chips">${QUICK.map(([k, v, label]) => `<button type="button" class="chip" data-quick="${k}|${v}">${label}</button>`).join('')}</div></div>
@@ -2193,7 +2195,6 @@ function renderRulesMain() {
           <input id="pdf" type="file" accept="application/pdf,.pdf" class="sr-only">
         </label>
         <p class="rule-feedback" id="rule-feedback" role="status">${esc(state.ruleNote)}</p>
-        <p class="w-note" id="limit-foot"></p>
       </div>
     </section>
     ${eff}
@@ -2206,7 +2207,7 @@ function renderRulesMain() {
     refreshProtect();
     refreshMandate();
   }
-  askLimit($('budget').value, 0); // Limit-Spiegel: für den Wert im Feld, sonst für das heutige Limit
+  askLimit(budget ? $('budget').value : '', 0); // Limit-Spiegel: für das gesetzte Budget, sonst für das heutige Firmenlimit
 }
 
 function renderRules() {
@@ -2258,10 +2259,6 @@ $('rules-main').addEventListener('click', (ev) => {
 
 $('rules-main').addEventListener('submit', (ev) => {
   ev.preventDefault();
-  if (ev.target.id === 'budget-form') {
-    const v = $('budget').value;
-    if (v) ruleAction(() => addRule(state.person, 'max_price_per_day', Number(v)), () => `Budget set to €${v} per day.`);
-  }
   if (ev.target.id === 'rule-text-form') {
     const t = $('rule-text').value.trim();
     if (t) ruleAction(() => addRuleText(state.person, t), (res) => addedText(res, 'your sentence'));
@@ -2398,24 +2395,11 @@ $('rules-main').addEventListener('click', async (ev) => {
 });
 
 // ---------- Limit-Spiegel (Einstellungen, am Budgetfeld der Firmenregeln) ----------
-// Eine Zeile unter dem Feld: was das getippte Limit an echten SIXT-Angeboten der anstehenden Fahrten erlaubt, dazu der Vergleich mit heute.
-// Rechnet beim Tippen neu (entprellt). Gespeichert wird das Limit erst mit dem Knopf daneben.
+// Kennzahlen unter dem Budget-Regler: was das Limit an echten SIXT-Angeboten der anstehenden Fahrten erlaubt, dazu der Vergleich mit heute.
+// Rechnet beim Ziehen neu (entprellt), gespeichert wird beim Loslassen. Das Budget steht nur am Regler, nicht zusätzlich als Regelzeile.
 import { loadLimitPreview } from './api.js';
 const limitMirror = { view: null, note: '', scope: '', loading: false, timer: 0, seq: 0 };
 const LIMIT_MIRROR = '<p class="limit-mirror num" id="limit-mirror" role="status"></p>'; // die Fußnote dazu (#limit-foot) ist die letzte Zeile der Regelkarte
-
-function limitText(v) {
-  const n = v.trips;
-  const ok = n - v.none;
-  const other = v.switch ? `, ${v.switch} of them ${v.switch === 1 ? 'needs' : 'need'} a different car` : '';
-  const lost = v.none ? `, ${v.none} ${v.none === 1 ? 'is' : 'are'} left without a matching car` : '';
-  let trips;
-  if (!n) trips = 'no upcoming trip is affected right now';
-  else if (n === 1) trips = v.none ? 'the upcoming trip is left without a matching car' : `the upcoming trip stays bookable${v.switch ? ', but needs a different car' : ''}`;
-  else if (!ok) trips = `none of the ${n} trips stays bookable`;
-  else trips = `${ok} of ${n} trips ${ok === 1 ? 'stays' : 'stay'} bookable${other}${lost}`;
-  return `${trips}. ${v.top ? `Most expensive allowed car: ${v.top.title} (${eur.format(v.top.price_day)} per day)` : 'No loaded offer fits this limit'}.`;
-}
 
 function paintLimit() {
   const el = $('limit-mirror');
@@ -2426,8 +2410,13 @@ function paintLimit() {
     el.textContent = limitMirror.note;
   } else if (v) {
     const isToday = v.today_max != null && Math.abs(v.today_max - v.max) < 0.005;
-    const then = v.today ? `With your current limit of ${money(v.today.max)}: ${v.today.top ? `${v.today.top.title} (${eur.format(v.today.top.price_day)})` : 'no matching offer'}.` : v.today_max == null ? 'No limit applies today.' : '';
-    el.innerHTML = `<b>${isToday ? `With your current limit of ${esc(money(v.max))} per day` : `At ${esc(money(v.max))} per day`}:</b> ${esc(limitText(v))}${then ? `<span class="limit-then">${esc(then)}</span>` : ''}`;
+    const then = isToday ? '' : v.today ? `Today at ${money(v.today.max)}: ${v.today.top ? `${v.today.top.title} (${eur.format(v.today.top.price_day)})` : 'no matching offer'}.` : v.today_max == null ? 'No limit applies today.' : '';
+    const fig = (n, label) => `<span class="lm-fig"><b>${n}</b>${label}</span>`;
+    el.innerHTML = (v.trips
+      ? fig(`${v.trips - v.none} / ${v.trips}`, 'trips bookable') + fig(v.switch, v.switch === 1 ? 'needs another car' : 'need another car')
+      : fig('0', 'upcoming trips affected'))
+      + (v.top ? fig(esc(eur.format(v.top.price_day)), `top car: ${esc(v.top.title)}`) : fig('none', 'no loaded offer fits'))
+      + (then ? `<span class="limit-then">${esc(then)}</span>` : '');
   } else {
     el.textContent = '';
   }
@@ -2469,8 +2458,17 @@ function askLimit(raw, delay = 250) {
   }, delay);
   return undefined;
 }
+// Regler: beim Ziehen rechnet der Spiegel mit, beim Loslassen wird gespeichert (kein eigener Knopf)
 $('rules-main').addEventListener('input', (ev) => {
-  if (ev.target.id === 'budget') askLimit(ev.target.value);
+  if (ev.target.id !== 'budget') return;
+  $('budget-val').textContent = money(ev.target.value);
+  askLimit(ev.target.value);
+});
+$('rules-main').addEventListener('change', (ev) => {
+  if (ev.target.id !== 'budget') return;
+  const v = Number(ev.target.value);
+  ruleAction(() => addRule(state.person, 'max_price_per_day', v), () => `Budget set to ${money(v)} per day.`)
+    .then(() => $('budget')?.focus({ preventScroll: true })); // die Liste wird neu gezeichnet, mit Pfeiltasten geht es danach weiter
 });
 
 // ---------- Vollmacht mit Deckel (Chef) ----------
