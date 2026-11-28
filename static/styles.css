@@ -711,7 +711,8 @@ button { font: inherit; color: inherit; }
 .cmp td small { display: block; margin-top: 1px; font-size: 13px; font-weight: 400; color: var(--ink-3); }
 .cmp td.is-worse, .cmp td.is-worse small { color: var(--orange-ink); }
 .cmp td.is-better { color: var(--ok); }
-.cmp-acts { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px 16px; border-top: 1px solid var(--line); }
+/* Die Antwort steht direkt unter dem Urteil, vor den Einzelheiten: am Schalter zählt die Entscheidung, die Tabelle belegt sie */
+.cmp-acts { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 16px; }
 .msg.is-old .cmp-acts { display: none; }
 @container (max-width: 460px) {
   .cmp thead td { width: 78px; }

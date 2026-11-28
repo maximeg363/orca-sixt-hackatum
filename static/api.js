@@ -83,6 +83,10 @@ export const retryCase = (id) => post(`/api/cases/${encodeURIComponent(id)}/retr
 
 // Freigaben für den Chef: { approver, guidelines, approvals: [case] }
 export const loadApprovals = () => json('/api/approvals');
+// decision: 'approve' | 'decline' | 'counter'. counter gibt den Gegenvorschlag frei, den die Anfrage mitbringt:
+// approval.counter { offer, price_total, saving, requested: { title, price_total }, needs: { seats, bags, automatic, from: [Quelle] } },
+// nur bei Anfragen über den Firmenregeln und nur, wenn ein Auto im Budget die erkennbaren Anforderungen erfüllt.
+// Danach steht in approval.countered { from, from_total, to, saving, why }, was statt des Wunsches freigegeben wurde.
 export const decide = (id, decision, comment) => post(`/api/approvals/${encodeURIComponent(id)}`, { decision, comment });
 
 export const resetDemo = () => post('/api/demo/reset');

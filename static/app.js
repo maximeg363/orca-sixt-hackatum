@@ -1588,6 +1588,39 @@ function adjustLines(d, newAdj = 0) {
   }).join('');
 }
 
+// ---------- Gegenvorschlag (Chef) ----------
+// Statt nur Ja oder Nein: ein Tipp gibt das Auto im Budget frei, das die erkennbaren Anforderungen der Fahrt erfüllt (approval.counter).
+// Freigeben bleibt die verbindliche Aktion in Orange, der Gegenvorschlag ist die zweite Wahl und steht als Linie darunter.
+// Ohne passenden Vorschlag vom Server gibt es keinen Knopf.
+const approvalNote = new Map(); // je Fahrt: Meldung, wenn eine Entscheidung nicht durchging
+
+// Unterschiede zum gewünschten Auto in einer Zeile: Sitze, Koffer, Antrieb, Getriebe.
+function counterDiff(from, to) {
+  const count = (a, b, word) => (b == null ? '' : a == null || a === b ? `${b} ${word}` : `${b} statt ${a} ${word}`);
+  const drive = (x) => (x.electric ? 'Elektro' : 'Verbrenner');
+  const gear = (x) => (x.automatic ? 'Automatik' : 'Schaltung');
+  const word = (a, b) => (a === b ? b : `${b} statt ${a}`);
+  return [count(from.passengers, to.passengers, 'Sitze'), count(from.bags, to.bags, 'Koffer'), word(drive(from), drive(to)), word(gear(from), gear(to))].filter(Boolean).join(' · ');
+}
+
+function counterButton(o, k) {
+  if (!k?.offer) return '';
+  return `<button type="button" class="btn btn-line approval-go approval-counter" data-decide="counter">
+          <span class="counter-main"><span class="counter-title">Stattdessen ${esc(k.offer.title)} freigeben</span><span class="counter-diff">${esc(counterDiff(o, k.offer))}</span></span>
+          <span class="counter-price"><b class="num">${eur.format(k.price_total)}</b><small class="num">${eur.format(k.saving)} weniger</small></span>
+        </button>`;
+}
+
+// Was "passend" heißt: die Anforderungen, die Orca aus Fahrt, Vorlieben und Begründung erkannt hat.
+function counterNeeds(k) {
+  const n = k?.needs;
+  const parts = n ? [n.seats && `mindestens ${n.seats} Sitze`, n.bags && `${n.bags} Koffer`, n.automatic && 'Automatik'].filter(Boolean) : [];
+  return parts.length ? ` Passend heißt hier: ${esc(parts.join(', '))}${n.from?.length ? ` (${esc(n.from.join(', '))})` : ''}.` : '';
+}
+
+// Entschieden per Gegenvorschlag: was statt des Wunsches freigegeben wurde.
+const counteredLine = (k) => (k ? `<p class="approval-adj">${I.car(16)}<span><b>Dein Gegenvorschlag:</b> ${esc(k.to)} statt ${esc(k.from)}, <span class="num">${eur.format(k.saving)}</span> weniger als angefragt.</span></p>` : '');
+
 // Eine Anfrage. Lesereihenfolge: wofür und wer, der Preis als führende Zahl, Regelstatus, Begründung, Fakten, dann die Entscheidung.
 // limit: Tagesbudget aus den Firmenregeln, was: 'new' (eben eingetroffen) oder 'fresh' (eben entschieden).
 function approvalCard(d, limit, was = '', newAdj = 0) {
@@ -1608,25 +1641,27 @@ function approvalCard(d, limit, was = '', newAdj = 0) {
     const result = a.decision === 'approved'
       ? `<div class="approval-result">${I.check(18)}<span>${a.by === 'orca' ? 'Von Orca im Rahmen deiner Vollmacht gebucht' : 'Freigegeben'} · Reservierung ${esc(a.reservation)}</span></div>`
       : `<div class="approval-result is-no">${I.x(18)}<span>Abgelehnt${a.comment ? `: ${esc(a.comment)}` : ''}</span></div>`;
-    return `<article class="approval is-done${was === 'fresh' ? ' is-fresh' : ''}" data-id="${esc(d.id)}">${stage}<div class="approval-main">${top}${result}${a.decision === 'approved' ? adjustLines(d, newAdj) : ''}</div></article>`;
+    return `<article class="approval is-done${was === 'fresh' ? ' is-fresh' : ''}" data-id="${esc(d.id)}">${stage}<div class="approval-main">${top}${result}${a.decision === 'approved' ? `${counteredLine(a.countered)}${adjustLines(d, newAdj)}` : ruleAsk(d)}</div></article>`;
   }
   return `<article class="approval${was === 'new' ? ' is-new' : ''}" data-id="${esc(d.id)}">
     ${stage}
     <div class="approval-main">
       ${top}
       ${checkHtml(b, b.check.notes.join('. ') || b.check.reason)}
-      ${a.alternative ? `<p class="approval-note"><b>Mehrkosten ${eur.format(a.alternative.extra)}</b> gegenüber dem günstigsten passenden Auto im Budget (${esc(a.alternative.title)}, ${eur.format(a.alternative.price_total)}).</p>` : ''}
+      ${a.alternative ? `<p class="approval-note"><b>Mehrkosten ${eur.format(a.alternative.extra)}</b> gegenüber dem günstigsten passenden Auto im Budget (${esc(a.alternative.title)}, ${eur.format(a.alternative.price_total)}).${counterNeeds(a.counter)}</p>` : ''}
       ${d.note ? `<p class="approval-note"><b>Begründung von ${first}:</b> ${esc(d.note)}</p>` : ''}
       ${factsHtml(b)}
       <div class="approval-actions">
         <button type="button" class="btn btn-primary approval-go" data-decide="approve">${I.check(18, 3)}<span>Freigeben</span></button>
         <button type="button" class="btn btn-line approval-go" data-decline>Ablehnen</button>
+        ${counterButton(o, a.counter)}
         <div class="approval-decline">
           <input type="text" placeholder="Grund für ${first}, wenn du magst" aria-label="Grund der Ablehnung">
           <button type="button" class="btn btn-dark" data-decide="decline"><span>Ablehnung senden</span></button>
           <button type="button" class="btn btn-text" data-decline-back>Zurück</button>
         </div>
       </div>
+      ${approvalNote.has(d.id) ? `<p class="approval-error" role="alert">${I.alert(16)}<span>${esc(approvalNote.get(d.id))}</span></p>` : ''}
     </div>
   </article>`;
 }
@@ -1679,7 +1714,7 @@ $('approval-list').addEventListener('click', async (ev) => {
   if (!btn || btn.disabled) return;
   card.querySelectorAll('button, input').forEach((n) => { n.disabled = true; });
   btn.classList.add('is-busy');
-  btn.innerHTML = `${SPIN}<span>${btn.dataset.decide === 'approve' ? 'Wird freigegeben' : 'Wird abgelehnt'}</span>`;
+  btn.innerHTML = `${SPIN}<span>${btn.dataset.decide === 'approve' ? 'Wird freigegeben' : btn.dataset.decide === 'counter' ? 'Gegenvorschlag wird freigegeben' : 'Wird abgelehnt'}</span>`;
   try {
     await decide(card.dataset.id, btn.dataset.decide, card.querySelector('input')?.value.trim());
   } catch (err) {
@@ -2536,12 +2571,12 @@ W.compare = (w) => {
       <div class="cmp-top"><span class="status-ico">${w.ok ? I.check(20) : I.x(20)}</span><p class="verdict">${esc(w.verdict)}</p></div>
       <div class="cmp-say"><span class="row-sub">Zum Vorlesen am Schalter</span><p>„${esc(w.say)}“</p></div>
       ${(w.notes || []).map((n) => `<p class="cmp-hint">${I.alert(16)}<span>${esc(n)}</span></p>`).join('')}
+      <div class="cmp-acts">${acts}</div>
       <table class="cmp"><caption class="sr-only">${esc(w.booked_label)} gegen angeboten</caption>
         <thead><tr><td></td>${head(w.booked, w.booked_label)}${head(w.offered, 'Angeboten')}</tr></thead>
         <tbody>${rows}</tbody>
       </table>
-      <div class="cmp-acts">${acts}</div>
-      <p class="w-note">Das angebotene Auto stammt aus den heutigen Angeboten von SIXT an der Station ${esc(w.station)}. Der Wagen am Schalter kann in der Ausstattung abweichen. Das Urteil folgt festen Regeln: dein Bedarf, die Firmenregeln, der Preis.</p>
+      <p class="w-note">${w.in_slot === false ? 'Die Daten des angebotenen Autos stammen aus echten SIXT-Angeboten für einen anderen Tag.' : `Die Daten des angebotenen Autos stammen aus den Angeboten von SIXT an der Station ${esc(w.station)} für deinen Zeitraum.`} Der Wagen am Schalter kann in der Ausstattung abweichen. Das Urteil folgt festen Regeln: dein Bedarf, die Firmenregeln, der Preis.</p>
     </div>`;
 };
 

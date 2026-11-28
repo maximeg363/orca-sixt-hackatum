@@ -2452,8 +2452,11 @@ def checkout(c: dict) -> dict:
             if best and best["id"] != (b["offer"] or {}).get("id"):
                 alt = {"title": best["title"], "price_total": best["price_total"],
                        "extra": round(b["offer"]["price_total"] - best["price_total"], 2)}
+        counter = _safe(lambda: _counter(c)) if not b["check"]["compliant"] else None  # Gegenvorschlag: der Chef gibt ihn mit einem Tipp frei
+        if counter:  # Hinweis und Knopf auf der Karte nennen dasselbe Auto
+            alt = {"title": counter["offer"]["title"], "price_total": counter["price_total"], "extra": counter["saving"]}
         c["approval"] = {"requested_at": time.time(), "note": c.get("note"), "decided_at": None, "decision": None, "comment": None,
-                         "reservation": None, "alternative": alt}
+                         "reservation": None, "alternative": alt, "counter": counter}
         b["changed"] = []
         c["seq"] += 1
         total = b["price_total"]
@@ -2592,10 +2595,96 @@ def decide(c: dict, approve: bool, comment: str = "", by: str = "chef") -> dict:
         c["status"] = "approved"
         c["seq"] += 1
         who = f"**{EMP['approver']}** hat freigegeben." if by == "chef" else f"Im Rahmen der Vollmacht von **{EMP['approver']}** gebucht, er muss nichts mehr tun."
+        if by == "chef" and a.get("countered"):  # Gegenvorschlag: ein anderes Auto als das gewünschte, mit dem Grund dazu
+            k = a["countered"]
+            who = f"**{EMP['approver']}** hat den **{k['to']}** statt des {k['from']} freigegeben. {k['why']}"
         kind = "Das ist eine echte Testreservierung bei SIXT" if a["real"] else "Die Reservierungsnummer ist simuliert"
         c["messages"].append(_msg("agent", f"{who} Dein Wagen ist reserviert, Nummer **{a['reservation']}**. {kind}, bezahlt wird bei der Abholung.",
                                   [{"type": "status", "state": "approved", "approver": EMP["approver"], "reservation": a["reservation"], "real": a["real"]}]))
         return c
+
+
+# ---------- Gegenvorschlag: statt Ja oder Nein gibt der Chef das günstigste Auto frei, das zur Anfrage passt ----------
+
+def _loaded(b: dict) -> tuple[list[dict], bool]:
+    """Bereits geladene Angebote zur Buchung, ohne neue große Abfrage bei SIXT: (Liste, vollständig).
+    Die ganze Liste der Station, wenn sie im Speicher liegt (auch älter als zehn Minuten), sonst der schnelle Abruf."""
+    hit = _offers.get(_okey(b) + "|full")
+    return (hit[1], True) if hit else (offers_for(b), False)
+
+
+def _note_needs(text: str) -> tuple[int, int]:
+    """Sitze und Koffer, die eine Begründung nennt ("wir sind zu fünft", "mit zwei Kollegen und drei Koffern", "viel Material")."""
+    t = (text or "").lower()
+    num = {**_NUM, "fünf": 5, "sechs": 6, "sieben": 7, "acht": 8, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9}
+    words = "|".join(sorted(num, key=len, reverse=True))
+    n, many = _passengers_in(t)
+    m = re.search(rf"\b({words})\s*(?:sitze|sitzplätze|plätze|personen|leute|mann|fahrgäste)", t) or re.search(rf"\bzu\s+({words})\b", t)
+    n = max(n or 0, num[m.group(1)] if m else 0, next((v for w, v in (("zu sechst", 6), ("zu siebt", 7), ("zu acht", 8)) if w in t), 0))
+    k = re.search(rf"\b({words})\s*(?:große[nr]?\s+|schwere[nr]?\s+)?(?:koffer|taschen|kisten|kartons)", t)
+    return (5 if n == 4 else n), (num[k.group(1)] if k else 3 if many else 0)
+
+
+def _counter(c: dict) -> dict | None:
+    """Gegenvorschlag zu einer Anfrage über den Firmenregeln: das Auto, das Orca innerhalb der Regeln vorschlagen würde und das
+    die erkennbaren Anforderungen der Fahrt erfüllt (Sitze und Koffer aus den Antworten zur Fahrt, aus gemerkten Vorlieben und
+    aus der Begründung). Der Preis rechnet Schutz, Kilometer und Extras der Anfrage mit. None, wenn es kein sinnvolles gibt."""
+    b = c["booking"]
+    cur, days = b["offer"], max(1, b["days"])
+    want, info, src = _wants(c), c.get("trip_info") or {}, []
+    if info.get("passengers") or info.get("bags"):
+        src.append("Antworten zur Fahrt")
+    if any(_need(c)[k] for k in ("automatic", "bags", "seats")):
+        src.append("gemerkte Vorlieben")
+    seats, bags = _note_needs(c.get("note") or "")
+    if seats > want["seats"] or bags > want["bags"]:
+        src.append("Begründung")
+        want["seats"], want["bags"] = max(want["seats"], seats), max(want["bags"], bags)
+    rest = b["price_total"] - cur["price_total"]  # Schutz, Kilometerpaket und Extras bleiben, wie sie angefragt sind
+    limit = G.get("max_price_per_day")
+    pool = [o for o in _loaded(b)[0] if o["compliant"] and o["id"] != cur["id"] and _pref_ok(o, want)
+            and (not limit or (o["price_total"] + rest) / days <= limit + 0.005)]
+    best = _choose(pool, c) if pool else None
+    if not best:
+        return None
+    total = round(best["price_total"] + rest, 2)
+    saving = round(b["price_total"] - total, 2)
+    if saving < 1:  # kein Gegenvorschlag, wenn er nichts spart
+        return None
+    keep = ("id", "acriss", "title", "subtitle", "image", "price_day", "price_total", "passengers", "bags", "transmission", "automatic", "electric", "group")
+    return {"offer": {k: best.get(k) for k in keep}, "price_total": total, "saving": saving,
+            "requested": {"title": cur["title"], "price_total": b["price_total"]},
+            "needs": {"seats": want["seats"], "bags": want["bags"], "automatic": want["automatic"], "from": src}}
+
+
+def counter(c: dict, comment: str = "") -> dict:
+    """Der Chef nimmt den Gegenvorschlag: das Auto in der Buchung wird getauscht, danach läuft die normale Freigabe
+    mit Reservierung über decide. Die Reisende liest im Chat, welches Auto es statt ihres Wunsches geworden ist und warum."""
+    with LOCK:
+        a = c.get("approval") or {}
+        k = a.get("counter")
+        if c["status"] != "pending" or not k:
+            raise ValueError("Für diese Buchung gibt es keinen Gegenvorschlag.")
+        b = c["booking"]
+        pool = (_safe(lambda: offers_for(b, full=True)) or []) + _loaded(b)[0]
+        o = (next((x for x in pool if x["id"] == k["offer"]["id"]), None)
+             or next((x for x in pool if x["title"] == k["offer"]["title"] and x["acriss"] == k["offer"]["acriss"]), None))
+        if not o:
+            raise ValueError(f"Der {k['offer']['title']} ist bei SIXT nicht mehr frei. Du kannst die Anfrage freigeben oder ablehnen.")
+        old, before = b["offer"], _snap(b)
+        b["offer"] = o
+        _finish(c)
+        after = _snap(b)
+        b["changed"] = [x for x in after if after[x] != before[x]]
+        saving = round(k["requested"]["price_total"] - b["price_total"], 2)
+        need = k["needs"]
+        fits = " und ".join(x for x in (f"{o['passengers']} Sitze" if need["seats"] else "", f"{o['bags']} Koffer" if need["bags"] else "") if x)
+        why = ("Er passt zu den Firmenregeln" + (f", hat mit {fits} alles, was deine Fahrt braucht," if fits else "")
+               + f" und kostet {eur(saving)} weniger." + (f" Sein Kommentar: „{comment}“." if comment else ""))
+        a["countered"] = {"from": old["title"], "from_total": k["requested"]["price_total"], "to": o["title"], "saving": saving, "why": why}
+        a["counter"], a["alternative"] = None, None
+        c["seq"] += 1
+    return decide(c, True, comment)
 
 
 # ---------- Demo-Ereignis: Flug fällt aus, der Agent plant von selbst um ----------
@@ -3405,6 +3494,7 @@ def forget(pid: str, keep: dict | None = None) -> dict | None:
 
 
 def _act_pref_once(c: dict, action: dict) -> tuple[str, list]:
+    c.pop("_chips", None)  # Antwortvorschläge des Modells aus dem Zug davor gelten nicht für diese Antwort
     p = forget(str(action.get("id", "")), keep=c)
     if not p:
         return "Das habe ich schon vergessen, es gilt für keine andere Fahrt mehr.", []
@@ -3606,6 +3696,8 @@ def _counter_find(c: dict, car: str) -> tuple[dict | None, bool, bool]:
         best = max((score(o) for o in pool), default=0)
         if best:
             hits = [o for o in pool if score(o) == best]
+            named = [o for o in hits if all(w in words for w in re.findall(r"[a-zäöüß0-9]+", o["title"].lower()))]  # ganz genannt: "BMW 520", nicht "BMW 520 Touring"
+            hits = named or hits
             return hits[0], len({o["title"] for o in hits}) > 1, slot
     group = next((g for k, g in CAR_KINDS if k in t), "")
     electric = True if re.search(r"elektr|e-?auto|stromer", t) else False if re.search(r"diesel|benzin|verbrenner", t) else None
@@ -3680,8 +3772,8 @@ def tool_counter(c: dict, car: str, per_day=None, total=None, reason: str = "") 
         text = f"**{verdict}.** Du kannst den **{off['title']}** nehmen. Unten stehen der Vergleich und ein Satz für den Schalter."
     else:
         verdict = "Nicht nehmen: " + ", ".join(x[0] for x in no[:2])
-        say = (f"Danke, ich bleibe bei meiner Reservierung{' ' + nr if nr else ''}: {cur['title']}. "
-               f"Der {off['title']} passt für mich nicht: {' und '.join(x[1] for x in no[:2])}.")
+        say = ((f"Danke, ich bleibe bei meiner Reservierung{' ' + nr if nr else ''}: {cur['title']}. " if booked else f"Danke, ich bleibe beim {cur['title']}. ")
+               + f"Der {off['title']} passt für mich nicht: {' und '.join(x[1] for x in no[:2])}.")
         text = f"**{verdict}.** Bleib beim **{cur['title']}**. Unten stehen der Vergleich und ein Satz für den Schalter."
     notes = []
     if guess:
@@ -3690,9 +3782,9 @@ def tool_counter(c: dict, car: str, per_day=None, total=None, reason: str = "") 
     if not slot:  # Preise eines anderen Tages sagen nichts über heute: nur Sitze, Koffer, Antrieb und Getriebe zählen
         notes.append(f"Für deinen Zeitraum steht der {off['title']} nicht in den Angeboten der Station {st}. Sitze, Koffer, Antrieb und Getriebe stammen aus SIXT-Angeboten für einen anderen Tag.")
     elif not up_day and diff <= -1:
-        notes.append(f"Der {off['title']} kostet heute regulär {eur(off['price_day'])} pro Tag, {eur(-diff)} weniger als dein Auto. Wenn du ihn nimmst, frag nach dem niedrigeren Preis.")
+        notes.append(f"Der {off['title']} kostet für deinen Zeitraum regulär {eur(off['price_day'])} pro Tag, {eur(-diff)} weniger als dein Auto. Wenn du ihn nimmst, frag nach dem niedrigeren Preis.")
     elif up_day > max(diff, 0) + 1:
-        notes.append(f"Regulär kostet der {off['title']} heute " + (f"nur {eur(diff)} mehr pro Tag als dein Auto" if diff > 0 else "nicht mehr als dein Auto")
+        notes.append(f"Regulär kostet der {off['title']} für deinen Zeitraum " + (f"nur {eur(diff)} mehr pro Tag als dein Auto" if diff > 0 else "nicht mehr als dein Auto")
                      + f". {eur(up_day)} Aufpreis pro Tag sind verhandelbar.")
     flag = lambda a, z: "worse" if z < a else "better" if z > a else ""  # noqa: E731
     drive = lambda o: "Elektro" if o["electric"] else "Verbrenner"  # noqa: E731
@@ -3721,6 +3813,7 @@ def tool_counter(c: dict, car: str, per_day=None, total=None, reason: str = "") 
 
 
 def _act_counter_keep(c: dict, action: dict) -> tuple[str, list]:
+    c.pop("_chips", None)  # Antwortvorschläge des Modells aus dem Zug davor gelten nicht für diese Antwort
     cur = c["booking"].get("offer") or {}
     nr = (c.get("approval") or {}).get("reservation")
     return f"Gut, du bleibst beim **{cur.get('title')}**" + (f", Reservierung {nr}" if nr else "") + ". An der Buchung ändert sich nichts.", []
@@ -3729,11 +3822,12 @@ def _act_counter_keep(c: dict, action: dict) -> tuple[str, list]:
 def _act_counter_take(c: dict, action: dict) -> tuple[str, list]:
     """'Trotzdem nehmen': der Tausch am Schalter steht in der Buchung, zum reservierten Preis plus Aufpreis. Die Abweichung geht mit Grund an den Chef:
     im Spielraum als Änderung ohne neue Freigabe (Regel wie in _reply, die Reservierung bleibt, den Wagen tauscht der Schalter), sonst als Notiz in der neuen Anfrage."""
+    c.pop("_chips", None)  # Antwortvorschläge des Modells aus dem Zug davor gelten nicht für diese Antwort
     b = c["booking"]
     cur = b.get("offer")
     oid = action.get("offer_id")
     pool = (_safe(lambda: offers_for(b, full=True)) or []) + (_safe(lambda: offers_for(b)) or [])
-    off = next((x for x in pool if x["id"] == oid), None)  # im Zeitraum der Buchung bei SIXT buchbar: das Auto wechselt auch in der Buchung
+    off = next((x for x in pool if x["id"] == oid), None)  # im Zeitraum der Buchung bei SIXT buchbar
     seen = off or next((x for _, lst in list(_offers.values()) for x in lst if x["id"] == oid), None)  # sonst nur aus Angeboten für einen anderen Tag bekannt
     name = (seen or {}).get("title") or " ".join(str(action.get("title") or "").split())[:60]
     if not cur or not name or name == cur["title"]:
@@ -3798,9 +3892,18 @@ TOOLS.append(
          "car": {"type": "string", "description": "Das angebotene Auto, wie sie es nennt: Modell ('Hyundai Kona') oder Art ('Diesel-SUV', 'Kombi', 'E-Auto')"},
          "surcharge_per_day": {"type": "number", "description": "Aufpreis pro Tag in Euro, falls genannt"},
          "surcharge_total": {"type": "number", "description": "Aufpreis für die ganze Miete in Euro, falls sie ihn so nennt"},
-         "reason": {"type": "string", "description": "Warum getauscht werden soll, falls sie es sagt, z. B. 'gebuchtes Auto nicht da'"}},
+         "reason": {"type": "string", "description": "Nur wenn sie selbst sagt, warum getauscht werden soll: ihre Worte, nichts ergänzen. Sonst weglassen."}},
          "required": ["car"]}})
-MORE_TOOLS["counter_check"] = lambda c, a: tool_counter(c, str(a.get("car") or ""), a.get("surcharge_per_day"), a.get("surcharge_total"), str(a.get("reason") or ""))
+
+
+def _own_words(c: dict, reason: str) -> str:
+    """Der Grund für den Chef zählt nur, wenn er aus ihrer letzten Nachricht stammt: ein vom Modell ergänzter Grund fällt weg."""
+    said = next((m["text"].lower() for m in reversed(c["messages"]) if m["role"] == "user"), "")
+    words = re.findall(r"[a-zäöüß]{5,}", reason.lower())
+    return reason if words and any(w in said for w in words) else ""
+
+
+MORE_TOOLS["counter_check"] = lambda c, a: tool_counter(c, str(a.get("car") or ""), a.get("surcharge_per_day"), a.get("surcharge_total"), _own_words(c, str(a.get("reason") or "")))
 MORE_ACTS["counter_keep"] = _act_counter_keep
 MORE_ACTS["counter_take"] = _act_counter_take
 STEP_LABELS["counter_check"] = "Angebot am Schalter gegen deine Buchung prüfen"

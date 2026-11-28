@@ -464,8 +464,11 @@ def list_approvals():
 
 @app.post("/api/approvals/{case_id}")
 def decide_approval(case_id: str, body: dict = Body(...)):
-    """Body: { decision: 'approve' | 'decline', comment? }"""
+    """Body: { decision: 'approve' | 'decline' | 'counter', comment? }. counter: der Chef gibt den Gegenvorschlag
+    (approval.counter) statt des gewünschten Autos frei."""
     try:
+        if body.get("decision") == "counter":
+            return cases.detail(cases.counter(get_case(case_id), (body.get("comment") or "")[:300]))
         return cases.detail(cases.decide(get_case(case_id), body.get("decision") == "approve", (body.get("comment") or "")[:300]))
     except ValueError as err:
         raise HTTPException(400, str(err))
