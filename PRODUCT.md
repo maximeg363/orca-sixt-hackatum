@@ -44,7 +44,8 @@ Produkt tritt als Teil von SIXT business auf. Frontend-Optionen dürfen variiere
 
 ## Evidence on Hand
 
-- `SIXT Challenge - B2B-Analyse Mietwagen.pdf`: Marktanalyse mit Quellen (Richtlinientreue ca. 70 % laut GBTA, 53 % der Firmen regeln Mietwagenbuchung laut Enterprise, Leakage laut Skift).
+- `docs/b2b-analyse-mietwagen.pdf`: Marktanalyse mit Quellen (Richtlinientreue ca. 70 % laut GBTA, 53 % der Firmen regeln Mietwagenbuchung laut Enterprise, Leakage laut Skift).
+- `docs/sixt-challenge-briefing.html`: offizielles Challenge-Briefing von SIXT (Motto, Bewertungskriterien, MCP, LLM-Gateway).
 - Keine echten Kunden, Testimonials oder Nutzungszahlen. Zahlen der Monatsbilanz in der Demo sind Demo-Werte und müssen so benannt werden.
 
 ## Product Principles

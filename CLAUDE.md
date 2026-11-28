@@ -1,7 +1,15 @@
 # HackaTUM 2026 · SIXT Challenge · Idee 10: Firmen-Mietwagen-Agent
 
 Hackathon-Projekt. Ziel ist eine eindrucksvolle Live-Demo, kein Produkt.
-Quelle für alles hier: `SIXT Challenge - B2B-Analyse Mietwagen.pdf` (die `-1`-Datei ist identisch).
+Quellen: `docs/sixt-challenge-briefing.html` (offizielles Challenge-Deck von SIXT, im Browser öffnen, Pfeiltasten) und `docs/b2b-analyse-mietwagen.pdf` (eigene Marktanalyse).
+
+## Aus dem SIXT-Briefing (verbindlich)
+
+- **Motto „Burn the funnel“:** Weg von Angebotsliste, Paketen, Extras, Checkout. „Design the rental that should exist in 2030.“ Spark-Ideen von SIXT, die genau unsere Idee treffen: *„the car is already waiting before you know you need it“*, *„renting is a conversation, not a form“*, *„price, protection and extras are tailored to your trip, automatically“*.
+- **AI native** wird erwartet: KI ist nicht aufgesetzt, sondern trägt die Erfahrung ab der ersten Sekunde.
+- **Bewertung:** Kreativität und Innovation, technische Komplexität, Execution (funktioniert es?), AI-Nativeness, Design und UX, Präsentation.
+- **MCP-Server:** echte **Test-Reservierungen** auf SIXT Stage, nichts wird berechnet, kein Auto wartet. Erfundene Fahrerdaten verwenden, **Testbuchungen danach stornieren**. Was fehlt: „Mock it!“
+- **LLM-Zugang über den SIXT-Gateway** (OpenAI-kompatibel): `base_url="https://llm.orange.sixt.com/v1"`, Key in `LLM_GW_API_KEY`, immer `timeout` setzen. Kleine und mittlere Modelle bevorzugen: `claude-haiku-5.5` (erste Wahl), `azure/gpt-6.1-terra`, `vertex_ai/gemini-4-hydrogen`, `azure/gpt-6-luna`. Limits: 60 Requests/min, 1M Tokens/min, Pausen zwischen Requests.
 Entscheidungsgrundlage der Story: `.lavish/demo-story.html`.
 
 ## Aktueller Stand (28.11.)
@@ -30,7 +38,8 @@ Strikte Trennung in drei Schichten. Die UI kann komplett neu gestaltet werden (z
 | `static/index.html` | Markup | Nur Struktur und IDs, die `app.js` anspricht. |
 
 **API-Vertrag** (darauf baut jede UI):
-- `GET /api/events`: `401` = nicht verbunden, sonst `{ "events": [{ id, title, start, end, all_day, location, online, attendees, link }] }` (Termine der nächsten 4 Wochen, sortiert)
+- `GET /api/events`: `401` = nicht verbunden, sonst `{ "source": "google" | "demo", "events": [{ id, title, start, end, all_day, location, online, attendees, link }] }` (Termine der nächsten 4 Wochen, sortiert)
+- **Demo-Modus:** `MOCK_CALENDAR=1` in `.env` liefert `demo/calendar.json` (Termine relativ zu heute, mit echten Adressen) über denselben Vertrag. So können Inbox und Autovorschlag gebaut werden, bevor der Google-Sync steht.
 - `GET /auth/google`: startet den Google-Login, kommt auf `/` zurück, bei Fehler `/?error=<code>` (`setup` = Credentials fehlen)
 - `POST /auth/logout`
 
@@ -132,7 +141,7 @@ Browser (eine Seite, Rollen-Umschalter)  <-- SSE / fetch -->  FastAPI (ein Proze
 
 - **Backend:** Python 3.12, FastAPI, `anthropic` SDK. Ein Chat-Endpunkt pro Rolle, ein SSE-Stream pro Rolle für Push (Freigabe-Anfragen, proaktive Meldungen).
 - **Frontend:** eine `static/index.html` mit Vanilla JS, kein Build-Schritt. Rollen-Umschalter oben (Sabine, Lena, Markus), Lena in einem Handy-Rahmen, Sabine und Markus als Desktop-Hub. Design im SIXT-Look (Orange `#ff5f00`, Schwarz, Weiß).
-- **Modell:** `claude-sonnet-5-5` für Chat (Latenz), PDF geht direkt als Document-Block an Claude.
+- **Modell:** `claude-haiku-5.5` über den SIXT-LLM-Gateway (OpenAI-SDK, siehe Briefing oben). Mehrere Tools pro Chat-Runde sparsam einsetzen, wegen 60 Requests/min.
 - **Richtlinien-Check ist deterministischer Code** (`check_policy(offer, rules, employee) -> list[Violation]`). Das LLM extrahiert Regeln und formuliert Antworten, entscheidet aber nicht selbst über konform oder nicht. Demo reproduzierbar, jeder Verstoß zitiert eine Regel.
 - **State:** im Speicher plus `demo/*.json` als Startzustand. Neustart = Demo-Reset.
 - **Versteckte Demo-Steuerung:** `POST /demo/flight-delay` (Wow C), `POST /demo/reset`.
@@ -171,7 +180,7 @@ Geplante Dateien (erst anlegen, wenn gebraucht):
   - `SuggestLocations` liefert `location_id` (z. B. `BRANCH:225` Stuttgart Flughafen) **mit Öffnungszeiten**.
   - `SelectLocation` liefert `location_selection_id`, Adresse, Koordinaten.
   - `GetOffers` liefert echte Angebote mit Titel, Bild-URLs, Preis pro Tag und gesamt, Sitze, Koffer, Automatik, `is_electric`. **Die ersten 4 Zeichen der `offer_id` sind der ACRISS-Code** (z. B. `EDAE-225-225`). Filter: `show_electric_only`, `car_group_types`, `min_passengers_count`, `show_most_expensive` u. a. 183 Angebote für Stuttgart Flughafen, von Peugeot E-208 (40,48 €/Tag) bis Porsche 911 Carrera (510,48 €/Tag).
-- Offen: Erzeugt `ConfirmBooking` auf Stage eine echte Reservierung, und darf man das in der Demo? Am SIXT-Stand fragen.
+- `ConfirmBooking` erzeugt laut Briefing eine echte **Test**-Reservierung auf Stage (nichts berechnet). Erlaubt, aber danach mit `CancelBooking` stornieren.
 
 ## Konventionen
 

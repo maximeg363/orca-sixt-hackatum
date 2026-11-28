@@ -4,13 +4,13 @@
 export const connectUrl = '/auth/google';
 export const logoutUrl = '/auth/logout';
 
-// { connected: false } oder { connected: true, events: [...] }. Wirft bei Serverfehlern.
+// { connected: false } oder { connected: true, source: 'google' | 'demo', events: [...] }. Wirft bei Serverfehlern.
 export async function loadEvents() {
   const r = await fetch('/api/events');
   if (r.status === 401) return { connected: false };
   if (!r.ok) throw new Error(`Termine konnten nicht geladen werden (${r.status})`);
-  const { events } = await r.json();
-  return { connected: true, events };
+  const { source, events } = await r.json();
+  return { connected: true, source, events };
 }
 
 // 'place' (Kandidat für Mietwagen), 'online' oder 'none'

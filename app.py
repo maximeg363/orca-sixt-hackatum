@@ -6,6 +6,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
+import json
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -25,6 +27,9 @@ CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")
 BASE_URL = os.environ.get("BASE_URL", "http://localhost:8000")
 REDIRECT_URI = f"{BASE_URL}/auth/callback"
 SCOPE = "https://www.googleapis.com/auth/calendar.readonly"
+# MOCK_CALENDAR=1: Demo-Kalender aus demo/calendar.json statt Google (gleicher API-Vertrag)
+MOCK_CALENDAR = os.environ.get("MOCK_CALENDAR") == "1"
+BERLIN = ZoneInfo("Europe/Berlin")
 
 # ponytail: Tokens im Speicher, pro Browser-Session. Neustart = neu verbinden. DB, wenn es mehr als eine Demo wird.
 SESSIONS: dict[str, dict] = {}
@@ -45,6 +50,8 @@ def index():
 
 @app.get("/auth/google")
 def auth_google():
+    if MOCK_CALENDAR:
+        return RedirectResponse("/")
     if not CLIENT_ID or not CLIENT_SECRET:
         return RedirectResponse("/?error=setup")
     state = secrets.token_urlsafe(24)
@@ -129,8 +136,35 @@ def simplify(e: dict) -> dict:
     }
 
 
+def mock_events() -> list[dict]:
+    """Demo-Termine relativ zu heute, damit sie immer in den nächsten 4 Wochen liegen."""
+    today = datetime.now(BERLIN).date()
+    out = []
+    for i, m in enumerate(json.loads(Path(__file__).with_name("demo").joinpath("calendar.json").read_text())):
+        day = today + timedelta(days=m["day"])
+        if m.get("all_day"):
+            start, end = day.isoformat(), (today + timedelta(days=m.get("end_day", m["day"]) + 1)).isoformat()
+        else:
+            at = lambda hhmm: datetime.combine(day, datetime.strptime(hhmm, "%H:%M").time(), BERLIN).isoformat()
+            start, end = at(m["start"]), at(m["end"])
+        out.append({
+            "id": f"demo-{i}",
+            "title": m["title"],
+            "start": start,
+            "end": end,
+            "all_day": bool(m.get("all_day")),
+            "location": m.get("location"),
+            "online": bool(m.get("online")),
+            "attendees": m.get("attendees", 0),
+            "link": None,
+        })
+    return out
+
+
 @app.get("/api/events")
 def events(request: Request):
+    if MOCK_CALENDAR:
+        return {"source": "demo", "events": mock_events()}
     sid = session_id(request)
     if not sid:
         raise HTTPException(401, "Nicht verbunden")
@@ -150,4 +184,4 @@ def events(request: Request):
         SESSIONS.pop(sid, None)
         raise HTTPException(401, "Verbindung abgelaufen")
     r.raise_for_status()
-    return {"events": [simplify(e) for e in r.json().get("items", []) if e.get("status") != "cancelled"]}
+    return {"source": "google", "events": [simplify(e) for e in r.json().get("items", []) if e.get("status") != "cancelled"]}

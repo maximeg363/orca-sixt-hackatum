@@ -77,6 +77,7 @@ async function init() {
   }
   $('connected').hidden = false;
   $('status').hidden = false;
+  if (data.source === 'demo') $('source').textContent = 'Demo-Kalender ';
   $('loading').remove();
   events = data.events;
   render();
