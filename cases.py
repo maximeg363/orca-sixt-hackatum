@@ -181,21 +181,26 @@ def _measure(c: dict, st: dict):
 
 
 def _map_places(lines: list, marks: list) -> list[dict]:
-    """Wenige größere Orte entlang der Strecke für die Karte im Chat (die Kacheln haben keine Ortsnamen).
-    Nimmt Orte aus PLACES nahe der Linie, die nächsten zuerst, ohne die Orte, an denen schon ein Marker steht."""
+    """Größere Orte entlang und um die Strecke für die Karte im Chat. Die Karte blendet die Ortsnamen der Kacheln aus
+    und setzt stattdessen wenige eigene: die wichtigsten zuerst, ohne die Orte, an denen schon ein Marker steht.
+    Quelle: demo/orte.json (Name, Breite, Länge, Gewicht), sonst die Orte aus demo/chat.json. Die UI zeigt davon nur, was frei steht."""
     pts = [p for line in lines for p in line[::max(1, len(line) // 60)]]
     if not pts:
         return []
-    length = sum(_km(p, q) for line in lines for p, q in zip(line, line[1:])) / 1.25
-    reach = min(90, max(30, length * 0.45))
+    if not hasattr(_map_places, "orte"):
+        try:
+            _map_places.orte = json.loads((DEMO / "orte.json").read_text())["orte"]
+        except Exception:
+            _map_places.orte = [[k.title(), v[0], v[1], 0.5] for k, v in PLACES.items()]
+    lats, lons = [p[0] for p in pts], [p[1] for p in pts]
+    pad = max(max(lats) - min(lats), (max(lons) - min(lons)) * 0.66, 0.15) * 0.6  # Ausschnitt der Karte, großzügig
+    box = (min(lats) - pad, max(lats) + pad, min(lons) - pad * 1.5, max(lons) + pad * 1.5)
     out = []
-    for name, pos in PLACES.items():
-        if any(_km(pos, mk) / 1.25 < 6 for mk in marks):
+    for name, lat, lon, weight in _map_places.orte:
+        if not (box[0] <= lat <= box[1] and box[2] <= lon <= box[3]) or any(_km((lat, lon), mk) / 1.25 < 6 for mk in marks):
             continue
-        d = min(_km(pos, p) for p in pts) / 1.25
-        if d <= reach:
-            out.append((d, {"name": name.title(), "lat": pos[0], "lon": pos[1]}))
-    return [p for _, p in sorted(out, key=lambda t: t[0])[:8]]
+        out.append((-weight, {"name": name, "lat": lat, "lon": lon}))
+    return [p for _, p in sorted(out, key=lambda t: t[0])[:24]]
 
 
 def _city(text: str, skip: str = "") -> str | None:
@@ -635,8 +640,8 @@ def _questions(c: dict) -> list[dict]:
 
 
 def _num(label: str | None) -> float:
-    m = re.search(r"(\d+(?:[.,]\d+)?)", label or "")
-    return float(m.group(1).replace(",", ".")) if m else 0.0
+    m = re.search(r"((?<![\w.,])-)?(\d+(?:[.,]\d+)?)", label or "")  # Vorzeichen behalten: SIXT nennt z. B. "-0.31 EUR"
+    return float((m.group(1) or "") + m.group(2).replace(",", ".")) if m else 0.0
 
 
 def _trip_km(c: dict) -> float | None:
@@ -2595,7 +2600,10 @@ def _loaded(b: dict) -> tuple[list[dict], bool]:
     """Bereits geladene Angebote zur Buchung, ohne neue große Abfrage bei SIXT: (Liste, vollständig).
     Die ganze Liste der Station, wenn sie im Speicher liegt (auch älter als zehn Minuten), sonst der schnelle Abruf."""
     hit = _offers.get(_okey(b) + "|full")
-    return (hit[1], True) if hit else (offers_for(b), False)
+    if hit:
+        return hit[1], True
+    hit = _offers.get(_okey(b) + "|quick")
+    return (hit[1], False) if hit else (offers_for(b), False)
 
 
 def _note_needs(text: str) -> tuple[int, int]:
@@ -3157,6 +3165,40 @@ def set_mandate(on: bool | None = None, per_trip: float | None = None, per_month
     return mandate()
 
 
+def limit_preview(mx: float, scope: str = "company") -> dict:
+    """Limit-Spiegel für das Budgetfeld der Firmenregeln: was ein Tagesbudget von mx Euro an echten SIXT-Angeboten erlaubt.
+    Gerechnet wird über die anstehenden Fahrten, nur mit bereits geladenen Angeboten (_loaded). Ob ein Auto passt, prüft trips.check
+    mit den übrigen Firmenregeln. keep: die Fahrt behält ihr Auto, switch: sie braucht ein anderes, none: kein passendes Auto."""
+    own = next((r["value"] for r in rules.RULES if r["scope"] == scope and r["kind"] == "max_price_per_day"), None)
+    mine = scope == EMP["id"] or (scope == "company" and not any(r["scope"] == EMP["id"] and r["kind"] == "max_price_per_day" for r in rules.RULES))
+    with LOCK:
+        live = [c for c in CASES.values() if c.get("booking") and c["status"] in ("open", "declined") and c["booking"].get("offer")]
+    pools, complete = {}, True
+    for c in live:  # ohne die Sperre: fehlt eine Liste ganz, holt _loaded die günstigsten Angebote nach (zwei Aufrufe)
+        got = _safe(lambda: _loaded(c["booking"])) or ([], False)
+        pools[c["id"]], complete = got[0], complete and got[1]
+
+    def view(limit) -> dict:
+        g = {**G, "max_price_per_day": limit}
+        out, top = {"max": limit, "trips": len(live) if mine else 0, "keep": 0, "switch": 0, "none": 0, "top": None}, None
+        for c in live:
+            b, want = c["booking"], _wants(c)
+            ok = [o for o in pools[c["id"]] if trips.check(o, g)["compliant"]]
+            best = max(ok, key=lambda o: o["price_day"], default=None)
+            if best and (not top or best["price_day"] > top["price_day"]):
+                top = best
+            if not mine:
+                continue
+            fine = trips.check(b["offer"], g)["compliant"] and (not limit or b["price_total"] / max(1, b["days"]) <= limit + 0.005)
+            out["keep" if fine else "switch" if any(_pref_ok(o, want) for o in ok) else "none"] += 1
+        out["top"] = {"title": top["title"], "price_day": top["price_day"]} if top else None
+        return out
+
+    today = own if own is not None else G.get("max_price_per_day")
+    return {**view(mx), "scope": scope, "today": view(today) if today and abs(today - mx) > 0.005 else None, "today_max": today,
+            "offers": sum(len(p) for p in pools.values()), "complete": complete}
+
+
 def cancel_reservations() -> dict:
     """Storniert alle noch offenen echten Testreservierungen (läuft im Hintergrund, mit Wiederholung)."""
     todo = [r["id"] for r in RESERVATIONS if not r["cancelled"]]
@@ -3665,7 +3707,12 @@ def _counter_find(c: dict, car: str) -> tuple[dict | None, bool, bool]:
     (Sitze, Koffer, Antrieb und Getriebe gelten unabhängig vom Tag). Sonst nach der Art (SUV, Kombi, elektrisch): das günstigste dieser Art, als Beispiel gekennzeichnet."""
     b = c["booking"]
     cur = b["offer"]
-    t = (car or "").lower().replace("volkswagen", "vw")
+    # Was nach "statt" steht, ist das gebuchte Auto ("einen Kona statt dem Octavia"): es zählt nicht als Name des angebotenen
+    raw = re.sub(r"(?i:\bstatt\s+(?:(?:dem|den|der|des|einem|einen|meinem|meinen)\s+)?(?:gebuchten\s+)?)(?:[A-ZÄÖÜ0-9][\wäöüß\-]*\s*){1,3}", " ", car or "")
+    t = raw.lower().replace("volkswagen", "vw")
+    # klein geschrieben: der Teil vor "statt", und steht "statt" vorn, fällt das Wort danach weg
+    t = (re.split(r"\bstatt\b", t, maxsplit=1)[0].strip()
+         or re.sub(r"\bstatt\s+(?:(?:dem|den|der|des|einem|einen|meinem|meinen)\s+)?(?:gebuchten\s+)?[a-zäöüß0-9\-]+", " ", t))
     other = lambda o: o["title"] != cur["title"]  # noqa: E731
     here = [o for o in (_safe(lambda: offers_for(b, full=True)) or offers_for(b)) if other(o)]
     cached = sorted(_offers.items(), key=lambda kv: not kv[0].startswith(b["station"]["id"] + "|"))  # dieselbe Station zuerst

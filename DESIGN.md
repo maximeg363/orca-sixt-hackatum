@@ -348,6 +348,9 @@ Dieselbe Bühne tragen die Fahrzeugkarte im Chat (240 x 252px), die Miniatur im 
 - **Fahrzeugauswahl:** dunkle Karten direkt auf dem Grund, ohne weißen Rahmen. Waagerecht mit Einrasten, angeschnittene Karten blenden per Maske aus, Pfeilknöpfe im Kopf. Gewählt: weißer Innenring 2px. Ältere Auswahlen klappen auf eine Zeile ein.
 - **Regelhinweis:** Kopf in `orange-soft` mit `orange-ink`, darunter die Alternative mit Miniatur und schwarzer Pille.
 - **Status:** Kreis 40px mit Icon in Warnton, Grün oder Rot, daneben Text.
+- **Gedächtnis (Wie immer):** eine Zeile mit schwarzem Zeichen, der gemerkten Gewohnheit als Titel und "Gemerkt für alle Fahrten" darunter, rechts die Pille "Nur diesmal". Darunter die Fahrten, die gleich mit angepasst wurden, als Zeilen zum Anspringen. Gilt die Gewohnheit nicht mehr für alle, wird das Zeichen grau und der Knopf entfällt.
+- **Fahrtbeleg:** Titel "Buchungsbeleg, keine SIXT-Rechnung", darunter wofür und wer. Kostenstelle, Reservierung und Preis als Kennzahlen (Display 24px), die Preiszeilen als Tabelle mit rechtsbündigen Tabellenziffern, dann die Spur (Freigabe, Änderungen im Spielraum, Strecke) als Zeilen mit Icon. "Als PDF" ist eine ruhige Pille, gedruckt wird nur der Beleg.
+- **Schalter-Check:** Statuskreis (Grün: passt, Rot: nicht nehmen) plus Urteil in Display 24px, darunter der Satz zum Vorlesen in 17px und die zwei Antworten: die empfohlene als schwarze Pille, die andere als weiße. Dann gebucht gegen angeboten als Tabelle mit zwei Spalten und Haarlinie dazwischen, Fahrzeugnamen in Display 21px über einer Miniatur-Bühne. Schlechter als gebucht steht im Warnton mit Zeichen, besser in Grün.
 
 ### Nachrichten
 - **Agent:** ohne Blase, Orca-Zeichen im schwarzen Kreis (32px), Text 17px, darunter Widgets und Chips.
@@ -364,6 +367,7 @@ Dieselbe Bühne tragen die Fahrzeugkarte im Chat (240 x 252px), die Miniatur im 
 - **Rollenumschalter (Kopfzeile):** Pille in `black-2`, ein weißer Schieber folgt der gewählten Rolle (0.4s, `--spring`). Name fett 15px, Aufgabe 13px daneben, oranger Zähler bei offenen Freigaben.
 - **Bereichsumschalter (Chef):** weiße Pille mit Haarlinie, gewählt: schwarz.
 - **Schiene:** Einträge mit Datumsblock (Wochentag, Tag in Display 32px, Monat), Titel, Ort, Auto und Preis. Offen: weiße Karte mit Schatten auf Schwarz. Status immer als Zeichen plus Text ohne Fläche.
+- **Wie immer (Fuß der Schiene):** Titel in Display 17px, darunter jede gemerkte Gewohnheit als Pille auf `black-2` (13px halbfett) mit Kreuz zum Vergessen. Leer: ein Satz in `on-black-3`, der sagt, wie etwas hierher kommt. Unter 960px ausgeblendet.
 - **Personenliste (Regeln):** Zeilen mit Initialen im Kreis, gewählt: schwarz.
 
 ### Buchungs-Fakten

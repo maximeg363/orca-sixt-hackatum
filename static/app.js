@@ -400,7 +400,7 @@ function kmCheck(w) {
     </div>`;
 }
 
-// Kartenbühne im Chat: dunkle Kacheln ohne Ortsnamen (über /api/tile, gecacht), darauf die Route in Orange, ohne Kartenbibliothek.
+// Kartenbühne im Chat: OpenStreetMap-Kacheln (über /api/tile, gecacht) im dunklen Ton der Bühne, darauf die Route in Orange, ohne Kartenbibliothek.
 // Norden ist immer oben. Die Pillen stehen immer über oder unter ihrem Marker.
 // Zwei Ebenen: Kacheln und Route skalieren mit der Breite (viewBox). Marker und Pillen sitzen in Prozent darüber
 // und bleiben bei jeder Breite gleich groß (13px Schrift auch auf dem Beamer). Darunter die Kennzahlen in der Display-Schrift.
@@ -408,22 +408,30 @@ function kmCheck(w) {
 // o = { label (Text für Screenreader), figs: [[Beschriftung, Wert als HTML]], head (HTML über der Karte) }
 const MAP = {
   w: 640, h: 320, side: 36, edge: 26, tag: 78, // Rand seitlich, Rand oben und unten ohne Pille, Platz für eine Pille über oder unter einem Marker
-  // Ton der Kacheln (dunkle Grundkarte): entsättigt, dann über eine Kurve in den Ton der Bühne gelegt. Land dunkelgrau, Gewässer dunkler,
-  // Orte und Straßen als feine hellere Struktur, mit leicht kühlem Stich. Stützpunkte: [Helligkeit der Kachel, Helligkeit im Bild].
-  // "wide" gilt für weite Ausschnitte (Zoomstufe 9 und kleiner): Dort tragen die Kacheln Ländernamen, die Kurve deckelt deshalb alles Helle
-  // (Namen, Autobahnen) auf den Ton der Orte, bis es kaum noch zu sehen ist. Die Filter stehen in jeder Karte, gleiche Kennung, gleicher Inhalt.
-  curve: { near: [[0, 0.075], [0.18, 0.095], [0.26, 0.14], [0.278, 0.155], [0.306, 0.19], [0.34, 0.235], [0.4, 0.275], [1, 0.32]], wide: [[0, 0.075], [0.18, 0.095], [0.26, 0.14], [0.278, 0.155], [0.306, 0.195], [1, 0.195]] },
-  tone(kind) {
-    const pts = MAP.curve[kind];
+  // Ton der Kacheln (OpenStreetMap, hell und bunt) als SVG-Filter, in drei Schritten:
+  // 1. Aus den Farben wird eine Zahl je Bildpunkt: umgekehrte Helligkeit plus Blau minus Rot. Gewässer und kleine Straßen landen bei 0,
+  //    Land bei 0,1, Wald bei 0,29, Bundesstraßen bei 0,49, Autobahnen bei 0,62.
+  // 2. Eine Kurve legt diese Zahl in den Ton der Bühne (Stützpunkte: [Zahl, Helligkeit im Bild]): Land dunkelgrau, Gewässer dunkler,
+  //    Wald als leichte Tonfläche, das Straßennetz als hellere Linien, mit leicht kühlem Stich.
+  // 3. Die Ortsnamen der Kacheln (dunkle Schrift, also das Hellste in der umgekehrten Helligkeit) werden als Maske etwas verbreitert
+  //    und im Landton überdeckt. So bleibt die Struktur, aber keine fremde Beschriftung: Die wenigen Ortsnamen setzt die Karte selbst.
+  // Der Filter steht in jeder Karte, gleiche Kennung, gleicher Inhalt.
+  land: 0.155,
+  curve: [[0, 0.105], [0.05, 0.122], [0.097, 0.155], [0.13, 0.163], [0.166, 0.168], [0.22, 0.187], [0.285, 0.207], [0.485, 0.27], [0.62, 0.33], [1, 0.33]],
+  tone() {
     const table = (tint) => Array.from({ length: 101 }, (_, i) => {
       const v = i / 100;
-      const k = Math.max(1, pts.findIndex((p) => p[0] >= v));
-      const [a, b] = [pts[k - 1], pts[k]];
+      const k = Math.max(1, MAP.curve.findIndex((p) => p[0] >= v));
+      const [a, b] = [MAP.curve[k - 1], MAP.curve[k]];
       return ((a[1] + ((b[1] - a[1]) * (v - a[0])) / (b[0] - a[0])) * tint).toFixed(3);
     }).join(' ');
-    return `<defs><filter id="map-tone-${kind}" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
-    <feColorMatrix type="matrix" values=".2126 .7152 .0722 0 0  .2126 .7152 .0722 0 0  .2126 .7152 .0722 0 0  0 0 0 1 0"/>
-    <feComponentTransfer><feFuncR type="table" tableValues="${table(0.96)}"/><feFuncG type="table" tableValues="${table(1)}"/><feFuncB type="table" tableValues="${table(1.1)}"/></feComponentTransfer>
+    const grow = (1.1 / Math.min(2, window.devicePixelRatio || 1)).toFixed(2); // rund 1,5 bis 2 Gerätepixel um jede Schrift
+    return `<defs><filter id="map-tone" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+    <feColorMatrix in="SourceGraphic" type="matrix" values=".7874 -.7152 -1.0722 0 1  .7874 -.7152 -1.0722 0 1  .7874 -.7152 -1.0722 0 1  0 0 0 1 0"/>
+    <feComponentTransfer result="ton"><feFuncR type="table" tableValues="${table(0.96)}"/><feFuncG type="table" tableValues="${table(1)}"/><feFuncB type="table" tableValues="${table(1.1)}"/></feComponentTransfer>
+    <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 ${(MAP.land * 0.96).toFixed(3)}  0 0 0 0 ${MAP.land}  0 0 0 0 ${(MAP.land * 1.1).toFixed(3)}  -4.252 -14.304 -1.444 10.4 0"/>
+    <feMorphology operator="dilate" radius="${grow}"/>
+    <feComposite in2="ton" operator="over"/>
   </filter></defs>`;
   },
 };
@@ -485,7 +493,7 @@ function mapSvg(m, o = {}) {
     return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2;
   };
   // Ausschnitt: Norden ist immer oben, die Karte wird nie gedreht. Angepasst werden nur Ausschnitt und Maßstab (stufenlos):
-  // Die ganze Fahrt füllt das Feld. Kurze Strecken höchstens wie Zoomstufe 12.
+  // Die ganze Fahrt füllt das Feld. Kurze Strecken höchstens wie Zoomstufe 11.
   const all = [...main, ...legs.flatMap((g) => g.line), ...m.points.map((p) => [p.lat, p.lon])];
   const xs = all.map((p) => wx(p[1]));
   const ys = all.map((p) => wy(p[0]));
@@ -498,7 +506,7 @@ function mapSvg(m, o = {}) {
   let bottom = MAP.edge;
   let S = 1;
   for (let i = 0; i < 5; i += 1) {
-    S = Math.min(iw / Math.max(box.x1 - box.x0, 1e-9), (Hd - top - bottom) / Math.max(box.y1 - box.y0, 1e-9), 256 * 2 ** 12);
+    S = Math.min(iw / Math.max(box.x1 - box.x0, 1e-9), (Hd - top - bottom) / Math.max(box.y1 - box.y0, 1e-9), 256 * 2 ** 11);
     top = Math.max(MAP.edge, MAP.tag - (Math.min(...markY) - box.y0) * S);
     bottom = Math.max(MAP.edge, MAP.tag - (box.y1 - Math.max(...markY)) * S);
   }
@@ -508,16 +516,13 @@ function mapSvg(m, o = {}) {
   const X = (lon) => wx(lon) * S - ox;
   const Y = (lat) => wy(lat) * S - oy;
   // Kacheln: die Zoomstufe, bei der ein Kachelpixel etwa ein Gerätepixel trifft. So bleibt die Karte auf Retina und auf dem Beamer scharf.
-  // Ab Zoomstufe 10 sind die Kacheln frei von Namen: Wo es die Zahl der Kacheln erlaubt, wird deshalb mindestens Stufe 10 geladen.
-  const zf = Math.log2(S / 256);
-  const zr = Math.round(zf + Math.log2(Math.min(2, window.devicePixelRatio || 1)));
-  const z = Math.max(3, Math.min(14, zr < 10 && zf >= 8.6 ? 10 : zr));
-  const kind = z < 10 ? 'wide' : 'near';
+  // Höchstens Stufe 10: Darüber zeichnet OpenStreetMap Gipfelzeichen und Straßen mit dunklem Rand, die der Filter nicht sauber trennt.
+  const z = Math.max(3, Math.min(10, Math.round(Math.log2(S / 256) + Math.log2(Math.min(2, window.devicePixelRatio || 1)))));
   const ts = S / 2 ** z;
   let tiles = '';
   for (let tx = Math.max(0, Math.floor(ox / ts)); tx <= Math.min(2 ** z - 1, Math.floor((ox + Wd) / ts)); tx += 1) {
     for (let ty = Math.max(0, Math.floor(oy / ts)); ty <= Math.min(2 ** z - 1, Math.floor((oy + Hd) / ts)); ty += 1) {
-      tiles += `<image href="/api/tile/${z}/${tx}/${ty}.png?k=grau" x="${(tx * ts - ox).toFixed(2)}" y="${(ty * ts - oy).toFixed(2)}" width="${(ts + 0.4).toFixed(2)}" height="${(ts + 0.4).toFixed(2)}"/>`;
+      tiles += `<image href="/api/tile/${z}/${tx}/${ty}.png" x="${(tx * ts - ox).toFixed(2)}" y="${(ty * ts - oy).toFixed(2)}" width="${(ts + 0.4).toFixed(2)}" height="${(ts + 0.4).toFixed(2)}"/>`;
     }
   }
   const dOf = (line) => line.map((p, i) => `${i ? 'L' : 'M'}${X(p[1]).toFixed(1)} ${Y(p[0]).toFixed(1)}`).join('');
@@ -529,7 +534,7 @@ function mapSvg(m, o = {}) {
   // damit beim Fahren nur der Punkt neu gezeichnet wird. In Ruhe steht er kurz hinter dem Start. Ohne echte Route gibt es ihn nicht.
   const dRun = dOf(legs.length ? [...main, ...legs.flatMap((g) => g.line)] : [...main, ...[...main].reverse()]);
   const dot = m.real ? ['is-halo is-wide', 'is-halo', ''].map((cls) => `<path class="map-run ${cls}" d="${dRun}" pathLength="1"/>`).join('') : '';
-  // Wenige eigene Ortsnamen statt der vielen aus den Kacheln: orca-map zeigt davon höchstens fünf, und nur, wo sie frei stehen.
+  // Wenige eigene Ortsnamen statt der vielen aus den Kacheln: orca-map zeigt davon höchstens acht, und nur, wo sie frei stehen.
   const places = (m.places || []).map((p) => `<text class="map-place" x="${((X(p.lon) / Wd) * 100).toFixed(2)}%" y="${((Y(p.lat) / Hd) * 100).toFixed(2)}%" data-x="${X(p.lon).toFixed(1)}" data-y="${Y(p.lat).toFixed(1)}" text-anchor="middle" dominant-baseline="central" visibility="hidden">${esc(p.name)}</text>`).join('');
 
   // Marker: Start (Haus), Termine (Nadel), Ladestopps (Blitz). Dieselben Zeichen wie in der Zeitleiste darunter.
@@ -560,7 +565,7 @@ function mapSvg(m, o = {}) {
   const figs = (o.figs || []).map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join('');
   return `<orca-map class="w-map${m.real ? '' : ' is-guess'}${legs.length ? ' is-loop' : ''}">${o.head || ''}
     <div class="map-view" role="img" aria-label="${esc(o.label || `Karte der Strecke ${m.points.map((p) => p.label).join(' nach ')}`)}">
-      <svg class="map-tiles" ${geo}>${MAP.tone(kind)}<g filter="url(#map-tone-${kind})">${tiles}</g></svg>
+      <svg class="map-tiles" ${geo}>${MAP.tone()}<g filter="url(#map-tone)">${tiles}</g></svg>
       <svg class="map-geo" ${geo}>${more}${line('is-shadow')}${line('is-glow')}${line('is-ink')}</svg>
       <svg class="map-live" ${geo}>${dot}</svg>
       <svg class="map-marks" aria-hidden="true">${places}${pins}</svg>
@@ -597,7 +602,7 @@ if (!customElements.get('orca-map')) {
         text.setAttribute('x', dx + Number(rect.getAttribute('width')) / 2);
         text.setAttribute('y', dy + 13);
       });
-      // Eigene Ortsnamen: höchstens fünf, die nächsten zur Strecke zuerst. Ein Name steht auf seinem Ort oder knapp darüber oder darunter
+      // Eigene Ortsnamen: höchstens acht, die wichtigsten zuerst. Ein Name steht auf seinem Ort oder knapp darüber oder darunter
       // und erscheint nur, wenn er ganz im Bild ist und weder Route, Marker, Pille noch einen anderen Namen berührt.
       const s = width / MAP.w;
       const hit = (ax, ay, aw, ah, bx, by, bw, bh) => ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
@@ -607,12 +612,12 @@ if (!customElements.get('orca-map')) {
         const tw = n.getComputedTextLength() + 10;
         const px = Number(n.dataset.x) * s;
         const py = Number(n.dataset.y) * s;
-        const spot = shown < 5 && [0, -15, 15, -26, 26].map((dy) => [px - tw / 2, py + dy - 10, tw, 20]).find(([x, y, w, h]) => x > 8 && y > 8 && x + w < width - 8 && y + h < MAP.h * s - 8
+        const spot = shown < 8 && [0, -15, 15, -26, 26].map((dy) => [px - tw / 2, py + dy - 10, tw, 20]).find(([x, y, w, h]) => x > 8 && y > 8 && x + w < width - 8 && y + h < MAP.h * s - 8
           && !taken.some((t) => hit(x, y, w, h, ...t)) && !this.samples.some(([qx, qy]) => qx * s > x - 5 && qx * s < x + w + 5 && qy * s > y - 5 && qy * s < y + h + 5));
         n.setAttribute('visibility', spot ? 'visible' : 'hidden');
         if (!spot) return;
         n.setAttribute('dy', (spot[1] + 10 - py).toFixed(1));
-        taken.push(spot);
+        taken.push([spot[0] - 14, spot[1] - 10, spot[2] + 28, spot[3] + 20]); // Abstand zum nächsten Namen
         shown += 1;
       });
     }
@@ -624,10 +629,10 @@ if (!customElements.get('orca-map')) {
         if (view && 'ResizeObserver' in window) new ResizeObserver(() => this.layout(view.clientWidth)).observe(view);
         // Kachel lädt nicht (kein Netz): weg damit, dann bleibt das ruhige Raster als Grund statt eines Platzhalters
         this.addEventListener('error', (e) => { if (e.target.localName === 'image') e.target.remove(); }, true);
-        // Tempo des Punkts gleichmäßig: rund 80 Karteneinheiten je Sekunde, eine Runde dauert 7 bis 22 Sekunden. In Ruhe steht er kurz hinter dem Start.
+        // Tempo des Punkts gleichmäßig und zügig: ein Weg dauert rund 3,5 bis 4,5 Sekunden, je nach Länge der Strecke. In Ruhe steht er kurz hinter dem Start.
         const length = this.querySelector('.map-run')?.getTotalLength();
         if (length) {
-          this.style.setProperty('--lap', `${Math.min(22, Math.max(7, length / 80)).toFixed(1)}s`);
+          this.style.setProperty('--lap', `${Math.min(9, Math.max(7, length / 150)).toFixed(1)}s`);
           this.style.setProperty('--rest', Math.min(0.2, 22 / length).toFixed(4));
         }
         const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -685,8 +690,8 @@ const W = {
       ? [[many ? 'Ganze Fahrt' : 'Strecke', km(many ? m.total_km : m.km)], m.minutes && ['Fahrzeit', mapDur(m.minutes)], chargeFig].filter(Boolean)
       : [['Einfache Strecke, geschätzt', km(w.distance_km ?? m.km ?? '')], chargeFig].filter(Boolean);
     const label = m ? `Karte der Fahrt: ${m.points.map((p) => p.label).join(', ')}${m.km ? `. ${m.km} Kilometer einfache Strecke` : ''}` : '';
-    const note = !m ? (w.distance_km ? 'Strecke geschätzt.' : '')
-      : (m.real ? 'Karte: Esri, Route: OpenStreetMap.' : 'Strecke geschätzt. Karte: Esri.') + (ch?.stops ? ' Ladestopps geschätzt.' : '');
+    const note = (w.note ? `${w.note} ` : '') + (!m ? (w.distance_km ? 'Strecke geschätzt.' : '')
+      : (m.real ? 'Karte: Esri, Route: OpenStreetMap.' : 'Strecke geschätzt. Karte: Esri.') + (ch?.stops ? ' Ladestopps geschätzt.' : ''));
     return `<div class="widget w-trip" role="group" aria-label="Tagesablauf">${m ? mapSvg(m, { label, figs }) : ''}${timeline(w.stops.map((s) => ({ time: s.time, label: s.label, sub: s.sub, cls: s.kind === 'meeting' ? 'is-stop' : s.kind === 'charge' ? 'is-charge' : '', icon: s.kind === 'pickup' ? I.home(13) : s.kind === 'return' ? I.back(13) : s.kind === 'charge' ? I.bolt(13) : I.pin(13) })))}${note ? `<p class="w-note">${esc(note)}</p>` : ''}</div>`;
   },
   offers: (w, d) => {
@@ -707,7 +712,7 @@ const W = {
       const n = w.stops.length;
       const figs = [['Strecke', `${w.map.km}<small>km</small>`], [n ? 'Fahrzeit mit Laden' : 'Fahrzeit', mapDur(w.drive_min)], n ? ['Ladestopps', `${n}<small>${n === 1 ? 'Stopp' : 'Stopps'}</small>`] : ['Akku am Ziel', `${w.arrive_pct}<small>%</small>`], ['Reichweite', `${w.range_km}<small>km</small>`]];
       const label = `Karte der Strecke von ${w.from} nach ${w.to}, ${w.map.km} Kilometer, ${n === 1 ? 'ein Ladestopp' : `${n} Ladestopps`}`;
-      const src = w.map.real ? 'Route: OpenStreetMap. Karte: Esri.' : 'Strecke: Schätzung über die Luftlinie. Karte: Esri.';
+      const src = w.map.real ? 'Karte und Route: OpenStreetMap.' : 'Strecke: Schätzung über die Luftlinie. Karte: OpenStreetMap.';
       return `<div class="widget w-ev" role="group" aria-label="Elektrisch auf dieser Strecke">
       ${mapSvg(w.map, { label, figs })}
       <p class="w-note">Schätzung für ${esc(w.car)}. Reichweite geschätzt (Winter, Autobahn), Ladesäulen aus OpenStreetMap, Belegung nicht live. ${src}</p>
@@ -1857,6 +1862,7 @@ function renderRulesMain() {
           <label for="budget">Budget pro Tag</label>
           <span class="budget-input"><input id="budget" type="number" min="10" max="2000" step="5" inputmode="numeric" placeholder="90" value="${budget ? esc(budget.value) : ''}"><span>€</span></span>
           <button type="submit" class="btn btn-line">${budget ? 'Ändern' : 'Setzen'}</button>
+          ${LIMIT_MIRROR}
         </form>
         <div class="chips">${QUICK.map(([k, v, label]) => `<button type="button" class="chip" data-quick="${k}|${v}">${label}</button>`).join('')}</div>
         <form class="rule-text-form" id="rule-text-form">
@@ -1876,6 +1882,7 @@ function renderRulesMain() {
   $('rules-main').querySelectorAll('.rule-row.is-changed').forEach((n, i) => n.style.setProperty('--k', Math.min(i, 8)));
   renderMandate(); // Vollmacht: sofort aus dem letzten Stand, die Zahlen kommen frisch nach (geänderte Regeln ändern, was ohne Chef läuft)
   if (isCompany) refreshMandate();
+  askLimit($('budget').value, 0); // Limit-Spiegel: für den Wert im Feld, sonst für das heutige Limit
 }
 
 function renderRules() {
@@ -2052,6 +2059,82 @@ $('approval-list').addEventListener('click', async (ev) => {
   protect.busy = '';
   renderProtect();
   protect.set = '';
+});
+
+// ---------- Limit-Spiegel (Einstellungen, am Budgetfeld der Firmenregeln) ----------
+// Eine Zeile unter dem Feld: was das getippte Limit an echten SIXT-Angeboten der anstehenden Fahrten erlaubt, dazu der Vergleich mit heute.
+// Rechnet beim Tippen neu (entprellt). Gespeichert wird das Limit erst mit dem Knopf daneben.
+import { loadLimitPreview } from './api.js';
+const limitMirror = { view: null, note: '', scope: '', loading: false, timer: 0, seq: 0 };
+const LIMIT_MIRROR = '<p class="limit-mirror num" id="limit-mirror" role="status"></p><p class="limit-foot" id="limit-foot"></p>';
+
+function limitText(v) {
+  const n = v.trips;
+  const ok = n - v.none;
+  const other = v.switch ? `, ${v.switch} davon ${v.switch === 1 ? 'braucht' : 'brauchen'} ein anderes Auto` : '';
+  const lost = v.none ? `, ${v.none} ${v.none === 1 ? 'bleibt' : 'bleiben'} ohne passendes Auto` : '';
+  let trips;
+  if (!n) trips = 'gerade ist keine anstehende Fahrt betroffen';
+  else if (n === 1) trips = v.none ? 'die anstehende Fahrt bleibt ohne passendes Auto' : `die anstehende Fahrt bleibt buchbar${v.switch ? ', braucht aber ein anderes Auto' : ''}`;
+  else if (!ok) trips = `keine der ${n} Fahrten bleibt buchbar`;
+  else trips = `${ok} von ${n} Fahrten ${ok === 1 ? 'bleibt' : 'bleiben'} buchbar${other}${lost}`;
+  return `${trips}. ${v.top ? `Teuerstes erlaubtes Auto: ${v.top.title} (${eur.format(v.top.price_day)} pro Tag)` : 'Kein geladenes Angebot passt in dieses Limit'}.`;
+}
+
+function paintLimit() {
+  const el = $('limit-mirror');
+  if (!el) return;
+  const v = limitMirror.view;
+  el.classList.toggle('is-loading', limitMirror.loading);
+  if (limitMirror.note) {
+    el.textContent = limitMirror.note;
+  } else if (v) {
+    const isToday = v.today_max != null && Math.abs(v.today_max - v.max) < 0.005;
+    const then = v.today ? `Bei deinem heutigen Limit von ${money(v.today.max)}: ${v.today.top ? `${v.today.top.title} (${eur.format(v.today.top.price_day)})` : 'kein passendes Angebot'}.` : v.today_max == null ? 'Heute gilt kein Limit.' : '';
+    el.innerHTML = `<b>${isToday ? `Bei deinem heutigen Limit von ${esc(money(v.max))} pro Tag` : `Bei ${esc(money(v.max))} pro Tag`}:</b> ${esc(limitText(v))}${then ? `<span class="limit-then">${esc(then)}</span>` : ''}`;
+  } else {
+    el.textContent = '';
+  }
+  $('limit-foot').textContent = v && !limitMirror.note
+    ? `Echte Preise vom SIXT-Testserver für Station und Tage der anstehenden Fahrten, keine Marktpreise.${v.complete ? '' : ' Für manche Fahrten sind bisher nur die günstigsten Angebote geladen.'}`
+    : '';
+}
+
+// raw: der Inhalt des Budgetfelds. Leer: das heutige Firmenlimit, damit die Zeile nie leer bleibt.
+function askLimit(raw, delay = 250) {
+  clearTimeout(limitMirror.timer);
+  const scope = state.person;
+  if (limitMirror.scope !== scope) limitMirror.view = null;
+  limitMirror.scope = scope;
+  const seq = ++limitMirror.seq;
+  const text = String(raw ?? '').trim();
+  const v = text === '' ? state.rules?.rules.find((r) => r.scope === 'company' && r.kind === 'max_price_per_day')?.value : Number(text);
+  const stop = (note) => {
+    limitMirror.loading = false;
+    limitMirror.note = note;
+    paintLimit();
+  };
+  if (v == null) return stop('Tippe ein Budget, und Orca rechnet mit den echten Angeboten der anstehenden Fahrten, was es erlaubt.');
+  if (!(v >= 10 && v <= 2000)) return stop('Bitte ein Budget zwischen 10 € und 2.000 € pro Tag eintragen.');
+  limitMirror.loading = true;
+  limitMirror.note = '';
+  paintLimit();
+  limitMirror.timer = setTimeout(async () => {
+    try {
+      const res = await loadLimitPreview(v, scope);
+      if (seq !== limitMirror.seq) return; // inzwischen wurde weitergetippt
+      limitMirror.view = res;
+    } catch (err) {
+      if (seq !== limitMirror.seq) return;
+      limitMirror.note = `Das Limit ließ sich gerade nicht rechnen: ${err.message}`;
+    }
+    limitMirror.loading = false;
+    paintLimit();
+  }, delay);
+  return undefined;
+}
+$('rules-main').addEventListener('input', (ev) => {
+  if (ev.target.id === 'budget') askLimit(ev.target.value);
 });
 
 // ---------- Vollmacht mit Deckel (Chef) ----------
@@ -2657,8 +2740,8 @@ W.compare = (w) => {
   return `<div class="widget w-compare is-${w.ok ? 'ok' : 'no'}" role="group" aria-label="Schalter-Check">
       <div class="cmp-top"><span class="status-ico">${w.ok ? I.check(20) : I.x(20)}</span><p class="verdict">${esc(w.verdict)}</p></div>
       <div class="cmp-say"><span class="row-sub">Zum Vorlesen am Schalter</span><p>„${esc(w.say)}“</p></div>
-      ${(w.notes || []).map((n) => `<p class="cmp-hint">${I.alert(16)}<span>${esc(n)}</span></p>`).join('')}
       <div class="cmp-acts">${acts}</div>
+      ${(w.notes || []).map((n) => `<p class="cmp-hint">${I.alert(16)}<span>${esc(n)}</span></p>`).join('')}
       <table class="cmp"><caption class="sr-only">${esc(w.booked_label)} gegen angeboten</caption>
         <thead><tr><td></td>${head(w.booked, w.booked_label)}${head(w.offered, 'Angeboten')}</tr></thead>
         <tbody>${rows}</tbody>

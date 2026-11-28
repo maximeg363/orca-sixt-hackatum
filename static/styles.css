@@ -522,7 +522,8 @@ button { font: inherit; color: inherit; }
 @keyframes ping { from { opacity: .7; transform: scale(1); } to { opacity: 0; transform: scale(3.4); } }
 
 /* Kartenbühne im Chat (Tagesablauf und E-Route): dunkle Fläche im Ton der Fahrzeugbühne, darunter geht es auf Weiß weiter.
-   Die Kacheln (dunkle Grundkarte ohne Ortsnamen) liegen über eine Tonkurve im Ton der Bühne: Straßen und Orte bleiben feine Struktur.
+   Die Kacheln liegen über einen Filter (app.js, MAP.tone) im Ton der Bühne: Straßennetz, Gewässer und Wald bleiben als feine Struktur,
+   die vielen Ortsnamen der Kacheln sind überdeckt, wenige eigene stehen leise darauf.
    Die Route ist die eine leuchtende Linie in Orange (Entscheidung des Nutzers, das zweite Orange der App). Halt geben ihr
    ein dunkler Schatten und ein feiner oranger Schein, kein heller Rand. Kacheln und Route skalieren mit der Breite,
    Marker und Pillen stehen in CSS-Pixeln darüber. Ohne Kacheln (kein Netz) bleibt ein ruhiges Raster als Grund. */
@@ -532,6 +533,8 @@ button { font: inherit; color: inherit; }
 .map-view > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 /* Lichtkegel in der Mitte, Vignette zu den Rändern, unten läuft die Karte in den Fuß mit den Kennzahlen aus */
 .map-view::before { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: radial-gradient(60% 76% at 50% 46%, rgb(168 178 198 / .1), transparent 72%), radial-gradient(92% 104% at 50% 44%, transparent 50%, var(--map-ground) 100%), linear-gradient(to bottom, transparent 72%, var(--map-ground)); }
+/* Kacheln (mit Filter) und Route (mit Schein) je auf eigener Ebene: Der fahrende Punkt zeichnet sie nicht jedes Bild neu */
+.map-tiles, .map-geo { will-change: transform; }
 .map-geo { z-index: 2; }
 .map-marks { z-index: 3; }
 .map-geo path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
@@ -1034,7 +1037,8 @@ button { font: inherit; color: inherit; }
 .rule-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
 .rule-ask-q { margin-right: 6px; font-size: 15px; font-weight: 700; }
 .rule-ask .chip { min-height: 36px; padding: 6px 14px; }
-.rule-told { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; align-items: start; padding-top: 12px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: 15px; line-height: 1.45; max-width: 76ch; }
+.rule-told { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; align-items: start; padding-top: 12px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: 15px; line-height: 1.45; }
+.rule-told > span { max-width: 76ch; text-wrap: pretty; }
 .rule-told b { color: var(--ink); }
 .rule-told svg, .rule-told .spinner { margin-top: 3px; justify-self: center; color: var(--ink-3); }
 .rule-told.is-ok svg { color: var(--ok); }
@@ -1135,6 +1139,15 @@ button { font: inherit; color: inherit; }
   .protect-opt:nth-child(odd) { border-left: 0; }
   .protect-opt:nth-child(n + 3) { border-top: 1px solid var(--line); }
 }
+
+/* ---------- Limit-Spiegel (Einstellungen, direkt unter dem Budgetfeld) ---------- */
+/* Eine Zeile Text, kein eigener Kasten: Sie gehört zum Feld darüber. Beim Neurechnen wird sie kurz blasser, die Höhe bleibt stehen. */
+.limit-mirror { flex: 1 1 100%; max-width: 80ch; min-height: 2.9em; color: var(--ink-2); font-size: 15px; line-height: 1.45; text-wrap: pretty; transition: opacity .15s ease-out; }
+.limit-mirror b { color: var(--ink); }
+.limit-then { display: block; }
+.limit-mirror.is-loading { opacity: .5; }
+.limit-foot { flex: 1 1 100%; margin-top: -4px; color: var(--ink-3); font-size: 13px; line-height: 1.45; }
+.limit-mirror:empty, .limit-foot:empty { display: none; }
 
 /* ---------- Vollmacht mit Deckel (Einstellungen, bei den Firmenregeln der ganzen Firma) ---------- */
 /* Eine Karte, durch Haarlinien geteilt: Schalter, die zwei Beträge, die Wirkung als Satz, der Pegel.

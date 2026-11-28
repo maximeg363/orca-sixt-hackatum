@@ -134,6 +134,7 @@ def remove(rule_id: str) -> None:
 _GROUP_WORDS = {"suv": "SUV", "cabrio": "CONVERTIBLE", "coupé": "COUPE", "coupe": "COUPE", "sportwagen": "COUPE",
                 "transporter": "VAN", "van": "VAN", "kombi": "STATION_WAGON", "limousine": "SEDAN"}
 _NO = r"(kein\w*|nicht|verboten|ausgeschlossen|untersagt|unzulässig)"
+_NO_AFTER = r"(nicht|verboten|ausgeschlossen|untersagt|unzulässig)"  # hinter dem Wort zählt "kein" nicht: es gehört zum nächsten ("reicht ein Kombi, keine SUVs")
 
 
 def _parse_rules(text: str) -> list[tuple[str, object]]:
@@ -154,14 +155,14 @@ def _parse_rules(text: str) -> list[tuple[str, object]]:
         if re.search(r"(nur|ausschließlich|ausschliesslich)\s+(e-?autos?|elektro)", s):
             out.append(("electric", "only"))
             hit = True
-        elif re.search(_NO + r".{0,30}(e-?autos?|elektro)|(e-?autos?|elektro\w*).{0,30}" + _NO, s):
+        elif re.search(_NO + r".{0,30}(e-?autos?|elektro)|(e-?autos?|elektro\w*).{0,30}" + _NO_AFTER, s):
             out.append(("electric", "forbid"))
             hit = True
         elif re.search(r"(e-?autos?|elektro\w*).{0,40}(erwünscht|bevorzugt|erlaubt|gewünscht)", s):
             out.append(("electric", "allow"))
             hit = True
         for word, group in _GROUP_WORDS.items():
-            if re.search(_NO + r".{0,40}\b" + word + r"|\b" + word + r"\w*.{0,40}" + _NO, s):
+            if re.search(_NO + r".{0,40}\b" + word + r"|\b" + word + r"\w*.{0,40}" + _NO_AFTER, s):
                 out.append(("exclude_group", group))
                 hit = True
         if not hit and re.search(r"mietwagen|fahrzeug|\bauto|pkw|buchung|\bkm\b|schutz|selbstbeteiligung", s) and len(s) > 15:

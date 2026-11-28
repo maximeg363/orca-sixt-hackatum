@@ -135,6 +135,14 @@ export const loadProtection = () => json('/api/protection').catch((err) => {
 // Setzt den Firmenstandard und wendet ihn auf alle offenen Fahrten an. Antwort wie loadProtection.
 export const setProtection = (level) => post('/api/protection', { level });
 
+// ---------- Limit-Spiegel (Chef, neben dem Budgetfeld der Firmenregeln) ----------
+// Was ein Tagesbudget von max Euro an echten SIXT-Angeboten erlaubt, gerechnet über die anstehenden Fahrten:
+// { max, trips, keep (behalten ihr Auto), switch (brauchen ein anderes), none (ohne passendes Auto), top: { title, price_day } | null,
+//   today: dasselbe für das heutige Limit (null, wenn max das heutige Limit ist), today_max, offers (Anzahl geprüfter Angebote),
+//   complete (false: für manche Fahrten sind nur die günstigsten Angebote geladen) }.
+// Die Preise kommen vom SIXT-Testserver (Stage) und sind keine Marktpreise. 400 mit Klartext bei Werten außerhalb von 10 bis 2000.
+export const loadLimitPreview = (max, scope = 'company') => json(`/api/limit-preview?max=${encodeURIComponent(max)}&scope=${encodeURIComponent(scope)}`);
+
 // ---------- Einmal sagen reicht (Chef) ----------
 // Macht aus einem Ablehnungsgrund eine Regel über das Regel-API (scope: 'company' oder die ID der Person) und sagt, was daraus wurde:
 // { state, texts: [Regeltext] } mit state 'rule' (prüfbare Regel angelegt), 'note' (nur als Hinweis gespeichert, wird nicht geprüft),

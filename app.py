@@ -709,6 +709,21 @@ def post_mandate(body: dict = Body(...)):
     return cases.set_mandate(body.get("on") if isinstance(body.get("on"), bool) else None, num("per_trip"), num("per_month"))
 
 
+@app.get("/api/limit-preview")
+def limit_preview(request: Request, scope: str = "company"):
+    """Limit-Spiegel: was ein Tagesbudget (?max=60) für die anstehenden Fahrten bedeutet, aus den bereits geladenen SIXT-Angeboten.
+    { max, trips, keep, switch, none, top: { title, price_day }, today: dasselbe für das heutige Limit oder null, today_max, offers, complete }"""
+    try:
+        mx = float(request.query_params.get("max", ""))
+    except ValueError:
+        raise HTTPException(400, "Bitte ein Budget pro Tag als Zahl angeben")
+    if not 10 <= mx <= 2000:
+        raise HTTPException(400, "Budget pro Tag bitte zwischen 10 und 2000 €")
+    if scope != "company" and scope not in rules.TEAM:
+        raise HTTPException(400, "Unbekannte Person")
+    return cases.limit_preview(mx, scope)
+
+
 @app.get("/api/demo/reservations")
 def demo_reservations():
     """Echte Testreservierungen dieser Installation (SIXT Stage) und ob sie schon storniert sind."""
