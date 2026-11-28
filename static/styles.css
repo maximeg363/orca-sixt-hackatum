@@ -1855,7 +1855,7 @@ button { font: inherit; color: inherit; }
 .case[data-state="todo"] { --state-line: rgb(255 95 0 / .55); --tag-bg: var(--orange); --tag-ink: var(--black); --state-strong: var(--orange); }
 .case[data-state="waiting"] { --state-line: rgb(255 255 255 / .1); --tag-bg: rgb(255 255 255 / .1); --tag-ink: var(--on-black); --state-strong: var(--ink-3); }
 .case[data-state="booked"] { --state-line: rgb(127 224 180 / .32); --tag-bg: rgb(127 224 180 / .15); --tag-ink: var(--ok-on-black); --state-strong: var(--ok); }
-.case[data-state="declined"] { --state-line: rgb(255 255 255 / .1); --tag-bg: rgb(255 180 171 / .15); --tag-ink: var(--danger-on-black); --state-strong: var(--danger); }
+.case[data-state="declined"] { --state-line: rgb(244 72 104 / .6); --tag-bg: rgb(255 180 171 / .15); --tag-ink: var(--danger-on-black); --state-strong: var(--danger); }
 .case[data-state] .case-line > .tag { padding: 3px 9px 3px 8px; border-radius: var(--pill); background: var(--tag-bg); color: var(--tag-ink); }
 .case[data-state] .case-line > .tag i, .case[data-state] .case-line > .tag-alert i::after { background: currentColor; }
 .case[data-state][aria-current="true"] { box-shadow: inset 0 0 0 3px var(--state-strong), 0 10px 28px rgb(0 0 0 / .4); }
