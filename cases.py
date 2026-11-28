@@ -24,6 +24,7 @@ from urllib.parse import quote
 
 import httpx
 
+import memory
 import rules
 import sixt
 import trips
@@ -453,14 +454,19 @@ def ensure(events: list[dict]):
         for e in events:
             if not trips.classify(e, COMPANY)["needs_car"] or e["id"] in DISMISSED:
                 continue
-            c = CASES.get(e["id"])
-            if c and c["event"]["start"] == e["start"]:
+            old = CASES.get(e["id"])
+            if old and old["event"]["start"] == e["start"]:
                 continue
             flight = None if e.get("all_day") else next((f for f in events if f["title"].lower().startswith("flug") and not f.get("all_day")
                                                          and f["start"][:10] == e["start"][:10] and f["end"] <= e["start"]), None)
             c = CASES[e["id"]] = {"id": e["id"], "event": e, "status": "preparing", "plan": trips.plan(e, events, COMPANY), "flight_event": flight,
                                   "booking": None, "messages": [], "merge": None, "linked_to": None, "error": None,
                                   "approval": None, "seq": 0}
+            if old:  # Termin verschoben: Vorschlag neu bauen, aber Chat und Antworten behalten
+                c["messages"], c["seq"] = old["messages"], old["seq"] + 1
+                for k in ("trip_info", "own_prefs", "note"):
+                    if old.get(k):
+                        c[k] = old[k]
             new.append(c)
         # Zweiter Termin am selben Tag mit derselben Abholung: gehört zur selben Fahrt
         for c in new:
@@ -1653,7 +1659,7 @@ def act(c: dict, action: dict) -> dict:
                 text, widgets = _act(c, t, action)
             except (httpx.HTTPError, RuntimeError) as err:
                 text, widgets = _restore(c, saved, err), []
-            return _reply(c, before, text, widgets)
+            return _reply(c, before, text, widgets, c.pop("_chips", None))  # _chips: Aktion will eigene Antwortknöpfe (engine.py)
     finally:
         _end(c)
 
@@ -2831,7 +2837,8 @@ def summary(c: dict) -> dict:
             "all_day": c["event"].get("all_day", False), "location": c["event"].get("location"), "linked_to": c["linked_to"],
             "car": o.get("title"), "image": o.get("image"), "price_total": b.get("price_total"),
             "open_questions": len(b.get("missing") or []), "compliant": (b.get("check") or {}).get("compliant"), "seq": c["seq"], "error": c["error"],
-            "alert": bool(c.get("alert")), "done": bool(c.get("returned"))}  # done: Auto zurück, der Buchungsbeleg liegt im Chat
+            "alert": bool(c.get("alert")), "done": bool(c.get("returned")),  # done: Auto zurück, der Buchungsbeleg liegt im Chat
+            "updates": memory.counts(c["id"]), "sources": memory.sources_for(c["id"])}  # Punkt in der Liste (engine.py)
 
 
 def detail(c: dict) -> dict:
@@ -2844,7 +2851,7 @@ def detail(c: dict) -> dict:
     return {**summary(c), "event": c["event"], "plan_note": c["plan"]["note"], "booking": b, "messages": c["messages"],
             "approval": c["approval"], "employee": EMP, "note": c.get("note"), "adjustments": c.get("adjustments") or [], "tolerance": TOLERANCE,
             "agent": "claude" if _claude else "gateway" if LLM_KEY and not MOCK_LLM else "regeln", "agent_error": c.get("llm_error"),
-            "preferences": preferences()}
+            "preferences": preferences(), "update_list": memory.updates_for(c["id"]), "facts": memory.facts_for(c["id"])}
 
 
 def recheck(what: str):
