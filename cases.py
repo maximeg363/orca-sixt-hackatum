@@ -579,7 +579,7 @@ def _finish(c: dict):
         notes.append(f"Mit Schutz und Extras über dem Budget von {limit} € pro Tag")
     b["check"] = {"compliant": not notes, "reason": check["reason"] if not notes else notes[0], "notes": notes}
     _step("Firmenregeln geprüft: passt" if not notes else f"Firmenregeln geprüft: {notes[0]}")
-    qs = _questions(c)
+    qs = _questions(c) + _trip_questions(c)
     c["questions"] = qs
     b["missing"] = [{"key": q["key"], "label": q["label"]} for q in qs]
     b["can_checkout"] = bool(o) and not qs
@@ -1161,6 +1161,8 @@ def _restore(c: dict, saved: dict, err: Exception) -> str:
 
 
 def _act(c: dict, t: str, action: dict) -> tuple[str, list]:
+    if t == "answer" and action.get("key") in TRIP_KEYS:
+        return _trip_answer(c, action["key"], str(action.get("value", "")))
     if True:
         if t == "apply_replan" and (c.get("replan") or {}).get("state") == "open":
             r, b = c["replan"], c["booking"]
@@ -1270,6 +1272,9 @@ def _chat(c: dict, text: str) -> dict:
         c["messages"].append(_msg("user", text))
         before = _snap(c["booking"])
         c["alert"] = False
+        typed = _typed_answer(c, text)
+        if typed:
+            return _reply(c, before, typed[0], typed[1])
     out = None
     c["llm_error_now"] = False
     c["_chips"] = None
@@ -1813,6 +1818,278 @@ def flight_cancelled() -> dict | None:
         c["messages"].append(_msg("agent", text, [widget], chips))
         c["alert"] = True
         c["seq"] += 1
+    return c
+
+
+
+# ---------- Fragen pro Fahrt und Ad-hoc-Buchung ----------
+# Einmalige Dinge (Führerschein, Zahlung, Kostenstelle, Firmenregeln) stehen im Profil und werden nie gefragt.
+# Pro Fahrt neu zu klären: Mitfahrer und Gepäck, Projekt oder Kunde, Begründung bei Regelverstoß. Gefragt wird nur,
+# wenn Termin oder Regeln die Antwort nicht schon liefern. Zeit und Station klären _questions oben.
+
+from datetime import time as _time  # noqa: E402
+from zoneinfo import ZoneInfo  # noqa: E402
+
+TZ = ZoneInfo("Europe/Berlin")
+TRIP_KEYS = ("passengers", "project", "reason")
+CUSTOMERS = re.compile(r"\b(audi|bmw|bosch|siemens(?: healthineers)?|zf|mercedes|daimler|porsche|vw|volkswagen|sap|allianz|continental|infineon|airbus|man|knorr-bremse)\b", re.I)
+_NUM = {"einem": 1, "einer": 1, "zwei": 2, "drei": 3, "vier": 4, "1": 1, "2": 2, "3": 3, "4": 4}
+
+
+def _customer(title: str) -> str | None:
+    m = CUSTOMERS.search(title or "")
+    return m.group(1).upper() if m and len(m.group(1)) <= 3 else m.group(1).title() if m else None
+
+
+def _trip_questions(c: dict) -> list[dict]:
+    b, info, qs = c["booking"], c.setdefault("trip_info", {}), []
+    if "project" not in info and _customer(c["event"].get("title", "")):
+        info["project"] = f"Kunde {_customer(c['event']['title'])}"  # steht im Termin, keine Frage nötig
+    b["project"] = info.get("project")
+    if "passengers" not in info:
+        qs.append({"key": "passengers", "label": "Mitfahrer und Gepäck klären",
+                   "text": "Fährst du allein, oder nimmst du Kollegen oder viel Gepäck mit? Danach richte ich die Größe des Autos.",
+                   "chips": [{"label": label, "action": {"type": "answer", "key": "passengers", "value": v}}
+                             for label, v in (("Allein", "1"), ("Zu zweit", "2"), ("Zu dritt oder mehr", "4"), ("Mit viel Gepäck", "bags"))]})
+    if "project" not in info:
+        qs.append({"key": "project", "label": "Projekt oder Kunde angeben",
+                   "text": f"Auf welches Projekt oder welchen Kunden läuft die Fahrt? Schreib es mir, sonst läuft sie nur über deine Kostenstelle {EMP['cost_center']}.",
+                   "chips": [{"label": "Nur Kostenstelle", "action": {"type": "answer", "key": "project", "value": ""}},
+                             {"label": "Interne Fahrt", "action": {"type": "answer", "key": "project", "value": "Intern"}}]})
+    if b.get("offer") and not b["check"]["compliant"] and not c.get("note"):
+        qs.append({"key": "reason", "label": "Begründung für die Freigabe",
+                   "text": f"Das Auto liegt über den Firmenregeln ({b['check']['reason']}). Warum brauchst du genau dieses? {EMP['approver']} sieht deine Begründung bei der Freigabe.",
+                   "chips": [{"label": label, "action": {"type": "answer", "key": "reason", "value": label}}
+                             for label in ("Wichtiger Kundentermin", "Viel Gepäck oder Material", "Nichts anderes frei")]})
+    return qs
+
+
+def _trip_answer(c: dict, key: str, value: str) -> tuple[str, list]:
+    info, b = c.setdefault("trip_info", {}), c["booking"]
+    if key == "project":
+        info["project"] = value.strip()[:80] or None
+        _finish(c)
+        return (f"Gut, die Fahrt läuft auf **{info['project']}**." if info["project"] else f"Gut, sie läuft nur über die Kostenstelle {EMP['cost_center']}."), []
+    if key == "reason":
+        return tool_note(c, value)
+    n = 2 if value == "bags" else max(1, _NUM.get(value, 1))
+    info["passengers"], info["bags"] = n, value == "bags" or n >= 4
+    seats, bags = (5 if n >= 4 else n), (3 if info["bags"] else 0)
+    o = b["offer"]
+    fits = lambda x: (x["passengers"] or 0) >= seats and (x["bags"] or 0) >= bags  # noqa: E731
+    if o and fits(o):
+        _finish(c)
+        return f"Passt, der **{o['title']}** hat {o['passengers']} Sitze und {o['bags']} Koffer, das reicht.", []
+    pool = [x for x in (_safe(lambda: offers_for(b, full=True)) or offers_for(b)) if fits(x)]
+    pick = _choose([x for x in pool if x["compliant"]] or pool, c) if pool else None
+    if not pick:
+        _finish(c)
+        return f"Ein größeres Auto ist an der Station {b['station']['title']} gerade nicht frei, der {o['title'] if o else 'Vorschlag'} bleibt drin.", []
+    b["offer"] = pick
+    _finish(c)
+    return f"Dann nehme ich den **{pick['title']}** mit {pick['passengers']} Sitzen und {pick['bags']} Koffern, {eur(b['price_total'])} gesamt.", []
+
+
+def _passengers_in(t: str) -> tuple[int | None, bool]:
+    t = t.lower()
+    bags = bool(re.search(r"gepäck|koffer|material|messestand|muster", t))
+    m = re.search(r"mit\s+(einem|einer|zwei|drei|vier|\d)\s+kolleg", t)
+    n = (_NUM[m.group(1)] + 1) if m else 1 if re.search(r"\ballein", t) else next((v for w, v in (("zu zweit", 2), ("zu dritt", 3), ("zu viert", 4), ("zu fünft", 5)) if w in t), None)
+    return n, bags
+
+
+def _typed_answer(c: dict, text: str) -> tuple[str, list] | None:
+    """Freitext als Antwort auf die gerade offene Frage pro Fahrt. Sonst None, dann übernimmt der Agent."""
+    q = (c.get("questions") or [{}])[0].get("key")
+    if q == "passengers":
+        n, bags = _passengers_in(text)
+        if n or bags:
+            return _trip_answer(c, "passengers", "bags" if bags and (n or 1) < 4 else str(n or 2))
+    if q == "project" and "?" not in text and len(text) <= 80:
+        return _trip_answer(c, "project", "" if re.search(r"\b(keins|kein projekt|nur kostenstelle)\b", text.lower()) else text)
+    if q == "reason" and "?" not in text:
+        return _trip_answer(c, "reason", text)
+    return None
+
+
+# ---------- Ad-hoc: Buchung ohne Termin, alles im Chat ----------
+
+WEEKDAYS = ["montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag"]
+MONTHS_DE = {m: i + 1 for i, m in enumerate(["januar", "februar", "märz", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "dezember"])}
+GREETING = ("Wohin geht es und wann? Schreib es einfach in deinen Worten, zum Beispiel: "
+            "**Donnerstag 10 Uhr Kundentermin bei Bosch in Stuttgart, zurück gegen 16 Uhr, wir sind zu zweit.**")
+
+
+def create_adhoc() -> dict:
+    cid = "adhoc-" + uuid.uuid4().hex[:6]
+    today = datetime.now(TZ).date().isoformat()
+    c = {"id": cid, "adhoc": True, "draft": {}, "status": "draft", "flight_event": None, "booking": None, "merge": None,
+         "linked_to": None, "error": None, "approval": None, "seq": 0,
+         "event": {"id": cid, "title": "Neue Buchung", "start": today, "end": today, "all_day": True, "location": None},
+         "plan": {"pickup_query": "", "pickup": "", "return": "", "note": ""},
+         "messages": [_msg("agent", GREETING)]}
+    with LOCK:
+        CASES[cid] = c
+    return c
+
+
+def _hm2(h: str, m: str | None) -> str:
+    return f"{int(h):02d}:{int(m or 0):02d}"
+
+
+def _extract_rules(text: str, now: datetime) -> dict:
+    t, out = text.lower(), {}
+    today = now.date()
+    if "übermorgen" in t:
+        out["date"] = today + timedelta(days=2)
+    elif re.search(r"\bmorgen\b", t):
+        out["date"] = today + timedelta(days=1)
+    elif re.search(r"\bheute\b", t):
+        out["date"] = today
+    m = re.search(r"\b(\d{1,2})\.\s?(\d{1,2})\.(\d{2,4})?", t)
+    m2 = re.search(r"\b(\d{1,2})\.?\s*(" + "|".join(MONTHS_DE) + r")\b", t)
+    wd = re.search(r"\b(" + "|".join(WEEKDAYS) + r")\b", t)
+    if m or m2:
+        day, month = (int(m.group(1)), int(m.group(2))) if m else (int(m2.group(1)), MONTHS_DE[m2.group(2)])
+        year = int(m.group(3)) if m and m.group(3) else today.year
+        year += 2000 if year < 100 else 0
+        try:
+            d = datetime(year, month, day).date()
+            out["date"] = d if d >= today or (m and m.group(3)) else d.replace(year=d.year + 1)
+        except ValueError:
+            pass
+    elif wd:
+        ahead = (WEEKDAYS.index(wd.group(1)) - today.weekday()) % 7 or 7
+        out["date"] = today + timedelta(days=ahead)
+    rng = re.search(r"(?:von\s+)?(\d{1,2})(?::(\d{2}))?\s*(?:uhr\s*)?(?:bis|-)\s*(\d{1,2})(?::(\d{2}))?\s*uhr", t)
+    if rng:
+        out["start"], out["end"] = _hm2(rng.group(1), rng.group(2)), _hm2(rng.group(3), rng.group(4))
+    else:
+        st = re.search(r"\b(?:um|gegen)\s+(\d{1,2})(?::(\d{2}))?\b|\b(\d{1,2})(?::(\d{2}))?\s*uhr", t)
+        back = re.search(r"(?:zurück|bis|ende|endet)\D{0,12}(\d{1,2})(?::(\d{2}))?\s*uhr", t)
+        if st and (not back or st.start() < back.start()):
+            out["start"] = _hm2(st.group(1) or st.group(3), st.group(2) or st.group(4))
+        if back:
+            out["end"] = _hm2(back.group(1), back.group(2))
+    if re.search(r"ganztägig|ganzen tag|den tag über", t):
+        out.setdefault("start", "09:00")
+        out.setdefault("end", "17:00")
+    days = re.search(r"(\d+|zwei|drei|vier)\s+tage", t)
+    if days:
+        out["days"] = _NUM.get(days.group(1), int(days.group(1)) if days.group(1).isdigit() else 1)
+    pick = re.search(r"\b(?:ab|abholung in|abholen in|abholung am)\s+(?:dem\s+)?(flughafen\s+)?([a-zäöüß]+)(\s+flughafen|\s+hauptbahnhof|\s+hbf)?", t)
+    if pick and pick.group(2) in PLACES:
+        suffix = " Flughafen" if (pick.group(1) or "").strip() or "flughafen" in (pick.group(3) or "") else " Hauptbahnhof" if pick.group(3) else ""
+        out["pickup"] = pick.group(2).title() + suffix
+    skip = pick.group(2) if pick else ""
+    cities = [w for w in re.findall(r"[a-zäöüß]+", t) if w in PLACES and w != skip]
+    near = re.search(r"\b(?:nach|in|zu)\s+([a-zäöüß]+)", t)
+    if near and near.group(1) in PLACES and near.group(1) != skip:
+        out["dest"] = near.group(1)
+    elif cities:
+        out["dest"] = cities[0]
+    n, bags = _passengers_in(t)
+    if n:
+        out["passengers"] = n
+    if bags:
+        out["bags"] = True
+    cust = _customer(text)
+    kind = re.search(r"\b(kundentermin|kundenbesuch|workshop|messe|schulung|meeting|termin)\b", t)
+    if cust:
+        out["purpose"] = f"{(kind.group(1).title() if kind else 'Termin')} bei {cust}"
+    elif kind and kind.group(1) != "termin":
+        out["purpose"] = kind.group(1).title()
+    return out
+
+
+def _extract_llm(text: str, now: datetime, draft: dict) -> dict:
+    prompt = (f"Heute ist {WEEKDAYS[now.weekday()].title()}, {now:%Y-%m-%d}. Bisher bekannt: {json.dumps({k: str(v) for k, v in draft.items()}, ensure_ascii=False)}. "
+              "Lies aus der Nachricht eine Mietwagenfahrt aus. Antworte nur mit JSON mit den Feldern date (YYYY-MM-DD), start (HH:MM, Terminbeginn), "
+              "end (HH:MM, Terminende), days (Anzahl Tage, nur bei mehrtägig), dest (Zielstadt, kleingeschrieben), pickup (Abholstation, z. B. 'München Flughafen'), "
+              "passengers (Zahl inklusive der Person), bags (true bei viel Gepäck oder Material), purpose (kurzer Titel, z. B. 'Kundentermin bei Bosch'). "
+              "Unbekanntes weglassen.\n\nNachricht: " + text)
+    if _claude:
+        r = _claude.messages.create(model=CLAUDE_MODEL, max_tokens=300, messages=[{"role": "user", "content": prompt}])
+        raw = "".join(getattr(x, "text", "") for x in r.content)
+    else:
+        r = httpx.post(f"{LLM_BASE}/chat/completions", timeout=25, headers={"Authorization": f"Bearer {LLM_KEY}"},
+                       json={"model": LLM_MODEL, "messages": [{"role": "user", "content": prompt}], "max_tokens": 300, "temperature": 0})
+        r.raise_for_status()
+        raw = r.json()["choices"][0]["message"]["content"]
+    data = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
+    out = {k: v for k, v in data.items() if v not in (None, "", [])}
+    if "date" in out:
+        out["date"] = datetime.strptime(out["date"], "%Y-%m-%d").date()
+    if "dest" in out:
+        out["dest"] = str(out["dest"]).lower()
+    return out
+
+
+def _extract(text: str, draft: dict) -> dict:
+    now = datetime.now(TZ)
+    found = _extract_rules(text, now)
+    if (_claude and time.time() > _pause["claude_until"]) or (LLM_KEY and not MOCK_LLM):
+        model = _safe(lambda: _extract_llm(text, now, draft))
+        if model:
+            found.update(model)  # Modell versteht mehr, der Regel-Parser bleibt das Netz darunter
+    return found
+
+
+def _draft_text(d: dict) -> str:
+    parts = []
+    if d.get("purpose"):
+        parts.append(d["purpose"])
+    if d.get("dest"):
+        parts.append(f"nach {d['dest'].title()}")
+    if d.get("date"):
+        parts.append(f"am {_day(datetime.combine(d['date'], _time(9)))}")
+    if d.get("start"):
+        parts.append(f"ab {d['start']} Uhr" + (f" bis {d['end']} Uhr" if d.get("end") else ""))
+    if d.get("passengers"):
+        parts.append("allein" if d["passengers"] == 1 else f"zu {d['passengers']}")
+    return ", ".join(parts)
+
+
+def adhoc_chat(c: dict, text: str) -> dict:
+    """Sammelt im Chat Ziel, Tag und Uhrzeit. Sobald alles da ist, entsteht ein Termin und der normale Ablauf startet."""
+    with LOCK:
+        c["messages"].append(_msg("user", text))
+    found = _extract(text, c["draft"])
+    with LOCK:
+        d = c["draft"]
+        d.update({k: v for k, v in found.items() if v not in (None, "")})
+        missing = [k for k in ("dest", "date", "start") if not d.get(k)]
+        got = _draft_text(d)
+        if missing:
+            ask, chips = {
+                "dest": ("Wohin geht die Fahrt? Eine Stadt reicht, zum Beispiel Stuttgart.", []),
+                "date": ("An welchem Tag?", [{"label": x, "action": {"type": "draft", "text": x.lower()}} for x in ("Heute", "Morgen", "Übermorgen")]),
+                "start": ("Um wie viel Uhr beginnt der Termin, und bis wann geht er ungefähr?",
+                          [{"label": x, "action": {"type": "draft", "text": y}} for x, y in (("9 bis 17 Uhr", "von 9 bis 17 uhr"), ("Ganztägig", "ganztägig"))]),
+            }[missing[0]]
+            c["messages"].append(_msg("agent", (f"Verstanden: {got}. " if got else "") + ask, chips=chips))
+            c["seq"] += 1
+            return c
+        start = datetime.combine(d["date"], datetime.strptime(d["start"], "%H:%M").time(), TZ)
+        end_t = datetime.strptime(d["end"], "%H:%M").time() if d.get("end") else (start + timedelta(hours=2)).time()
+        end = datetime.combine(d["date"] + timedelta(days=max(1, d.get("days") or 1) - 1), end_t, TZ)
+        if end <= start:
+            end = start + timedelta(hours=2)
+        dest = d["dest"].title()
+        e = {"id": c["id"], "title": d.get("purpose") or f"Fahrt nach {dest}", "start": start.isoformat(), "end": end.isoformat(),
+             "all_day": False, "location": dest, "online": False, "attendees": 0, "link": None}
+        c["event"] = e
+        plan = trips.plan(e, [e], COMPANY)
+        if d.get("pickup"):
+            plan["pickup_query"], plan["note"] = d["pickup"], f"Abholung an der Station {d['pickup']}, wie gewünscht."
+        c["plan"] = plan
+        if d.get("passengers") or d.get("bags"):
+            n = int(d.get("passengers") or 2)
+            c["trip_info"] = {"passengers": n, "bags": bool(d.get("bags")) or n >= 4}
+        c["messages"].append(_msg("agent", f"Alles klar: {got}. Ich baue dir jetzt den Vorschlag: Station suchen, Angebote holen, Firmenregeln prüfen."))
+        c["status"] = "preparing"
+        c["seq"] += 1
+    _pool.submit(_build, c)
     return c
 
 

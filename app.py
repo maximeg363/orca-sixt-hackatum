@@ -286,8 +286,16 @@ def list_cases(request: Request):
     cases.ensure(evs)
     order = {e["id"]: i for i, e in enumerate(evs)}
     items = sorted((c for c in cases.CASES.values() if c["id"] in order), key=lambda c: order[c["id"]])
+    adhoc = sorted((c for c in cases.CASES.values() if c.get("adhoc")), key=lambda c: (c["status"] != "draft", c["event"]["start"]))
+    items = adhoc + items  # Ad-hoc-Buchungen oben, Entwürfe zuerst
     return {"source": source, "events": len(evs), "employee": COMPANY["employee"], "company": COMPANY["company"],
             "cases": [cases.summary(c) for c in items]}
+
+
+@app.post("/api/cases/new")
+def new_case():
+    """Neue Buchung ohne Termin. Ziel, Tag und Uhrzeit sammelt der Chat."""
+    return cases.detail(cases.create_adhoc())
 
 
 @app.get("/api/cases/{case_id}")
@@ -299,6 +307,11 @@ def read_case(case_id: str):
 def post_message(case_id: str, body: dict = Body(...)):
     """Body: { text } für eine Chatnachricht oder { action: {type, ...}, label } für Chip und Widget."""
     c = get_case(case_id)
+    if c["status"] == "draft":  # Ad-hoc-Buchung: erst Ziel, Tag und Uhrzeit im Chat sammeln
+        text = (body.get("text") or (body.get("action") or {}).get("text") or body.get("label") or "").strip()
+        if not text:
+            raise HTTPException(400, "Leere Nachricht")
+        return cases.detail(cases.adhoc_chat(c, text[:1000]))
     if not c["booking"]:
         raise HTTPException(409, "Der Vorschlag wird noch vorbereitet")
     action = body.get("action")
