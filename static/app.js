@@ -192,8 +192,54 @@ function kmCheck(w) {
     </div>`;
 }
 
+// Karte im Chat: OpenStreetMap-Kacheln (über /api/tile, gecacht) und die Route als SVG, ohne Kartenbibliothek.
+// m = { line: [[lat, lon], ...], points: [{ kind, label, lat, lon }], real }
+function mapSvg(m) {
+  const Wd = 640;
+  const Hd = 300;
+  const PAD = 52;
+  const pts = m.line.length > 1 ? m.line : m.points.map((p) => [p.lat, p.lon]);
+  const mx = (lon, z) => ((lon + 180) / 360) * 256 * 2 ** z;
+  const my = (lat, z) => {
+    const r = (lat * Math.PI) / 180;
+    return ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * 256 * 2 ** z;
+  };
+  const lats = pts.map((p) => p[0]);
+  const lons = pts.map((p) => p[1]);
+  const box = { n: Math.max(...lats), s: Math.min(...lats), w: Math.min(...lons), e: Math.max(...lons) };
+  let z = 12;
+  while (z > 4 && (mx(box.e, z) - mx(box.w, z) > Wd - 2 * PAD || my(box.s, z) - my(box.n, z) > Hd - 2 * PAD)) z -= 1;
+  const x0 = (mx(box.w, z) + mx(box.e, z)) / 2 - Wd / 2;
+  const y0 = (my(box.n, z) + my(box.s, z)) / 2 - Hd / 2;
+  const X = (lon) => mx(lon, z) - x0;
+  const Y = (lat) => my(lat, z) - y0;
+  let tiles = '';
+  for (let tx = Math.floor(x0 / 256); tx <= Math.floor((x0 + Wd) / 256); tx += 1) {
+    for (let ty = Math.floor(y0 / 256); ty <= Math.floor((y0 + Hd) / 256); ty += 1) {
+      tiles += `<image href="/api/tile/${z}/${tx}/${ty}.png" x="${(tx * 256 - x0).toFixed(1)}" y="${(ty * 256 - y0).toFixed(1)}" width="256.6" height="256.6"/>`;
+    }
+  }
+  const d = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p[1]).toFixed(1)} ${Y(p[0]).toFixed(1)}`).join('');
+  const marks = m.points.map((p) => {
+    const x = X(p.lon);
+    const y = Y(p.lat);
+    const end = x > Wd * 0.62;
+    const below = y < 40;
+    return `<circle class="${p.kind === 'pickup' ? 'map-a' : 'map-b'}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="8"/><text class="map-label" x="${(x + (end ? -14 : 14)).toFixed(1)}" y="${(y + (below ? 22 : -12)).toFixed(1)}" text-anchor="${end ? 'end' : 'start'}">${esc(p.label)}</text>`;
+  }).join('');
+  const names = m.points.map((p) => p.label).join(' nach ');
+  return `<svg class="map" viewBox="0 0 ${Wd} ${Hd}" role="img" aria-label="Karte der Strecke ${esc(names)}"><g class="map-tiles">${tiles}</g><path class="map-casing" d="${d}"/><path class="map-route${m.real ? '' : ' is-guess'}" d="${d}" pathLength="1"/>${marks}</svg>`;
+}
+
 const W = {
-  trip: (w) => `<div class="widget" role="group" aria-label="Tagesablauf">${timeline(w.stops.map((s) => ({ time: s.time, label: s.label, sub: s.sub, cls: s.kind === 'meeting' ? 'is-stop' : '', icon: s.kind === 'pickup' ? I.key(13) : s.kind === 'return' ? I.back(13) : I.pin(13) })))}${w.distance_km ? `<p class="w-note">Rund ${w.distance_km} km einfache Strecke</p>` : ''}</div>`,
+  trip: (w) => {
+    const m = w.map;
+    const drive = m?.minutes ? `, etwa ${Math.floor(m.minutes / 60) ? `${Math.floor(m.minutes / 60)} h ` : ''}${String(m.minutes % 60).padStart(2, '0')} min Fahrt` : '';
+    const note = m?.real
+      ? `${m.km} km einfache Strecke${drive}. Karte und Route: OpenStreetMap.`
+      : w.distance_km ? `Rund ${w.distance_km} km einfache Strecke (Schätzung über die Luftlinie).` : '';
+    return `<div class="widget w-trip" role="group" aria-label="Tagesablauf">${m ? `<div class="w-map">${mapSvg(m)}</div>` : ''}${timeline(w.stops.map((s) => ({ time: s.time, label: s.label, sub: s.sub, cls: s.kind === 'meeting' ? 'is-stop' : '', icon: s.kind === 'pickup' ? I.key(13) : s.kind === 'return' ? I.back(13) : I.pin(13) })))}${note ? `<p class="w-note">${esc(note)}</p>` : ''}</div>`;
+  },
   offers: (w, d) => {
     const n = w.offers.length === 1 ? 'Ein Auto' : `${w.offers.length} Autos`;
     const allElectric = w.offers.length > 1 && w.offers.every((o) => o.electric);
@@ -1292,6 +1338,8 @@ function selectDemand(sel, toggle = false) {
   demand.sel = toggle && dSame(sel, demand.sel) ? null : sel;
   $('demand').querySelectorAll('button.d-cell, .d-hot').forEach((b) => b.setAttribute('aria-pressed', dSame(demand.sel, { station: b.dataset.station, day: b.dataset.day })));
   drawDemandPanel();
+  // Die angeklickte Listenzeile gibt es nach dem Neuzeichnen nicht mehr: der Fokus geht auf den gewählten Tag in der Spur.
+  if (!$('demand').contains(document.activeElement)) $('demand-grid').querySelector('button.d-cell[aria-pressed="true"]')?.focus({ preventScroll: true });
 }
 function peekDemand(cell) {
   const next = cell ? { station: cell.dataset.station, day: cell.dataset.day } : null;

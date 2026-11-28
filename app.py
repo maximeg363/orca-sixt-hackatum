@@ -493,3 +493,24 @@ def image(u: str):
         IMAGE_CACHE[u] = (r.content, r.headers["content-type"])
     body, ctype = IMAGE_CACHE[u]
     return Response(body, media_type=ctype, headers={"Cache-Control": "public, max-age=86400"})
+
+
+# Kartenkacheln von OpenStreetMap über den eigenen Server: gecacht, damit die Karte im Chat auch bei schwachem WLAN steht.
+TILE_CACHE: dict[str, bytes] = {}
+
+
+@app.get("/api/tile/{z}/{x}/{y}.png")
+def tile(z: int, x: int, y: int):
+    from fastapi.responses import Response
+    if not (0 <= z <= 14 and 0 <= x < 2 ** z and 0 <= y < 2 ** z):
+        raise HTTPException(400, "Ungültige Kachel")
+    key = f"{z}/{x}/{y}"
+    if key not in TILE_CACHE:
+        try:
+            r = httpx.get(f"https://tile.openstreetmap.org/{key}.png", timeout=6, headers={"User-Agent": "orca-hackathon-demo"})
+        except httpx.HTTPError:
+            raise HTTPException(502, "Karte nicht verfügbar")
+        if r.status_code != 200:
+            raise HTTPException(502, "Karte nicht verfügbar")
+        TILE_CACHE[key] = r.content
+    return Response(TILE_CACHE[key], media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})

@@ -139,6 +139,43 @@ def _km(a, b) -> float:
     return 6371 * 2 * math.asin(math.sqrt(h)) * 1.25
 
 
+_routes: dict[str, dict | None] = {}
+
+
+def road(a, b) -> dict | None:
+    """Echte Straßenroute zwischen zwei Punkten (lat, lon) über den freien Routendienst OSRM auf OpenStreetMap-Daten.
+    Liefert km, Minuten und die Linie für die Karte. None, wenn der Dienst nicht antwortet: dann gilt die Schätzung."""
+    key = f"{a[0]:.3f},{a[1]:.3f};{b[0]:.3f},{b[1]:.3f}"
+    if key not in _routes:
+        out = None
+        try:
+            r = httpx.get(f"https://router.project-osrm.org/route/v1/driving/{a[1]:.5f},{a[0]:.5f};{b[1]:.5f},{b[0]:.5f}",
+                          params={"overview": "simplified", "geometries": "geojson"}, timeout=6, headers={"User-Agent": "orca-demo"})
+            rt = r.json()["routes"][0]
+            line = [[round(q[1], 5), round(q[0], 5)] for q in rt["geometry"]["coordinates"]]
+            if len(line) > 220:
+                line = line[::len(line) // 200] + [line[-1]]
+            out = {"km": rt["distance"] / 1000, "min": rt["duration"] / 60, "line": line}
+        except Exception:
+            out = None
+        _routes[key] = out
+    return _routes[key]
+
+
+def _measure(c: dict, st: dict):
+    """Strecke und Fahrzeit Station zum Termin: echte Route, sonst Luftlinie mal 1,25."""
+    dest = c.get("dest")
+    if not dest or not st.get("lat"):
+        return
+    a, b = (st["lat"], st["lon"]), tuple(PLACES[dest])
+    r = road(a, b)
+    if r:
+        c["oneway_km"], c["drive_min"], c["route"] = r["km"], r["min"], {"line": r["line"], "real": True, "from": list(a), "to": list(b)}
+    else:
+        c["oneway_km"], c["drive_min"] = _km(a, b), None
+        c["route"] = {"line": [list(a), list(b)], "real": False, "from": list(a), "to": list(b)}
+
+
 def _city(text: str, skip: str = "") -> str | None:
     """Erster bekannter Ort im Text (Schlüssel aus demo/chat.json)."""
     t = (text or "").lower()
@@ -398,7 +435,7 @@ def _build(c: dict):
         dest = _city(c["event"].get("location") or "")
         c["dest"] = dest
         if dest and st.get("lat"):
-            c["oneway_km"] = _km((st["lat"], st["lon"]), PLACES[dest])
+            _measure(c, st)
         offers = offers_for(b)
         b["offer"] = _choose(offers, c)
         with LOCK:
@@ -439,6 +476,8 @@ def _choose(offers: list[dict], c: dict) -> dict | None:
 
 def _drive(c: dict) -> int:
     """Fahrzeit einfache Strecke in Minuten, grob. Ohne bekanntes Ziel zwei Stunden."""
+    if c.get("drive_min"):
+        return int(c["drive_min"]) + 10  # echte Fahrzeit plus Puffer fürs Parken
     km = c.get("oneway_km")
     return int(km / 85 * 60) + 10 if km else 120
 
@@ -596,7 +635,7 @@ def _refresh(c: dict):
         same = next((o for o in full if o["acriss"] == cur["acriss"] and o["title"] == cur["title"]), None)
     b["offer"] = same or _choose(offers, c)
     if c.get("dest") and b["station"].get("lat"):
-        c["oneway_km"] = _km((b["station"]["lat"], b["station"]["lon"]), PLACES[c["dest"]])
+        _measure(c, b["station"])
     _prefetch(b)
 
 
@@ -654,7 +693,14 @@ def _trip_widget(c: dict) -> dict:
         stops.append({"kind": "meeting", "time": _when(m["start"]), "label": m["title"], "sub": ""})
     stops.append({"kind": "return", "time": _when(b["return"]), "label": "Rückgabe", "sub": b["station"]["title"]})
     km = c.get("oneway_km")
-    return {"type": "trip", "stops": stops, "distance_km": round(km / 5) * 5 if km else None}
+    out = {"type": "trip", "stops": stops, "distance_km": round(km / 5) * 5 if km else None}
+    rt = c.get("route")
+    if rt and b["station"].get("lat") and abs(rt["from"][0] - b["station"]["lat"]) < 0.01:
+        out["map"] = {"line": rt["line"], "real": rt["real"], "km": round(km) if km else None,
+                      "minutes": int(c["drive_min"]) if c.get("drive_min") else None,
+                      "points": [{"kind": "pickup", "label": b["station"]["title"], "lat": rt["from"][0], "lon": rt["from"][1]},
+                                 {"kind": "meeting", "label": (c.get("dest") or "").title(), "lat": rt["to"][0], "lon": rt["to"][1]}]}
+    return out
 
 
 # ---------- Tools: was Chips, Widgets und der Agent an der Buchung tun können ----------

@@ -477,6 +477,24 @@ button { font: inherit; color: inherit; }
 @keyframes stop-pop { from { opacity: 0; transform: scale(.3); } }
 @keyframes ping { from { opacity: .7; transform: scale(1); } to { opacity: 0; transform: scale(3.4); } }
 
+/* Karte im Tagesablauf: Kacheln entsättigt, damit sie zur Widget-Sprache passen, Route in Schwarz */
+.w-map { border-bottom: 1px solid var(--line); background: var(--ground); line-height: 0; }
+.map { display: block; width: 100%; height: auto; }
+.map-tiles { filter: grayscale(1) contrast(.9) brightness(1.06); }
+.map-casing { fill: none; stroke: #fff; stroke-width: 9; stroke-linecap: round; stroke-linejoin: round; opacity: .92; }
+.map-route { fill: none; stroke: var(--black); stroke-width: 4.5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; }
+.map-route.is-guess { stroke-dasharray: .012 .014; }
+.map-a { fill: var(--black); stroke: #fff; stroke-width: 3.5; }
+.map-b { fill: #fff; stroke: var(--black); stroke-width: 4.5; }
+.map-label { font: 700 14px var(--text); fill: var(--ink); paint-order: stroke; stroke: #fff; stroke-width: 5px; stroke-linejoin: round; }
+@media (prefers-reduced-motion: no-preference) {
+  .map-route:not(.is-guess) { animation: map-draw 1.2s cubic-bezier(.3, .6, .2, 1) .15s both; }
+  .map-a, .map-b, .map-label { animation: map-pop .35s ease-out .9s both; }
+  .map-a { animation-delay: .1s; }
+}
+@keyframes map-draw { from { stroke-dashoffset: 1; } }
+@keyframes map-pop { from { opacity: 0; } }
+
 /* Eingabe */
 /* Liegt über dem Chat, gleiche Spur wie die Nachrichten. Zeile 1: Vorschläge (app.js), Zeile 2: Feld mit Senden-Knopf.
    Senden ist schwarz: Orange bleibt der verbindlichen Buchung vorbehalten. */
@@ -912,10 +930,10 @@ button { font: inherit; color: inherit; }
 .d-station span { min-width: 0; text-wrap: balance; }
 .d-cell { position: relative; display: flex; flex-direction: column-reverse; align-items: center; gap: var(--mk-gap); min-width: 0; padding: 8px 0 9px; border: 0; border-top: 1px solid var(--line); background: transparent; }
 button.d-cell { cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-button.d-cell::before { content: ""; position: absolute; inset: 3px 1px 2px; border-radius: 7px; background: var(--line); opacity: 0; transition: opacity .15s ease-out; }
+button.d-cell::before { content: ""; position: absolute; inset: 2px -3px 1px; border-radius: 8px; background: var(--line); opacity: 0; transition: opacity .15s ease-out; }
 button.d-cell:hover::before { opacity: .75; }
 button.d-cell[aria-pressed="true"]::before { opacity: 1; background: var(--ground); box-shadow: inset 0 0 0 2px var(--ink); }
-button.d-cell:focus-visible { outline-offset: -2px; border-radius: 8px; }
+button.d-cell:focus-visible { outline-offset: 1px; border-radius: 8px; z-index: 2; }
 .d-cell .mk { z-index: 1; width: min(22px, 100% - 6px); transition: transform .12s ease-out; }
 .d-cell .mk.is-live { margin-block: 3px; }
 button.d-cell:active .mk { transform: scale(.9); }
@@ -943,7 +961,7 @@ button.d-cell:active .mk { transform: scale(.9); }
 #demand-detail .d-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .d-trip { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline; width: 100%; padding: 10px 16px 11px; border: 0; border-top: 1px solid var(--line); background: transparent; text-align: left; }
 .d-trip .mk { --mk-h: 11px; align-self: center; }
-.d-trip-title { grid-column: 2; font-size: 15px; font-weight: 700; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.d-trip-title { grid-column: 2; font-size: 15px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
 .d-trip-value { grid-column: 3; justify-self: end; font-size: 15px; font-weight: 700; line-height: 1.3; white-space: nowrap; }
 .d-trip-sub { grid-column: 2; color: var(--ink-2); font-size: 13px; line-height: 1.4; }
 .d-trip-sub b { color: var(--ink); }
