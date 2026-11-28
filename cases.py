@@ -9,6 +9,7 @@ sonst mit LLM_GW_API_KEY ein Modell über den SIXT-Gateway.
 Ohne Key oder bei Fehlern übernimmt ein regelbasierter Agent mit denselben Tools (Plan B für die Bühne).
 """
 
+import difflib
 import json
 import math
 import os
@@ -590,10 +591,13 @@ def _fit_drive(c: dict, b: dict, st: dict):
     Danach gilt: Abholung nicht in der Vergangenheit, Rückgabe deutlich nach der Abholung (sonst lehnt SIXT mit
     ERROR_INVALID_PICKUP_RETURN_TIME ab, z. B. sonntags, wenn die Station nur bis 12 Uhr offen hat)."""
     e = c["event"]
-    if not c["flight"] and not e.get("all_day") and c.get("drive_min"):
+    if c.get("depart_fixed") and c.get("drive_min"):  # Abfahrt statt Termin: "am Ziel" ist die Ankunft, von dort startet die Rückfahrt
+        arr = datetime.combine(_dt(b["pickup"]).date(), _dt(b["pickup"]).time(), TZ) + timedelta(minutes=_drive(c))
+        e["start"] = e["end"] = arr.isoformat()
+    if not c.get("flight_event") and not e.get("all_day") and c.get("drive_min"):  # mit Flug rechnet trips.plan schon vom Flughafen aus
         go = _dt(e["start"]) - timedelta(minutes=_drive(c) + 15)
         go -= timedelta(minutes=go.minute % 15)  # auf Viertelstunden: 08:15 statt 08:24
-        if go < _dt(b["pickup"]):
+        if go < _dt(b["pickup"]) and not c.get("depart_fixed"):
             b["pickup"] = _fit(st, _iso(go), "pickup")
         back = _dt(e["end"]) + timedelta(minutes=_drive(c) + 15)
         back += timedelta(minutes=-back.minute % 15)
@@ -712,7 +716,7 @@ def _questions(c: dict) -> list[dict]:
         end = max(end, _dt(m["end"]))
     pick, ret = _dt(b["pickup"]), _dt(b["return"])
     arrive = pick + timedelta(minutes=drive)
-    if not e.get("all_day") and arrive > start + timedelta(minutes=5) and not acks.get("pickup_late"):
+    if not e.get("all_day") and arrive > start + timedelta(minutes=5) and not acks.get("pickup_late") and not c.get("depart_fixed"):
         w = _window(st, pick)
         opens = " The station doesn't open earlier." if w and pick.strftime("%H:%M") <= w[0] else ""
         chips = []
@@ -746,8 +750,10 @@ def _questions(c: dict) -> list[dict]:
         chips.append({"label": "Show options with prices", "action": {"type": "show", "what": "returns"}})  # Rückgabe-Retter: echte Varianten statt Hotline
         chips.append({"label": f"I'll be back by {ret:%H:%M}", "action": {"type": "answer", "key": "return_early", "value": "ok"}})
         qs.append({"key": "return_early", "label": "Sort out return time",
-                   "text": (f"{chain['title'] + ' runs' if chain else 'Your meeting runs'} until {end:%H:%M}, so with the drive back you'd be at the station around {back:%H:%M}. "
-                            f"But the return is set for {ret:%H:%M}{closes}. What works better for you?"),
+                   "text": ((f"You'd be in {(c.get('dest') or 'the destination').title()} around {end:%H:%M}, so with the drive back you'd be at the station around {back:%H:%M} at the earliest. "
+                             if c.get("depart_fixed") else
+                             f"{chain['title'] + ' runs' if chain else 'Your meeting runs'} until {end:%H:%M}, so with the drive back you'd be at the station around {back:%H:%M}. ")
+                            + f"But the return is set for {ret:%H:%M}{closes}. What works better for you?"),
                    "chips": chips})
     return qs
 
@@ -3333,10 +3339,23 @@ def _hm3(h: str, m: str | None, suffix: str | None) -> str:
     return _hm2(str(hh), m)
 
 
+def _fix_typos(t: str) -> str:
+    """Vertipper bei Wochentagen und Monaten geradeziehen ("donnersetag", "freitga", "dezmber"), damit der Regel-Parser sie findet."""
+    words = WEEKDAYS + WEEKDAYS_EN + list(MONTHS_DE) + list(MONTHS_EN)
+
+    def fix(m):
+        w = m.group(0)
+        if len(w) < 5 or w in words:
+            return w
+        hit = difflib.get_close_matches(w, words, n=1, cutoff=0.8)
+        return hit[0] if hit else w
+    return re.sub(r"[a-zäöüß]+", fix, t)
+
+
 def _extract_rules(text: str, now: datetime) -> dict:
     """Regel-Parser für die Ad-hoc-Buchung, Deutsch und Englisch ("Donnerstag 10 Uhr bei Bosch in Stuttgart, zu zweit",
     "Thursday 10am at Bosch in Stuttgart, two of us")."""
-    t, out = _en_places(text.lower()), {}
+    t, out = _fix_typos(_en_places(text.lower())), {}
     today = now.date()
     if re.search(r"\b(vor)?gestern\b|letzte woche|\byesterday\b|last week", t):
         out["past"] = True  # eine Fahrt in der Vergangenheit lässt sich nicht buchen: _adhoc_chat fragt nach einem neuen Tag
@@ -3421,6 +3440,9 @@ def _extract_rules(text: str, now: datetime) -> dict:
         out["car_wish"] = car.group(1).upper() if len(car.group(1)) <= 3 else car.group(1).title()  # Autowunsch, kein Kunde: geht in den Vorschlag (_apply_wish)
     if re.search(r"\belektrisch|\be-auto|\belektroauto|\belectric|\bevs?\b", t):
         out["electric"] = True
+    if (not kind and not cust and out.get("start") and not out.get("end") and re.search(r"\b(?:ab|from)\s+\d{1,2}\b", t)
+            and re.search(r"\b(?:fahrzeug|auto|wagen|mietwagen|car|vehicle)\b|\bvon\s+\S+\s+nach\b|\bfrom\s+\S+\s+to\b", t)):
+        out["depart"] = True  # "Auto ab 12 Uhr", "von München nach Berlin ab 12": das ist die Abholzeit, kein Terminbeginn am Ziel
     label = KIND_EN.get(kind.group(1), kind.group(1).capitalize()) if kind else None
     if cust:
         out["purpose"] = f"{label or 'Meeting'} at {cust}"
@@ -3526,6 +3548,10 @@ def adhoc_chat(c: dict, text: str) -> dict:
         if d.get("pickup"):
             plan["pickup_query"], plan["note"] = d["pickup"], f"Pickup in {d['pickup']}, as requested."
             c["own_pickup"] = True
+        if d.get("depart"):  # "ab 12 Uhr" ist die Abholung: _fit_drive zieht sie nicht vor, und die Frage "zu spät am Termin" entfällt
+            plan["pickup"] = f"{start:%Y-%m-%dT%H:%M}"
+            c["depart_fixed"] = True
+            e["end"] = e["start"]  # kein Termin am Ziel: die Rückfahrt startet bei der Ankunft
         if d.get("back"):  # "zurück gegen 16 Uhr": die Rückgabe steht, _fit_drive schiebt sie nicht
             plan["return"] = f"{end:%Y-%m-%d}T{d['back']}"
             c["back_fixed"] = True
