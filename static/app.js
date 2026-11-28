@@ -260,7 +260,7 @@ const stack = { open: false, data: null, items: [], done: 0, sending: 0, queue: 
 function caseLine(c) {
   const price = c.price_total != null ? `<span class="case-price">${eur.format(c.price_total)}</span>` : '';
   if (c.done) return c.alert ? `<span class="tag tag-alert"><i></i>Beleg liegt bereit</span>${price}` : `<span class="tag tag-closed">${RECEIPT}Zurück, Beleg im Chat</span>${price}`; // Auto zurück, Buchungsbeleg im Chat (keine Abrechnung: die kommt von SIXT)
-  if (c.updates?.action) return `<span class="tag tag-alert"><i></i>Neue Info, bitte prüfen</span>${price}`; // Quelle hat etwas gemeldet, das eine Entscheidung braucht
+  if (c.updates?.action) return `<span class="tag tag-alert"><i></i>Neue Info</span>${price}`; // Quelle hat etwas gemeldet, das eine Entscheidung braucht
   if (c.alert) return `<span class="tag tag-alert"><i></i>Neue Meldung</span>${price}`; // Orca hat sich von selbst gemeldet
   if (c.updates?.unseen && c.id !== state.selected) return `<span class="tag tag-info"><i></i>Neue Info</span>${price}`; // schon übernommen, nur noch nicht gesehen
   if (c.status === 'draft') return '<span class="tag tag-ask"><i></i>Im Chat klären</span>';
