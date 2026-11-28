@@ -21,7 +21,7 @@
       "kicker": "The problem",
       "heading": "Your travel policy is a PDF nobody reads.",
       "subtitle_position": "bottom",
-      "say": "Small companies book rental cars straight from SIXT. Their travel policy sits in a PDF that nobody reads. Budgets get blown, and nobody signs off."
+      "say": "Your travel policy is a PDF nobody reads."
     },
     {
       "url": "/#demo-7",
@@ -29,7 +29,7 @@
         ".case-item",
         ".stage-name"
       ],
-      "say": "Meet Orca, a booking agent built right into SIXT business. It reads your calendar, spots every trip, and already has the right car waiting, at the right station, inside your company budget.",
+      "say": "So budgets get blown, and nobody signs off. Meet Orca, the booking agent inside SIXT business. It reads your calendar and already has the right car waiting, inside your budget.",
       "steps": [
         {
           "wait": 1.2
