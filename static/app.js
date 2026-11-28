@@ -1717,8 +1717,10 @@ $('approval-list').addEventListener('click', async (ev) => {
   btn.innerHTML = `${SPIN}<span>${btn.dataset.decide === 'approve' ? 'Wird freigegeben' : btn.dataset.decide === 'counter' ? 'Gegenvorschlag wird freigegeben' : 'Wird abgelehnt'}</span>`;
   try {
     await decide(card.dataset.id, btn.dataset.decide, card.querySelector('input')?.value.trim());
+    approvalNote.delete(card.dataset.id);
   } catch (err) {
     console.error(err);
+    approvalNote.set(card.dataset.id, `Das hat nicht geklappt: ${err.message}`);
   }
   state.approvalsKey = '';
   renderApprovals(await loadApprovals());
@@ -1729,6 +1731,12 @@ $('approval-list').addEventListener('keydown', (ev) => {
   if (ev.key === 'Enter') card.querySelector('[data-decide="decline"]').click();
   if (ev.key === 'Escape') card.querySelector('[data-decline-back]').click();
 });
+
+// ---------- Einmal sagen reicht (Chef) ----------
+// Ein Ablehnungsgrund wird auf Wunsch zur Regel: unter der abgelehnten Karte steht die Frage, für wen der Satz künftig gilt.
+function ruleAsk() {
+  return '';
+}
 
 // ---------- Firmenregeln (Chef) ----------
 
