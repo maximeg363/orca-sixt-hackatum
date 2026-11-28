@@ -5,7 +5,7 @@ import os
 import httpx
 
 MCP_URL = os.environ.get("SIXT_MCP_URL", "https://hackatum26-mcp-stage.goorange.sixt.com/customer/mcp")
-# Sprache der SIXT-Texte (Stationen, Pakete, Extras). cases.py sucht in manchen davon nach deutschen Wörtern, darum noch "de".
+# Sprache der SIXT-Texte (Stationen, Pakete, Extras). cases/ sucht in manchen davon nach deutschen Wörtern, darum noch "de".
 LANGUAGE = os.environ.get("SIXT_LANGUAGE", "en")
 
 

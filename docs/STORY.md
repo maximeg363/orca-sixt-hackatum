@@ -1,0 +1,140 @@
+# Story, Problem und Entscheidungen
+
+Pitch-Grundlage und Entstehung. Teile davon (Architektur, Bau-Reihenfolge) sind der ursprüngliche Plan vom Start
+des Hackathons und nicht mehr der Stand des Codes: der steht in `ARCHITECTURE.md`.
+
+## Aktueller Stand (28.11.)
+
+Neuer Kern-Flow (ersetzt Teile der Story unten, Details folgen in `PLAN.md`): Chef hinterlegt Firmenregeln, Mitarbeiter verbindet Kalender (später auch E-Mail), Agent legt anstehende Termine in eine Inbox, Klick auf einen Termin öffnet einen Chat mit fertigem Autovorschlag, „Buchung abschließen“ geht zur Freigabe an den Chef.
+
+**UI-Konzept (Team-Abstimmung, `docs/idee-transkript.md`):** zwei Hauptbereiche. Links/oben die **Übersicht aller anstehenden Termine bzw. Fahrten**, daneben das **Haupt-Chat-Fenster (agentisch)**, über das gebucht wird. Im Chat gibt man Kontext zur Buchung und bekommt immer das neueste Angebot, dann „Angebot annehmen“ und Freigabe durch den Chef. Company Guidelines sind firmenweiter Kontext für den Agenten und in ca. 90 % der Fälle reine Budgetregeln (z. B. max. 100 €/Tag, keine Premium-/Luxusklasse, ggf. keine E-Autos).
+
+Gebaut: **Workspace mit Inbox links und Haupt-Chat rechts.** Inbox listet alle Termine, Auswärtstermine bekommen automatisch ein echtes SIXT-Angebot (im Budget markiert). Klick öffnet im Chat Agenten-Nachricht, Angebotskarte (Bild, Station, Zeiten, Öffnungszeiten, Preis, Kostenstelle), Alternativen und „Angebot annehmen“ (Freigabe ist noch Mock). Das Chat-Eingabefeld ist vorbereitet, der LLM-Agent fehlt noch. Logo: `static/orca.svg` (Team Orca).
+Davor: **Kalender-MVP** (`app.py`, `static/index.html`). Google OAuth (nur `calendar.readonly`), Termine der nächsten 12 Wochen aus dem Primärkalender, Filter „Mit Ort“ und „Online“. Tokens nur im Speicher. Setup und Start: siehe `README.md`.
+
+## Das Problem (konkretisiert)
+
+**Kleine und mittlere Firmen buchen Mietwagen direkt bei SIXT. Ihre Reiserichtlinie steht in einem PDF, das beim Buchen niemand prüft.**
+
+- Großkunden haben Concur/Navan plus Reisebüro, dort wird die Richtlinie geprüft. Das KMU hat nur den SIXT business Account, und der kennt **nur die Rate**: keine Richtlinie, keine Freigabe, keine Kostenstelle.
+- Die Folgen: zu teure Fahrzeugklassen, Schutzpakete und Extras, die niemand erlaubt hat, keine Kostenstelle, vergessene Firmenkennung (dann gilt die Firmenrate nicht mehr) und Buchungen an der Firma vorbei (Leakage).
+- Nach der Buchung (verlängern, umbuchen, Verspätung, Beleg) läuft alles über Hotline und E-Mail.
+- Belege aus dem Deck: Richtlinientreue liegt selbst in gemanagten Programmen nur bei etwa 70 % (GBTA). 53 % der Firmen schreiben vor, wie Mietwagen zu buchen sind (Enterprise). Laut Skift hält die Leakage auch 2025 an.
+- Marktlücke: Agenten gibt es nur von Plattformen (Otto, Navan, Perk, Concur, Egencia ...), dort ist der Mietwagen bloß die dritte Zeile nach Flug und Hotel. **Einen B2B-Agenten, der direkt vom Vermieter kommt, gibt es nicht.**
+
+### Problem-Statement (Pitch-Satz)
+
+> „Für kleine Firmen ist die Reiserichtlinie ein PDF, das niemand liest. Wir machen daraus einen SIXT-Agenten, der jede Mietwagenbuchung gegen die Richtlinie prüft, Ausnahmen in Sekunden vom Chef freigeben lässt und sich unterwegs von selbst meldet. Ganz ohne Reisebüro und ohne Concur.“
+
+### Persona für die Demo (gemockt)
+
+- **Firma:** Brenner Maschinenbau GmbH, 180 Mitarbeitende, Standort Ingolstadt, SIXT business Account, kein Reisebüro.
+- **Lena Hoffmann**, Vertrieb, ist die Reisende (Kostenstelle `KST-4100 Vertrieb Süd`).
+- **Markus Brenner**, Vertriebsleiter, gibt frei (Approver).
+- **Sabine Kraus**, Office Management, ist Travel Manager und Travel Arranger.
+- **Richtlinie (`demo/reiserichtlinie.pdf`, selbst erstellen, ruhig 10+ Seiten Fließtext, damit die Extraktion beeindruckt):**
+  - bis 3 Tage: maximal ACRISS-Klasse `C***` (Kompakt), darüber `I***`
+  - Premium oder Sport (`P***`, `L***`, `X***`, `*S**`) nur mit Freigabe des Vorgesetzten
+  - E-Auto bevorzugt, sobald eins an der Station verfügbar ist
+  - Schutz: nur das Basispaket, Vollkasko ohne Selbstbeteiligung braucht Freigabe
+  - Extras: Navi nein, Kindersitz ja
+  - Tageslimit 90 €, darüber Freigabe
+  - Kostenstelle ist bei jeder Buchung Pflicht
+
+## Entscheidungen (aus Lavish-Runde, 28.11.)
+
+| Thema | Entscheidung |
+|---|---|
+| Story-Rahmen | „Lenas Dienstag“: eine Dienstreise, drei Perspektiven (Sabine, Lena, Markus) |
+| Wow-Momente | **A** PDF rein, Regeln gelten sofort · **B** Porsche-Verstoß plus Freigabe durch den Chef · **C** Agent meldet sich bei Flugverspätung von selbst |
+| Bühne | Ein Bildschirm, Rollenwechsel per Umschalter |
+| Schluss | Bilanz für den Travel Manager mit Zahlen |
+| Kanal | **Eigene Web-App** im SIXT-Look (Begründung unten) |
+
+### Warum Web-App statt Slack
+
+Auftrag war: am einfachsten umzusetzen und zu testen.
+- **Kein Setup-Risiko:** keine Slack-App, keine Tokens, keine Scopes für Datei-Upload, kein Workspace-Einladen. Läuft mit `localhost`.
+- **Testbar:** Jeder Flow lässt sich mit Playwright durchklicken und per Screenshot prüfen. Slack lässt sich kaum automatisiert testen.
+- **Ein Bildschirm mit Rollenwechsel** ist in einer Web-App ein Umschalter oben. In Slack bräuchte man drei Accounts und Fensterwechsel.
+- **Wow C (proaktiv)** ist ein Server-Push (SSE) plus ein versteckter Auslöser-Knopf. Trivial.
+- **Passt zur Positionierung:** „Der Agent kommt vom Vermieter“. Er lebt im SIXT business Hub, nicht in einem fremden Tool.
+- Bonus ohne Mehraufwand: Markus' Ansicht hat eine eigene URL (`?role=markus`). Falls doch ein Jury-Mitglied freigeben soll, reicht ein QR-Code.
+- Nachteil: kann nach Mock aussehen. Gegenmittel: echte Claude-Antworten mit sichtbarem Streaming, echter PDF-Upload, später echte Buchung per MCP.
+- Nachtrag 28.11.: Slack kommt als **zusätzliche Quelle und Oberfläche** dazu (siehe „Unser Flow“), mit Mock-Fallback. Die Web-App bleibt der Hauptkanal.
+
+## Was gebaut wird
+
+Eine Web-App „SIXT business Assistant“: Chat-Agent als **Zusatz zum SIXT business Account**, kein weiteres Reise-Tool.
+
+**Echt (Muss):**
+1. **Richtlinie hochladen (Wow A):** Sabine zieht das PDF in den Chat. Claude extrahiert strukturierte Regeln (JSON), die als Regelkarte erscheinen und ab sofort gelten.
+2. **Buchen per Chat:** Lena schreibt Freitext. Der Agent sucht Fahrzeuge (zunächst Mock-Angebote, später SIXT MCP).
+3. **Richtlinien-Check:** Jedes Angebot wird geprüft. Bei Verstoß: Grund mit Regel-Zitat, konforme Alternative mit Ersparnis, Angebot einer Freigabe.
+4. **Freigabe (Wow B):** Anfrage erscheint in Markus' Ansicht mit Grund, Mehrkosten, Kostenstelle und Buttons. Klick auf „Freigeben“ bucht.
+5. **Kostenstelle** automatisch aus dem Profil, steht auf jeder Bestätigung.
+6. **Proaktive Meldung (Wow C):** Auslöser „Flug LH 2041 +3 h“. Der Agent schreibt Lena ungefragt: Station schließt 22 Uhr, Abholung auf Schlüsselbox umgestellt, QR-Code, Mehrkosten 0 €.
+7. **Bilanz (Schluss):** Sabine fragt „Wie lief der November?“. Antwort aus Buchungslog plus Mock-Historie: Richtlinientreue, Ersparnis, Buchungen mit Kostenstelle.
+
+**Gemockt (lokales JSON, sichtbar „Demo-Daten“):** Firma, Mitarbeitende, Rollen, Kostenstellen, Firmenrate (z. B. 12 % Rabatt), Fahrzeugangebote (bis MCP angebunden ist), Flugstatus, Monatshistorie.
+
+**Nur bei Restzeit:** Verlängern/Stornieren per Chat, Beleg plus CSV-Export, echte Buchung über den SIXT MCP-Server.
+
+**Bewusst nicht:** Login, Datenbank, Flug/Hotel, Slack/Teams als Hauptkanal (als Quelle ja, siehe „Unser Flow“), Concur-Anbindung, Sprache.
+
+## Demo-Skript „Lenas Dienstag“ (3 Minuten, das ist der Abnahmetest)
+
+| Zeit | Rolle | Was passiert |
+|---|---|---|
+| 0:00 | Pitch | „Brenner Maschinenbau, 180 Leute, kein Reisebüro. Die Reiserichtlinie ist ein PDF, das niemand liest. SIXT sieht davon nichts.“ |
+| 0:20 | Sabine | PDF in den Chat. Regelkarte erscheint (**Wow A**). |
+| 0:45 | Lena | „Montag bis Mittwoch, Flughafen München, am liebsten einen Porsche.“ Agent: Verstoß §4 Premium und §6 Tageslimit, konform wäre BMW i4 für 79 €/Tag (412 € weniger). Lena: „Freigabe bitte, Kundentermin bei Audi.“ |
+| 1:15 | Markus | Umschalten. Anfrage mit Grund, Mehrkosten, KST-4100. „Freigeben“. Buchung mit Nummer und Firmenrate (**Wow B**). |
+| 1:45 | Lena | Umschalten. Agent meldet sich ungefragt zur Flugverspätung, Schlüsselbox, QR-Code (**Wow C**). |
+| 2:20 | Sabine | „Wie lief der November?“ 98 % Richtlinientreue (Deck: ca. 70 % üblich), 2.340 € gespart, alle Buchungen mit Kostenstelle. |
+| 2:40 | Pitch | „Otto und Navan sehen den Mietwagen als dritte Zeile. Wir sind der Agent vom Vermieter, für Firmen ohne Reisebüro, und begleiten auch nach der Buchung.“ |
+
+Die Zahlen in der Bilanz sind Demo-Werte aus der Mock-Historie, nicht belegt. Im Pitch so benennen.
+Jeder Schritt muss auch bei langsamem WLAN laufen. Plan B: `MOCK_LLM=1` spielt aufgezeichnete Claude-Antworten ab.
+
+## Architektur (so klein wie möglich)
+
+```
+Browser (eine Seite, Rollen-Umschalter)  <-- SSE / fetch -->  FastAPI (ein Prozess)  <-->  Claude API (Tool Use)
+                                                                    |
+                                                         demo/*.json, state im Speicher
+                                                         Tools: search_cars, check_policy,
+                                                         request_approval, book, get_stats
+```
+
+- **Backend:** Python 3.12, FastAPI, `anthropic` SDK. Ein Chat-Endpunkt pro Rolle, ein SSE-Stream pro Rolle für Push (Freigabe-Anfragen, proaktive Meldungen).
+- **Frontend:** eine `static/index.html` mit Vanilla JS, kein Build-Schritt. Rollen-Umschalter oben (Sabine, Lena, Markus), Lena in einem Handy-Rahmen, Sabine und Markus als Desktop-Hub. Design im SIXT-Look (Orange `#ff5f00`, Schwarz, Weiß).
+- **Modell:** `claude-haiku-5.5` über den SIXT-LLM-Gateway (OpenAI-SDK, siehe Briefing oben). Mehrere Tools pro Chat-Runde sparsam einsetzen, wegen 60 Requests/min.
+- **Richtlinien-Check ist deterministischer Code** (`check_policy(offer, rules, employee) -> list[Violation]`). Das LLM extrahiert Regeln und formuliert Antworten, entscheidet aber nicht selbst über konform oder nicht. Demo reproduzierbar, jeder Verstoß zitiert eine Regel.
+- **State:** im Speicher plus `demo/*.json` als Startzustand. Neustart = Demo-Reset.
+- **Versteckte Demo-Steuerung:** `POST /demo/flight-delay` (Wow C), `POST /demo/reset`.
+- Secrets in `.env`: `ANTHROPIC_API_KEY`, `SIXT_MCP_URL`. Niemals committen.
+
+Geplante Dateien (erst anlegen, wenn gebraucht):
+- `app.py`: FastAPI, Agent-Loop, SSE, Demo-Endpunkte
+- `policy.py`: Regelschema, `check_policy`, `__main__`-Self-Check mit dem Porsche-Fall
+- `static/index.html`: komplette UI
+- `demo/`: `company.json`, `offers.json`, `history.json`, `reiserichtlinie.pdf`
+
+## Bau-Reihenfolge
+
+1. `policy.py` mit hartkodierten Regeln, Self-Check: Porsche ist Verstoß, Kompaktwagen ok.
+2. `app.py` plus `index.html`: Lena chattet, Claude ruft `search_cars` (Mock) und `check_policy`.
+3. Rollen-Umschalter und Freigabe-Flow (Markus' Ansicht, SSE-Push).
+4. PDF-Upload und Regelextraktion ersetzt die hartkodierten Regeln.
+5. Wow C: Verspätungs-Auslöser und proaktive Nachricht.
+6. Bilanz für Sabine.
+7. Demo dreimal komplett durchspielen (Playwright), Pitch-Folien.
+8. Restzeit: SIXT MCP für echte Fahrzeugsuche und Buchung.
+
+## Offene Fragen (am SIXT-Stand klären)
+
+- Welche Tools und Parameter hat der Hackathon-MCP-Server genau? Gibt es Storno und Änderung? Liefert er ACRISS-Codes?
+- Bildet der business Hub intern Kostenstellen, Freigaben oder Richtlinien ab? (Laut Deck nicht belegbar.)
+- Gibt es Testdaten für Firmenraten oder Kennungen?
+
