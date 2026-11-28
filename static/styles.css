@@ -159,7 +159,7 @@ button { font: inherit; color: inherit; }
 .case[aria-current="true"] .tag-done { color: var(--ok); }
 .case[aria-current="true"] .tag-no { color: var(--danger); }
 .case[aria-current="true"] .tag-prep { color: var(--ink-2); }
-.spinner { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; opacity: .7; animation: spin .7s linear infinite; }
+.spinner { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 18%, transparent); border-top-color: currentColor; will-change: transform; animation: spin .8s linear infinite; }
 /* Wie immer: was Orca sich für alle Fahrten gemerkt hat, leise im Fuß der Schiene. Jede Gewohnheit ist eine Pille, das Kreuz vergisst sie. */
 .rail-prefs { flex: none; display: grid; gap: 10px; max-height: 38%; overflow-y: auto; padding: 14px 20px 18px; border-top: 1px solid var(--black-line); scrollbar-color: #4a4a50 transparent; }
 .prefs-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
@@ -216,7 +216,8 @@ button { font: inherit; color: inherit; }
 .msg-text p + p { margin-top: 10px; }
 .msg-text strong { font-weight: 700; }
 /* Wartezustand: ein Ring dreht sich, solange der Server arbeitet, daneben der aktuelle Schritt aus dem Live-Protokoll */
-.typing { display: block; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--ink); border-right-color: transparent; animation: spin .8s linear infinite; }
+/* Ladering: voller, leiser Kreis mit einem Bogen, der umläuft (eigene Ebene, damit er nicht eiert) */
+.typing { display: block; width: 18px; height: 18px; color: var(--ink); border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 18%, transparent); border-top-color: currentColor; will-change: transform; animation: spin .8s linear infinite; }
 .live { display: grid; gap: 7px; }
 .live-done { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; color: var(--ink-3); font-size: 13px; line-height: 1.4; }
 .live-done:empty { display: none; }
@@ -232,11 +233,11 @@ button { font: inherit; color: inherit; }
 .msg-text.is-writing { display: grid; }
 .msg-text.is-writing > * { grid-area: 1 / 1; min-width: 0; }
 .msg-ghost { visibility: hidden; }
-.msg-ink .typing { width: 14px; height: 14px; margin-top: 6px; border-color: var(--ink-3); border-right-color: transparent; }
+.msg-ink .typing { width: 14px; height: 14px; margin-top: 6px; color: var(--ink-3); }
 .msg.is-live .msg-ink .w:not(.is-new) { animation: none; }
 .msg.is-saying .live-done { display: none; }
 .msg.is-saying .live-now { min-height: 22px; color: var(--ink-3); font-size: 13px; font-weight: 400; }
-.msg.is-saying .typing { width: 14px; height: 14px; justify-self: center; border-color: var(--ink-3); border-right-color: transparent; }
+.msg.is-saying .typing { width: 14px; height: 14px; justify-self: center; color: var(--ink-3); }
 .typing-label { display: inline-grid; color: var(--ink-3); font-weight: 400; }
 .typing-label span { grid-area: 1 / 1; opacity: 0; white-space: nowrap; }
 .typing-label span:first-child { animation: show .4s ease-out 1.4s forwards, hide .3s ease-in 7s forwards; }
@@ -498,8 +499,6 @@ button { font: inherit; color: inherit; }
   .say .w.is-new, .msg .msg-ink .w.is-new { animation: word .26s ease-out backwards; }
   .msg.is-live:not(.is-done) .msg-body > .widget, .msg.is-live:not(.is-done) .w-offers > .w-head { animation: part .7s var(--spring) backwards; animation-delay: var(--d, 0ms); }
   .msg.is-live:not(.is-done) :is(.chip, .offer) { animation: part .6s var(--spring) backwards; animation-delay: calc(var(--d, 0ms) + var(--k, 0) * 60ms); }
-  /* Der laufende Schritt atmet: auch ein langer SIXT-Aufruf sieht nach Arbeit aus, nicht nach Stillstand */
-  .live-step { animation: step-in .34s var(--spring) both, breathe 1.6s ease-in-out .4s infinite; }
   :is(.chip, .offer):nth-child(2) { --k: 1; }
   :is(.chip, .offer):nth-child(3) { --k: 2; }
   :is(.chip, .offer):nth-child(4) { --k: 3; }
@@ -765,7 +764,7 @@ button { font: inherit; color: inherit; }
 .send:active { transform: scale(.9); }
 .send[disabled] { background: var(--line); color: var(--ink-3); cursor: default; transform: none; }
 .chat.is-busy .send svg { display: none; }
-.chat.is-busy .send::after { content: ""; width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .7s linear infinite; }
+.chat.is-busy .send::after { content: ""; width: 16px; height: 16px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 18%, transparent); border-top-color: currentColor; will-change: transform; animation: spin .8s linear infinite; }
 /* Sprung zum Ende: am rechten Rand der Spur, knapp über dem Feld. Sein Bezug ist Zeile 1 des Rasters: mit Vorschlägen steht er rechts in deren Zeile
    (die Chips machen Platz), ohne Vorschläge im Auslauf des Verlaufs direkt über dem Feld. Der Ring in der Farbe des Grunds hält Text auf Abstand,
    der darunter durchläuft. Sichtbar nur, wenn man selbst nach oben gescrollt hat (app.js). */
@@ -1278,7 +1277,6 @@ button { font: inherit; color: inherit; }
 @keyframes pop { from { transform: scale(.4); opacity: 0; } }
 @keyframes spin { to { transform: rotate(1turn); } }
 @keyframes shimmer { to { background-position: -200% 0; } }
-@keyframes breathe { 50% { opacity: .45; } }
 @keyframes flash { 0%, 35% { background-color: var(--orange-soft); } 100% { background-color: transparent; } }
 /* Schale: Buchung, Bühne, Fuß. Der Autowechsel selbst läuft in app.js (swapCar), damit er mitten in der Bewegung umkehrbar bleibt. */
 @keyframes pulse { from { opacity: .75; transform: scale(1); } to { opacity: 0; transform: scale(3.2); } }
