@@ -236,7 +236,7 @@ Nur Status, kein zweiter Akzent.
 - **Rot** (`danger`, `danger-soft`, `danger-on-black`): abgelehnt, Fehler, Löschen im Hover.
 
 ### Named Rules
-**Die Ein-Orange-Regel.** Eine orange Fläche, die man drücken kann, ist immer die verbindliche Aktion der Ansicht: buchen, freigeben, verbinden. Buchen erscheint zweimal, als Knopf in der Buchung und als Chip im Chat, und meint beide Male dasselbe. Senden, Auswählen, Wechseln sind schwarz.
+**Die Ein-Orange-Regel.** Eine orange Fläche, die man drücken kann, ist immer die verbindliche Aktion der Ansicht: buchen, freigeben, verbinden. Buchen erscheint zweimal, als Knopf in der Buchung und als Chip im Chat, und meint beide Male dasselbe. Senden, Auswählen, Wechseln sind schwarz. In den Einstellungen gibt es darum keine orange Fläche: der gewählte Schutz-Standard, der Schalter der Vollmacht, die gewählte Person und der Bereich sind schwarz, Orange trägt dort nur der Live-Punkt neben "Erteilt".
 
 **Die Schwarz-auf-Orange-Regel.** Schrift auf Orange ist immer `black`, nie Weiß. Weiß erreicht dort nur 3:1, Schwarz knapp 6:1.
 
@@ -274,7 +274,8 @@ Die App füllt genau die Fensterhöhe (`100dvh`), jede Spalte scrollt für sich.
 - **Arbeitsplatz der Reisenden:** drei Spalten, Schiene 320px, Chat flexibel, Buchung 420px. Unter 1240px: 272px und 372px.
 - **Chat:** Nachrichten in einer Spur von 720px (`--lane`), mittig, Abstand zwischen Nachrichten 28px, Seitenrand 32px. Kopf und Eingabe liegen über dem Verlauf. Widgets höchstens 640px breit.
 - **Buchung:** von oben nach unten Bühne, Fakten in zwei Spalten, Fuß. Die Bühne gibt in der Höhe zuerst nach (176px bis 348px), der Fuß mit Regelstatus, offenen Punkten, Preis und Knopf bleibt immer sichtbar.
-- **Chef-Ansicht:** eine Spalte, höchstens 1080px, mittig. Freigabekarte mit Bühne links (380px) und Inhalt rechts. Firmenregeln: Personenliste 280px, daneben die Regeln.
+- **Chef-Ansicht:** eine Spalte, höchstens 1080px, mittig. Eine Arbeitsliste: Kopf (Titel, Einleitungssatz, Zeile "Deine Vorgaben"), offene Anfragen, dann "Entschieden". Freigabekarte mit Bühne links (380px) und Inhalt rechts. Unter 800px Höhe rücken die Vorgaben rechts neben Titel und Einleitungssatz und die Karte rückt enger zusammen, damit "Freigeben" ohne Scrollen zu sehen ist.
+- **Einstellungen:** höchstens 1180px, Navigation 230px (oben der Rückweg, dann die Gruppen "Für mich" und "Für die Firma"), daneben der Bereich mit Seitenüberschrift und Einleitungssatz. Firmenregeln: Personenliste 280px, daneben Abschnitte in fester Reihenfolge (Regeln, Schutz-Standard, Vollmacht). Abstand zwischen Abschnitten 32px, zwischen Kopf und Karte 12px.
 - **Rhythmus:** 4, 8, 12, 16, 20, 24, 28, 32. In Karten 16px Innenabstand, in Spalten 20px, Chips und Pillen 8px Abstand.
 
 Umbrüche:
@@ -364,10 +365,12 @@ Dieselbe Bühne tragen die Fahrzeugkarte im Chat (240 x 252px), die Miniatur im 
 - **Ablage für PDF:** gestrichelter Rand, Grund, wird beim Überfahren weiß mit Tintenrand.
 
 ### Navigation
-- **Rollenumschalter (Kopfzeile):** Pille in `black-2`, ein weißer Schieber folgt der gewählten Rolle (0.4s, `--spring`). Name fett 15px, Aufgabe 13px daneben, oranger Zähler bei offenen Freigaben.
+- **Rollenumschalter (Kopfzeile):** Pille in `black-2`, ein weißer Schieber folgt der gewählten Rolle (0.4s, `--spring`). Name fett 15px, Aufgabe 13px daneben, oranger Zähler bei offenen Freigaben. In den Einstellungen bleibt die Rolle markiert, aus der man kommt, nur leiser (Schieber mit 16 % Deckkraft, Schrift weiß): das Zahnrad ist der Ort, die Rolle der Rückweg.
 - **Bereichsumschalter (Chef):** weiße Pille mit Haarlinie, gewählt: schwarz.
 - **Schiene:** Einträge mit Datumsblock (Wochentag, Tag in Display 32px, Monat), Titel, Ort, Auto und Preis. Offen: weiße Karte mit Schatten auf Schwarz. Status immer als Zeichen plus Text ohne Fläche.
-- **Wie immer (Fuß der Schiene):** Titel in Display 17px, darunter jede gemerkte Gewohnheit als Pille auf `black-2` (13px halbfett) mit Kreuz zum Vergessen. Leer: ein Satz in `on-black-3`, der sagt, wie etwas hierher kommt. Unter 960px ausgeblendet.
+- **Deine Vorgaben (Chef):** ruhige Zeile unter dem Einleitungssatz. Beschriftung 15px fett in `ink-2`, daneben drei weiße Pillen mit Haarlinie (36px): Schlüssel 13px in `ink-2`, Wert 15px fett, ein kleiner Winkel als Zeichen, dass sie woandershin führen. Ein leiser Hinweis ("3 Fahrten ohne Schutz") steht in 13px hinter einem Punkt, nie als Warnton. Jede Pille springt an ihre Stelle bei den Firmenregeln, die Stelle ist dort 2.2s in `orange-soft` getönt.
+- **Navigation der Einstellungen:** oben der Rückweg mit Winkel ("Zurück zu den Freigaben"), darunter Gruppen mit kleiner Versalien-Beschriftung, gewählt: schwarz.
+- **Meine Gewohnheiten (Einstellungen):** dieselbe Zeile wie eine Firmenregel: Zeichen im Kreis, Gewohnheit 15px fett, darunter Herkunft in 13px (Fahrt und Zeitpunkt), rechts die Wirkung in 13px und das Kreuz zum Vergessen. Leer: ein Satz in 17px fett, darunter in 15px, wie man Orca etwas beibringt, und ein Linien-Knopf zu den Fahrten. Die frühere Liste im Fuß der Schiene ist ausgebaut.
 - **Personenliste (Regeln):** Zeilen mit Initialen im Kreis, gewählt: schwarz.
 
 ### Buchungs-Fakten
@@ -376,8 +379,13 @@ Zwei Spalten, Beschriftung 13px mit Icon, Wert 15px fett, Haarlinie zwischen den
 ### Abholpass
 Sobald eine Fahrt freigegeben ist, wird die Buchungsspalte zur Karte für den Reisetag. Die Bühne bleibt und gibt in der Höhe nach. Darunter: die Zeit bis zur Abholung als Headline (34px, 32px in der schmalen Spalte) mit der Planzeit in 15px, die Station mit Adresse, Öffnungszeiten und der Pille "Route zur Station" (`ground`, 32px), die Reservierungsnummer in Display 28px auf einem Band in `ground` mit ihrer Herkunft in 13px, dann flache Zeilen (Beschriftung 13px links, Wert 15px fett rechts, Haarlinien). Änderungen im Spielraum stehen mit grünem Haken und Betrag darunter, eine neue ist 2.4s in `orange-soft` getönt. Der Hinweis "Mitbringen" ist als allgemeiner Hinweis beschriftet. Die drei Schritte stehen als eine Zeile im Fuß. Kommt die Freigabe live an, baut sich der Pass einmal von oben nach unten auf.
 
-### Schutz-Entscheid und Spielraum (Chef)
-- **Schutz-Entscheid:** Karte zwischen den offenen Anfragen und "Entschieden". Die Aussage als Urteil in Display 24px, darunter die Pakete als gleich breite Spalten mit Haarlinien (keine Karten in der Karte): Titel 15px fett, Selbstbeteiligung 13px, Summe in Display 26px, darunter Miettage und Schnitt pro Tag. Alle Pakete wiegen gleich, auch "Kein Extra-Schutz". Der gewählte Firmenstandard trägt eine orange Pille mit Haken, die anderen eine Pille mit Haarlinie. Unter 620px Kartenbreite zwei mal zwei.
+### Firmenregeln: Abschnitte (Einstellungen)
+- **Abschnittskopf:** Bereichstitel in Display 20px (Versalien, Laufweite 0.04em) links, der Stand rechts in 13px fett (`ink-2`): "2 aktiv", der Name des Schutz-Standards, "Aus" oder "Erteilt" mit orangem Live-Punkt. Darunter genau eine Karte. Die Aussage einer Karte ist ein Satz in 17px fett, die Erklärung 15px in `ink-2`. Rückmeldung nach einer Aktion: eine Zeile 15px fett über der Fußnote. Die Fußnote ist immer die letzte Zeile der Karte.
+- **Regeln:** oben die Liste (Zeichen im Kreis, Regeltext 15px fett, Herkunft 13px, Kreuz), darunter mit Haarlinie das Hinzufügen: Budget pro Tag mit Limit-Spiegel, "Häufige Regeln" als Chips, "In eigenen Worten", dann die PDF-Ablage als Zeile der Karte (kein Kasten im Kasten, beim Ziehen gestrichelter Innenrand).
+- **Schutz-Standard:** die Pakete als Zeilen untereinander mit Haarlinien: Name 15px fett und Selbstbeteiligung 13px links, die Summe als rechtsbündige Zahlenspalte in Display 24px mit dem Schnitt pro Tag darunter, rechts die Wahl als Pille. Alle Pakete wiegen gleich, auch "Kein Extra-Schutz". Der gewählte Firmenstandard trägt eine schwarze Pille mit Haken, die anderen eine Pille mit Haarlinie. Unter 480px Kartenbreite rückt die Pille unter die Zeile.
+- **Vollmacht:** Schalterzeile, die zwei Beträge, die Wirkung als Satz, der Pegel.
+
+### Spielraum (Chef)
 - **Spielraum:** Infozeile an der entschiedenen Karte, 15px, Uhr-Icon in `ink-3`, kein Knopf. Neu: oranger Punkt (pulst viermal) und 3.2s Tönung in `orange-soft`.
 
 ### Bewegung
@@ -417,7 +425,7 @@ Erfasst ist, was das CSS tut. Diese Stellen weichen von den Team-Regeln ab und s
 3. **Orange nur für die verbindliche Aktion und Live-Zustände.** Orange trägt zusätzlich den Warnton (`orange-soft`, `orange-ink`) für "über der Regel", außerdem Fokusring, Textauswahl und Schreibmarke. Oben als dritte Rolle erfasst.
 4. **Zahlen immer mit Tabellenziffern.** An der Tageszahl in der Schiene und an den Angaben im Chatkopf ist `tabular-nums` nicht gesetzt. Überall sonst (Preise, Zeiten, Kennzahlen, Zähler) ist es gesetzt.
 5. **Tokens oben, nur ergänzt.** Mehrere Werte stehen direkt in Komponenten: `#fff` an vielen Stellen statt `--on-black` oder `--surface`, der grüne Verbindungspunkt `#3ccf6e`, die Farben der Fehlermeldung auf Schwarz, des Ladeplatzhalters und der Scrollleisten. `--pop` im Chat wiederholt die Kurve von `--out`.
-6. **Keine verschachtelten Karten.** Die PDF-Ablage (gestrichelter Rahmen, 12px) und die Notiz in der Freigabe (getönte Fläche, 8px) liegen innerhalb einer Karte.
+6. **Keine verschachtelten Karten.** Die Notiz in der Freigabe (getönte Fläche, 8px) liegt innerhalb einer Karte. Die PDF-Ablage ist seit der Neuordnung eine Zeile der Regelkarte.
 7. **Maße.** Die Richtung nennt für die Schiene rund 300px, gebaut sind 320px.
 
 Hinweis zur Schrift: Die Display-Schrift ist eine Systemschrift von macOS und iOS. Auf Geräten ohne sie greift Roboto Condensed oder Arial Narrow, sonst Arial in normaler Breite. Der Beamer-Rechner muss ein Mac sein, oder die Schrift wird lokal mitgeliefert.

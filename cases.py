@@ -555,6 +555,8 @@ def _build(c: dict):
         with LOCK:
             c["booking"] = b
             _finish(c)
+            if c.get("wish"):  # ausdrücklicher Autowunsch aus dem Ad-hoc-Gespräch ("einen Porsche"): der erste Vorschlag zeigt ihn schon
+                _safe(lambda: _apply_wish(c))
             if _mind_on():  # ein Modell ist da: es schaut einmal auf Termin und Vorschlag und schreibt die Eröffnung (_open, eigener Pool, Zeitlimit, Cache)
                 _minds.submit(_open, c)
                 return
@@ -809,10 +811,17 @@ def _intro(c: dict, said: dict | None = None) -> dict:
         if ch.get("stops"):
             n = ch["stops"]
             why += f" Unterwegs {'ein Ladestopp' if n == 1 else f'{n} Ladestopps'}, zusammen etwa {ch['minutes']} Minuten."
+    wish = c.get("wish") or {}
+    if wish.get("done"):  # ausdrücklich gewünscht (Ad-hoc-Gespräch): das Urteil über die Firmenregeln kommt aus trips.check
+        why = "Wie gewünscht, und im Budget." if b["check"]["compliant"] else f"Wie gewünscht. {b['check']['reason']}, deshalb entscheidet {EMP['approver']}."
+    elif wish.get("done") is False and _wish_text(c):
+        why = f"Zu deinem Wunsch ({_wish_text(c)}) gibt es an dieser Station gerade kein Angebot. {why}"
     text = f"**{o['title']}** für {eur(b['price_total'])}. {why}"
     if c.get("flight"):
         text += f" {c['plan']['note']}"
     qs = c.get("questions") or []
+    if wish.get("done") and not b["check"]["compliant"]:
+        qs = sorted(qs, key=lambda q: q["key"] != "reason")  # zuerst die Frage nach der Begründung für den Chef
     plan, km = b.get("mileage_info"), b.get("trip_km")
     more = next((m for m in b["options"]["mileage"] if m["included_km"] is None), None)
     km_chip = None
@@ -2993,6 +3002,14 @@ def _extract_rules(text: str, now: datetime) -> dict:
         out["bags"] = True
     cust = _customer(text)
     kind = re.search(r"\b(kundentermin|kundenbesuch|workshop|messe|schulung|meeting|termin)\b", t)
+    # Ein Firmenname allein ist kein Anlass ("kann ich einen Porsche haben"): Zweck nur mit "bei", "zu" oder einem Wort für den Termin davor
+    if cust and not kind and not re.search(r"\b(bei|zu|zum|zur)\s+(?:de[rnm]\s+|die\s+)?" + re.escape(cust.lower()), t):
+        cust = None
+    car = re.search(r"\b(porsche|bmw|audi|mercedes|tesla|vw|volkswagen|skoda|mini|cupra|kombi|suv|cabrio|van|limousine)\b", t)
+    if car and not cust and re.search(r"\b(ein|einen|nen|den|im|als|mit einem|mit dem)\s+(?:\w+\s+)?" + car.group(1), t):
+        out["car_wish"] = car.group(1).upper() if len(car.group(1)) <= 3 else car.group(1).title()  # Autowunsch, kein Kunde: geht in den Vorschlag (_apply_wish)
+    if re.search(r"\belektrisch|\be-auto|\belektroauto", t):
+        out["electric"] = True
     if cust:
         out["purpose"] = f"{(kind.group(1).title() if kind else 'Termin')} bei {cust}"
     elif kind and kind.group(1) != "termin":
@@ -3045,6 +3062,8 @@ def _draft_text(d: dict) -> str:
         parts.append(f"ab {d['start']} Uhr" + (f" bis {d['end']} Uhr" if d.get("end") else ""))
     if d.get("passengers"):
         parts.append("allein" if d["passengers"] == 1 else f"zu {d['passengers']}")
+    if d.get("car_wish"):
+        parts.append(f"am liebsten {d['car_wish']}")
     return ", ".join(parts)
 
 
@@ -3065,7 +3084,10 @@ def adhoc_chat(c: dict, text: str) -> dict:
                 "start": ("Um wie viel Uhr beginnt der Termin, und bis wann geht er ungefähr?",
                           [{"label": x, "action": {"type": "draft", "text": y}} for x, y in (("9 bis 17 Uhr", "von 9 bis 17 uhr"), ("Ganztägig", "ganztägig"))]),
             }[missing[0]]
-            c["messages"].append(_msg("agent", (f"Verstanden: {got}. " if got else "") + ask, chips=chips))
+            mine = bool(reply) and "?" in reply  # das Modell hat geantwortet und fragt selbst nach dem, was fehlt
+            c["messages"].append(_msg("agent", reply if mine else (f"Verstanden: {got}. " if got else "") + ask, chips=chips))
+            if mine:
+                c["messages"][-1]["by"] = "model"
             c["seq"] += 1
             return c
         start = datetime.combine(d["date"], datetime.strptime(d["start"], "%H:%M").time(), TZ)
@@ -3085,7 +3107,12 @@ def adhoc_chat(c: dict, text: str) -> dict:
         if d.get("passengers") or d.get("bags"):
             n = int(d.get("passengers") or 2)
             c["trip_info"] = {"passengers": n, "bags": bool(d.get("bags")) or n >= 4}
-        c["messages"].append(_msg("agent", f"Alles klar: {got}. Ich baue dir jetzt den Vorschlag: Station suchen, Angebote holen, Firmenregeln prüfen."))
+        if d.get("car_wish") or isinstance(d.get("electric"), bool):  # der Wunsch geht in den Vorschlag: _build löst ihn mit echten Angeboten ein (_apply_wish)
+            c["wish"] = {"car": d.get("car_wish") or "", "electric": d.get("electric")}
+        mine = bool(reply) and "?" not in reply
+        c["messages"].append(_msg("agent", reply if mine else f"Alles klar: {got}. Ich baue dir jetzt den Vorschlag: Station suchen, Angebote holen, Firmenregeln prüfen."))
+        if mine:
+            c["messages"][-1]["by"] = "model"
         c["status"] = "preparing"
         c["seq"] += 1
     _pool.submit(_build, c)
@@ -4127,7 +4154,7 @@ import hashlib  # noqa: E402
 
 _minds = ThreadPoolExecutor(max_workers=8)  # Modellaufrufe im Hintergrund, parallel über die Fahrten
 MIND_VERSION = "3"  # hochzählen, wenn sich die Aufgaben unten ändern: alte Cache-Einträge gelten dann nicht mehr
-INTRO_LIMIT = float(os.environ.get("ORCA_INTRO_LIMIT", "12"))  # Sekunden je Vorschlag, danach gilt die Vorlage
+INTRO_LIMIT = float(os.environ.get("ORCA_INTRO_LIMIT", "15"))  # Sekunden je Vorschlag, danach gilt die Vorlage
 VOICE_LIMIT = float(os.environ.get("ORCA_VOICE_LIMIT", "6"))   # Sekunden je Antworttext, danach gilt die Vorlage
 VOICE_FIRST = 3.0  # kommt bis dahin kein erstes Wort, gilt die Vorlage: niemand wartet auf einen Satz
 LLM_CACHE = Path(__file__).with_name(".llm_cache.json")
@@ -4140,16 +4167,23 @@ INTRO_TOOLS = ("find_cars", "select_car", "change_trip", "set_mileage", *UI_TOOL
 VOICED = {"select_offer", "set_times", "set_station", "set_return", "set_protection", "set_mileage", "set_extra", "answer", "apply_replan"}
 
 
+_mind_trouble = {"fails": 0, "until": 0.0}  # Sicherung für die Hintergrundläufe: nach drei Fehlern in Folge eine Minute nur Vorlagen
+
+
 def _mind_on() -> bool:
-    return bool(_claude) and time.time() > _pause["claude_until"]
+    return bool(_claude) and time.time() > max(_pause["claude_until"], _mind_trouble["until"])
 
 
 def _mind_failed(err: Exception):
-    """Schlüssel abgelehnt oder Limit erreicht: dieselbe Pause wie im Chat, damit nicht jeder Hintergrundlauf erneut anklopft."""
+    """Schlüssel abgelehnt oder Limit erreicht: dieselbe Pause wie im Chat, damit nicht jeder Hintergrundlauf erneut anklopft.
+    Jeder andere Fehler zählt: nach drei in Folge (Netz weg, Modell nicht erreichbar) gelten eine Minute lang sofort die Vorlagen."""
     code = getattr(err, "status_code", 0)
     limit = "usage limits" in str(err)
     if code in (401, 403, 429) or limit:
         _pause["claude_until"] = time.time() + (600 if code in (401, 403) or limit else 30)
+    _mind_trouble["fails"] += 1
+    if _mind_trouble["fails"] >= 3:
+        _mind_trouble.update(fails=0, until=time.time() + 60)
 
 
 def _cache_get(key: str) -> dict | None:
@@ -4248,6 +4282,7 @@ def _mind(c: dict, msgs: list, allowed: tuple = (), rounds: int = 3, limit: floa
             r = stream.get_final_message()
         if r.stop_reason == "refusal":
             raise RuntimeError("Modell hat abgelehnt")
+        _mind_trouble["fails"] = 0  # das Modell antwortet
         said = "".join(blk.text for blk in r.content if blk.type == "text").strip()
         text = _join(text, said)
         calls = [blk for blk in r.content if blk.type == "tool_use"]
@@ -4291,6 +4326,14 @@ def _event_brief(c: dict) -> str:
         lines.append(f"Beschreibung: {' '.join(str(e['description']).split())[:600]}")
     day = [f"{x['title']} ({'ganztägig' if len(x['start']) <= 10 else x['start'][11:16]}{', ' + x['location'] if x.get('location') else ''})" for x in c.get("day") or []]
     lines.append("Weitere Termine am selben Tag: " + ("; ".join(day) if day else "keine"))
+    w, b = c.get("wish") or {}, c.get("booking") or {}
+    if w.get("done"):
+        lines.append(f"Ausdrücklicher Wunsch der Reisenden: {_wish_text(c)}. Der Code hat dafür schon {(b.get('offer') or {}).get('title')} gewählt: lass dieses Auto stehen. "
+                     + ("Es passt zu den Firmenregeln." if b["check"]["compliant"] else
+                        f"Die Regelprüfung des Codes sagt: {b['check']['reason']}. Sag das in einem Halbsatz und dass dann {EMP['approver']} entscheidet, "
+                        "und stell als deine eine Frage die nach der Begründung (ask_open_question mit key reason)."))
+    elif w.get("done") is False and _wish_text(c):
+        lines.append(f"Ausdrücklicher Wunsch der Reisenden: {_wish_text(c)}. Dazu gibt es an dieser Station kein Angebot: sag das in einem Halbsatz.")
     return "\n".join(lines)
 
 
@@ -4316,7 +4359,7 @@ def _think_intro(c: dict) -> dict | None:
             "Erstens: Passt der Vorschlag zu genau diesem Termin? Verlangt der Termin erkennbar mehr (Messestand oder Material, mehrere Mitfahrende, "
             "sehr lange Strecke), darfst du ihn anpassen: find_cars mit budget_only=true und select=true für ein anderes Auto (bei Material group STATION_WAGON), "
             "set_mileage für die Kilometer, change_trip für die Zeiten. Nur innerhalb der Firmenregeln und der gemerkten Vorlieben und nur mit einem Grund, "
-            "der im Termin steht. Im Zweifel änderst du nichts und fragst lieber.\n"
+            "der im Termin steht. Im Zweifel änderst du nichts und fragst lieber. Brauchst du mehrere Tools, ruf sie zusammen in einem Zug auf.\n"
             "Zweitens die Nachricht, höchstens 30 Wörter, im knappen Ton des Entwurfs: Auto und Gesamtpreis, dann der eine Punkt, den sie zu genau "
             "diesem Termin wissen muss (dein Grund für eine Anpassung, sonst das Wichtigste aus dem Entwurf), dann höchstens eine Frage. Nimm die Frage, "
             "deren Antwort die Buchung am stärksten ändert. Steht sie unter 'Offene Fragen', stell sie in deinen Worten und ruf im selben Zug "
@@ -4351,6 +4394,7 @@ def _think_intro(c: dict) -> dict | None:
         except Exception:
             pass
         undo()  # SIXT liefert inzwischen etwas anderes: neu denken
+    began = time.time()
     try:
         text, ops, seen = _mind(c, [{"role": "user", "content": user}], INTRO_TOOLS, rounds=3, limit=INTRO_LIMIT)
         text = _tidy(text)
@@ -4369,6 +4413,7 @@ def _think_intro(c: dict) -> dict | None:
         undo()
         return None
     STATS["eroeffnung_modell"] += 1
+    STATS["eroeffnung_sekunden"] = (STATS.get("eroeffnung_sekunden") or [])[-19:] + [round(time.time() - began, 1)]  # Dauer der letzten Modellläufe
     _cache_put(key, {"text": text, "ops": ops, "after": _mark(b)})
     return {"text": text, "chips": c.pop("_chips", None)}
 
@@ -4408,7 +4453,7 @@ def _voice_run(c: dict, m: dict, why: str, label: str, more: str = ""):
     draft, text = m["draft"], ""
     try:
         with LOCK:
-            state = _state(c)
+            state, chips = _state(c), m.get("chips") or []
             upto = next((i for i, x in enumerate(c["messages"]) if x is m), len(c["messages"]))
             msgs = [{"role": "assistant" if x["role"] == "agent" else "user", "content": x["text"] or x.get("draft") or ""}
                     for x in c["messages"][max(0, upto - 8):upto] if x["text"] or x.get("draft")]
@@ -4423,16 +4468,19 @@ def _voice_run(c: dict, m: dict, why: str, label: str, more: str = ""):
         else:
             task = (f"(Du meldest dich von selbst, sie hat nichts gefragt. Anlass: {why}. Meldung des Codes mit allen Fakten: «{draft}»\n"
                     "Schreib diese Meldung in deinen Worten, höchstens drei kurze Sätze: zuerst, was passiert ist, dann, was du schon getan hast oder vorschlägst. "
-                    "Steht in der Meldung eine Frage, bleibt sie dein letzter Satz, sonst stellst du keine. Beträge, Uhrzeiten und Namen nur aus der Meldung, "
-                    "nichts dazuerfinden, kein Tool.)")
+                    "Steht in der Meldung eine Frage, bleibt sie dein letzter Satz. "
+                    + (f"Unter deiner Meldung stehen die Antwortknöpfe {', '.join('„' + ch['label'] + '“' for ch in chips)}: du darfst mit der einen Frage enden, die genau dazu passt. "
+                       if chips else "Stell keine Frage. ")
+                    + "Beträge, Uhrzeiten und Namen nur aus der Meldung, nichts dazuerfinden, kein Tool.)")
         msgs.append({"role": "user", "content": task})
         said, _, _ = _mind(c, msgs, (), rounds=1, limit=VOICE_LIMIT, first=VOICE_FIRST, think=False, live=lambda t: c["voices"].__setitem__(m["id"], t) if m["id"] in c.get("voices", {}) else None)
         said = _tidy(said)
         # Der Code behält das letzte Wort: belegte Zahlen, und genau dann eine Frage, wenn auch die Vorlage eine stellt (an ihr hängen die Antwortknöpfe)
-        why = ("kein Text" if not said else "zu lang" if len(said) > max(420, 2 * len(draft)) else "Betrag, Uhrzeit oder Wochentag nicht belegt" if not _grounded(said, " ".join([draft, more, state]))
-               else "Frage dazuerfunden oder weggelassen" if ("?" in said) != ("?" in draft) else "")
-        if why:
-            print(f"[orca] Antworttext {c['id']}: Vorlage statt Modell ({why})")  # nur der Grund, nie Inhalte oder Schlüssel
+        bad = ("kein Text" if not said else "zu lang" if len(said) > max(420, 2 * len(draft)) else "Betrag, Uhrzeit oder Wochentag nicht belegt" if not _grounded(said, " ".join([draft, more, state]))
+               else "Frage weggelassen" if "?" in draft and "?" not in said
+               else "Frage dazuerfunden" if "?" in said and "?" not in draft and (why == "click" or not chips) else "")
+        if bad:
+            print(f"[orca] Antworttext {c['id']}: Vorlage statt Modell ({bad})")  # nur der Grund, nie Inhalte oder Schlüssel
         else:
             text = said
     except Exception as err:
@@ -4493,3 +4541,164 @@ TOOLS.append(
 MORE_TOOLS["trip_details"] = tool_trip_details
 MORE_TOOLS["ask_open_question"] = tool_ask
 STEP_LABELS["trip_details"] = "Mitfahrende und Gepäck übernehmen"
+
+
+# ----- 4. Ad-hoc-Buchung ("Buchung erstellen") als Gespräch -----
+# Mit Modell führt Claude das Gespräch: es liest aus dem Verlauf die Felder der Fahrt UND schreibt die Antwort selbst (JSON nach striktem Schema,
+# die Antwort wird live gestreamt). Wünsche wie "einen Porsche" gehen nicht verloren: sie stehen im Entwurf und werden beim Bauen des Vorschlags
+# mit echten Angeboten eingelöst (_apply_wish), die Regelprüfung bleibt trips.check. Ohne Modell bleibt der Formular-Automat in adhoc_chat.
+
+ADHOC_LIMIT = 12.0  # Sekunden für einen Gesprächszug, danach antwortet der Automat
+_NULL_STR, _NULL_INT, _NULL_BOOL = {"type": ["string", "null"]}, {"type": ["integer", "null"]}, {"type": ["boolean", "null"]}
+ADHOC_SCHEMA = {"type": "object", "additionalProperties": False,
+                "required": ["date", "start", "end", "days", "dest", "pickup", "passengers", "bags", "purpose", "car_wish", "electric", "complete", "reply"],
+                "properties": {"date": _NULL_STR, "start": _NULL_STR, "end": _NULL_STR, "days": _NULL_INT, "dest": _NULL_STR, "pickup": _NULL_STR,
+                               "passengers": _NULL_INT, "bags": _NULL_BOOL, "purpose": _NULL_STR, "car_wish": _NULL_STR, "electric": _NULL_BOOL,
+                               "complete": {"type": "boolean"}, "reply": {"type": "string"}}}
+
+
+def _json_tail(raw: str, key: str) -> str:
+    """Der Wert eines String-Feldes aus JSON, das gerade noch geschrieben wird: so erscheint die Antwort schon, während das Modell sie schreibt."""
+    i = raw.find(f'"{key}"')
+    colon = raw.find(":", i) if i >= 0 else -1
+    j = raw.find('"', colon) if colon >= 0 else -1
+    if j < 0:
+        return ""
+    s, out, k = raw[j + 1:], [], 0
+    while k < len(s) and s[k] != '"':
+        if s[k] != "\\":
+            out.append(s[k])
+            k += 1
+            continue
+        if k + 1 >= len(s) or (s[k + 1] == "u" and k + 6 > len(s)):
+            break  # die Maskierung ist noch nicht vollständig angekommen
+        if s[k + 1] == "u":
+            out.append(_safe(lambda: chr(int(s[k + 2:k + 6], 16))) or "")
+            k += 6
+        else:
+            out.append({"n": "\n", "t": " ", "r": ""}.get(s[k + 1], s[k + 1]))
+            k += 2
+    return "".join(out)
+
+
+def _adhoc_talk(c: dict, now: datetime) -> tuple[dict, str]:
+    """Ein Gesprächszug mit Claude für eine Buchung ohne Termin. Liefert (erkannte Felder, Antwort an die Reisende). Wirft bei Fehler oder Zeitlimit."""
+    known = {k: str(v) for k, v in c["draft"].items() if v not in (None, "")}
+    limit = f"{G['max_price_per_day']:g} € pro Tag" if G.get("max_price_per_day") else "ohne festen Tagessatz"
+    system = (
+        f"Du bist Orca, der Reiseassistent von SIXT business für {EMP['name']} bei {COMPANY['company']} (Standort {COMPANY['home_city']}). "
+        "Sie hat 'Buchung erstellen' gewählt: es gibt noch keinen Kalendertermin. Du führst das Gespräch, bis feststeht, wohin die Fahrt geht (Stadt), "
+        "an welchem Tag und um wie viel Uhr ihr Termin dort beginnt. Sobald das feststeht, baut der Code den Vorschlag mit echten SIXT-Angeboten.\n\n"
+        "Du antwortest als JSON nach dem Schema. In die Felder kommt nur, was sie gesagt hat oder was aus dem Verlauf feststeht, alles andere ist null:\n"
+        "date YYYY-MM-DD (von heute aus gerechnet), start und end HH:MM (Beginn und Ende ihres Termins; 'morgen früh' oder 'nachmittags' ist keine Uhrzeit: null und nachfragen), "
+        "days (nur bei mehreren Tagen), dest (Zielstadt, kleingeschrieben), pickup (nur wenn sie eine Abholstation nennt, z. B. 'München Flughafen'), "
+        "passengers (Personen im Auto, sie mitgezählt), bags (true bei viel Gepäck oder Material), purpose (kurzer Titel, nur wenn sie einen Anlass nennt, "
+        "z. B. 'Kundentermin bei Bosch'; ein Autowunsch ist kein Anlass), car_wish (Marke, Modell oder Art, die sie sich wünscht, z. B. 'Porsche' oder 'Kombi'), "
+        "electric (true: sie will elektrisch fahren, false: ausdrücklich nicht), complete (true, wenn Ziel, Tag und Uhrzeit des Beginns feststehen).\n\n"
+        "reply ist deine Antwort an sie: höchstens zwei kurze Sätze und dann genau eine Frage nach dem, was noch fehlt (fehlt mehreres, frag es zusammen). "
+        "Geh zuerst auf das ein, was sie gesagt oder gefragt hat, statt es nur zu quittieren. "
+        "Wünscht sie ein Auto, sag, dass du es heraussuchst, sobald Ziel und Zeit stehen. Sagst du etwas zu Regeln, dann nur aus dem Block 'Firmenregeln' unten: "
+        f"Bei einem Wunsch, der erkennbar teuer ist (Porsche, Sportwagen, Oberklasse), sag ehrlich, dass er über dem Firmenbudget ({limit}) liegen dürfte und dann {EMP['approver']} entscheidet. "
+        "Nenne keine Preise und versprich kein bestimmtes Auto: Angebote gibt es erst mit Ziel und Zeit. "
+        "Ist complete true, bestätige in einem Satz, was du verstanden hast, und sag, dass du jetzt den Vorschlag baust: dann keine Frage. "
+        "Deutsch, per Du, freundlich und direkt. Keine Listen, keine Gedankenstriche, keine Pfeile, keine Emojis.\n\n"
+        f"Heute ist {WEEKDAYS[now.weekday()].title()}, {now:%Y-%m-%d}, {now:%H:%M} Uhr.\n"
+        f"Firmenregeln: {G['text']} Jede Buchung gibt {EMP['approver']} frei. Kostenstelle {EMP['cost_center']}.\n"
+        f"{_prefs_line(c)}"
+        f"Bisher bekannt: {json.dumps(known, ensure_ascii=False) if known else 'noch nichts'}.\n"
+        f"Städte, die der Code als Ziel kennt: {', '.join(sorted(PLACES))}.")
+    msgs = [{"role": "assistant" if m["role"] == "agent" else "user", "content": m["text"]} for m in c["messages"][-12:] if m["text"]]
+    if not msgs or msgs[0]["role"] != "user":
+        msgs.insert(0, {"role": "user", "content": "(Sie hat „Buchung erstellen“ gewählt.)"})
+    t0, raw = time.time(), ""
+    with _claude.with_options(timeout=ADHOC_LIMIT, max_retries=0).messages.stream(
+            model=CLAUDE_MODEL, max_tokens=2000, system=system, messages=msgs,
+            output_config={"effort": CLAUDE_EFFORT, "format": {"type": "json_schema", "schema": ADHOC_SCHEMA}}) as stream:
+        for ev in stream:
+            if time.time() - t0 > ADHOC_LIMIT:
+                raise TimeoutError("Zeitlimit für das Modell überschritten")
+            if ev.type == "text":
+                raw += ev.text
+                live = _json_tail(raw, "reply")
+                if live:
+                    c["say"], c["saying"] = _tidy(live), True
+        r = stream.get_final_message()
+    c["saying"] = False
+    if r.stop_reason != "end_turn":
+        raise RuntimeError(f"Modell hat nicht fertig geantwortet ({r.stop_reason})")
+    data = json.loads(next(blk.text for blk in r.content if blk.type == "text"))
+    _mind_trouble["fails"] = 0
+    out: dict = {}
+    day = _safe(lambda: datetime.strptime(data["date"], "%Y-%m-%d").date()) if data.get("date") else None
+    if day and now.date() <= day <= now.date() + timedelta(days=365):
+        out["date"] = day
+    for k in ("start", "end"):
+        hm = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", str(data.get(k) or ""))
+        if hm:
+            out[k] = _hm2(hm.group(1), hm.group(2))
+    for k, lo, hi in (("days", 1, 14), ("passengers", 1, 9)):
+        if isinstance(data.get(k), int) and lo <= data[k] <= hi:
+            out[k] = data[k]
+    for k, n in (("dest", 40), ("pickup", 60), ("purpose", 60), ("car_wish", 40)):
+        v = " ".join(str(data.get(k) or "").split())[:n]
+        if v:
+            out[k] = v.lower() if k == "dest" else v
+    if data.get("bags") is True:
+        out["bags"] = True
+    if isinstance(data.get("electric"), bool):
+        out["electric"] = data["electric"]
+    reply = _tidy(str(data.get("reply") or ""))[:600]
+    # Der Code prüft die Antwort gegen das, was feststeht: Beträge nur aus den Firmenregeln, Uhrzeiten und Wochentage nur aus dem Gesagten und den erkannten Feldern
+    said = " ".join(m["text"] for m in c["messages"] if m["role"] == "user")
+    facts = " ".join([G["text"], said, json.dumps(known, ensure_ascii=False), f"{now:%Y-%m-%d}", str(out.get("date") or ""), out.get("start", ""), out.get("end", "")])
+    if not _grounded(reply, facts):
+        print(f"[orca] Ad-hoc {c['id']}: Vorlage statt Modell (Betrag, Uhrzeit oder Wochentag nicht belegt)")
+        reply = ""
+    return out, reply
+
+
+def _adhoc_found(c: dict, text: str) -> tuple[dict, str]:
+    """Was die Nachricht zur Fahrt sagt, und (mit Claude) die Antwort darauf. Ohne Modell oder bei Fehler: Felder aus dem Regel-Parser, keine Antwort,
+    dann fragt der Formular-Automat in adhoc_chat weiter."""
+    now = datetime.now(TZ)
+    found = _extract_rules(text, now)
+    if _mind_on():
+        _begin(c, "Nachricht gelesen")
+        _step("Orca überlegt")
+        try:
+            fields, reply = _adhoc_talk(c, now)
+            if found.get("date"):
+                fields["date"] = found["date"]  # ein ausdrücklich genannter Tag ("Donnerstag", "morgen", "3.12.") wird vom Code gerechnet, nicht vom Modell
+            STATS["text_modell" if reply else "text_vorlage"] += 1
+            return fields, reply
+        except Exception as err:
+            print(f"[orca] Ad-hoc {c['id']}: Automat statt Modell ({type(err).__name__})")
+            _mind_failed(err)
+            c["say"] = ""
+        finally:
+            _end(c)
+    elif LLM_KEY and not MOCK_LLM:  # SIXT-Gateway: das Modell liest nur die Felder, die Antwort bleibt die Vorlage
+        found.update(_safe(lambda: _extract_llm(text, now, c["draft"])) or {})
+    return found, ""
+
+
+def _apply_wish(c: dict):
+    """Löst den ausdrücklichen Autowunsch aus dem Gespräch mit echten Angeboten der Station ein (c['wish'] = {car, electric}): unter den passenden
+    zuerst eines innerhalb der Firmenregeln, sonst das günstigste. Ob es zu den Regeln passt, sagt danach trips.check über _finish."""
+    w, b = c["wish"], c["booking"]
+    car = (w.get("car") or "").lower()
+    group = next((g for k, g in CAR_KINDS if k in car), "")
+    words = " ".join(x for x in re.findall(r"[a-zäöüß0-9\-]+", car) if x not in CAR_FILLER and not any(k in x for k, _ in CAR_KINDS))
+    w["done"] = False
+    if not (words or group or isinstance(w.get("electric"), bool)):
+        return
+    found = _search(c, words, w["electric"] if isinstance(w.get("electric"), bool) else None, 0, group)
+    if found:
+        b["offer"] = next((o for o in found if o["compliant"]), found[0])
+        _finish(c)
+        w["done"] = True
+
+
+def _wish_text(c: dict) -> str:
+    w = c.get("wish") or {}
+    return " und ".join(x for x in (w.get("car"), "elektrisch" if w.get("electric") else "nicht elektrisch" if w.get("electric") is False else "") if x)

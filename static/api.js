@@ -55,7 +55,8 @@ export const createCase = () => post('/api/cases/new');
 // Eintrag aus der Fahrten-Liste löschen. Der Kalender bleibt unverändert, ein gelöschter Termin kommt nicht wieder.
 export const deleteCase = (id) => json(`/api/cases/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
-// Konnektoren: { connectors: [{ id, name, kind, status: connected|demo|available|setup|soon, account, text, note, connect }] }
+// Konnektoren: { connectors: [{ id, name, kind, status: connected|demo|available|setup|soon, account, text, note, connect, label? }] }
+// id 'llm' ist das Sprachmodell: label sagt ehrlich, was arbeitet ("Claude verbunden", "SIXT-Gateway", "Claude pausiert", "Kein Modell"), account das Modell.
 export const loadConnectors = () => json('/api/connectors');
 export const disconnectConnector = (id) => post(`/api/connectors/${encodeURIComponent(id)}/disconnect`);
 

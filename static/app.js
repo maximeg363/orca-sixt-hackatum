@@ -1940,7 +1940,7 @@ $('approval-list').addEventListener('click', async (ev) => {
   if (!card) return;
   if (ev.target.closest('[data-open-rules]')) {
     state.person = 'company';
-    fx.swap(() => openSettings('rules', { push: true }));
+    showSettings('rules', { push: true });
     return;
   }
   const data = state.approvalsData?.approvals.find((x) => x.id === card.dataset.id);
@@ -2503,7 +2503,7 @@ $('standing').addEventListener('click', (ev) => {
   state.fresh = new Set();
   state.ruleNote = '';
   standing.from = b.dataset.goto; // der Rückweg setzt den Fokus wieder auf diese Pille
-  fx.swap(() => openSettings('rules', { push: true, at: b.dataset.goto }));
+  showSettings('rules', { push: true, at: b.dataset.goto });
 });
 // Solange die Karte offen ist, ändern sich die Zahlen mit den Fahrten des Teams: alle vier Sekunden nachfragen.
 setInterval(() => {
@@ -2549,7 +2549,8 @@ const JUMP = {
   mandate: ['mandate', '.widget', 'mandate-on', 'start'],
 };
 // Der Sprung steht sofort an seiner Stelle (er kommt mit der Überblendung der Ansicht an), die Stelle ist kurz getönt wie eine geänderte Zeile.
-function jump(at) {
+// byHand: der Sprung kommt von einem Klick, dann sitzt der Fokus danach am Ziel. Beim Start aus der Adresse bleibt er, wo er ist.
+function jump(at, byHand = false) {
   const [sec, mark, focus, block] = JUMP[at] || [];
   const target = sec && $(sec);
   if (!target) return;
@@ -2561,7 +2562,16 @@ function jump(at) {
   pane.scrollTop = block === 'center' ? top - (pane.clientHeight - box.height) / 2 : top - 24;
   lit.classList.remove('is-landed');
   requestAnimationFrame(() => fx.once(lit, 'is-landed', 2400));
-  $(focus)?.focus({ preventScroll: true });
+  if (byHand) $(focus)?.focus({ preventScroll: true });
+}
+
+// Einstellungen mit Überblendung öffnen. Die Blende wartet nur auf die Firmenregeln (lokal und schnell: so steht ein Sprung schon an seiner Stelle),
+// und auch dort höchstens eine halbe Sekunde. Alles andere lädt nach, während die Seite schon steht.
+function showSettings(section, opts) {
+  fx.swap(() => {
+    const done = openSettings(section, opts);
+    return state.settingsSection === 'rules' ? Promise.race([done, new Promise((ok) => { setTimeout(ok, 500); })]) : undefined;
+  });
 }
 
 // Rückweg aus den Einstellungen: zurück in die Ansicht der Rolle, aus der sie geöffnet wurden.
@@ -2584,11 +2594,9 @@ window.addEventListener('popstate', () => {
   const q = new URLSearchParams(location.search);
   const role = ['markus', 'sixt'].includes(q.get('role')) ? q.get('role') : 'lena';
   const sec = q.get('settings');
-  fx.swap(() => {
-    if (!SECTIONS.includes(sec)) return setRole(role);
-    state.role = role;
-    return openSettings(sec, { at: q.get('at') || '' });
-  });
+  if (!SECTIONS.includes(sec)) return void fx.swap(() => setRole(role));
+  state.role = role;
+  showSettings(sec, { at: q.get('at') || '' });
 });
 
 // ---------- Einstellungen: Meine Gewohnheiten ----------
@@ -2648,13 +2656,14 @@ $('habits').addEventListener('click', async (ev) => {
   const b = ev.target.closest('[data-forget]');
   if (!b || b.disabled) return;
   const id = b.dataset.forget;
+  const what = cap(habits.list.find((x) => x.id === id)?.text || '');
   habits.busy.add(id);
   habits.note = '';
   renderHabits();
   try {
     habits.list = (await deletePreference(id)).preferences;
     habits.key = JSON.stringify(habits.list);
-    habits.note = 'Vergessen.';
+    habits.note = `„${what}“ ist vergessen.`;
   } catch (err) {
     habits.note = `Das hat nicht geklappt: ${err.message}`;
   }
@@ -3578,7 +3587,9 @@ window.addEventListener('hashchange', () => {
 // ---------- Einstellungen: Konnektoren ----------
 // Echte Logos der Anbieter (Wikimedia Commons, Herkunft in static/logos/QUELLEN.md)
 const CONN_LOGO = { calendar: 'google-calendar', mail: 'gmail', sixt: 'sixt', slack: 'slack', microsoft: 'microsoft' };
-const connLogo = (id) => (CONN_LOGO[id] ? `<img src="/static/logos/${CONN_LOGO[id]}.svg" alt="" class="conn-logo conn-logo-${CONN_LOGO[id]}">` : '');
+// Das Sprachmodell (id llm) ist kein fremder Anbieter in der Kachel, sondern Orcas eigenes Gehirn: es trägt das Orca-Zeichen.
+const connLogo = (id) => (id === 'llm' ? '<img src="/static/orca.svg" alt="" class="conn-logo conn-logo-orca">'
+  : CONN_LOGO[id] ? `<img src="/static/logos/${CONN_LOGO[id]}.svg" alt="" class="conn-logo conn-logo-${CONN_LOGO[id]}">` : '');
 const CONN_STATE = {
   connected: ['Verbunden', 'is-on'], demo: ['Demo-Daten', 'is-demo'], available: ['Nicht verbunden', ''],
   setup: ['Nicht eingerichtet', ''], soon: ['Bald verfügbar', 'is-soon'],
@@ -3592,7 +3603,7 @@ function connectorTile(c) {
   else if (c.status === 'connected' && (c.id === 'calendar' || c.id === 'mail')) action = `<button type="button" class="btn btn-quiet-ink conn-btn" data-disconnect="${esc(c.id)}">Trennen</button>`;
   else if (c.status === 'demo' && c.connect) action = `<a class="btn btn-line conn-btn" href="${esc(c.connect)}">Echten Kalender verbinden</a>`;
   return `<article class="conn${c.status === 'soon' ? ' is-soon' : ''}">
-    <div class="conn-top"><span class="conn-ico">${connLogo(c.id)}</span><span class="conn-state ${cls}">${c.status === 'connected' ? I.check(13, 3) : ''}${esc(label)}</span></div>
+    <div class="conn-top"><span class="conn-ico">${connLogo(c.id)}</span><span class="conn-state ${cls}">${c.status === 'connected' ? I.check(13, 3) : ''}${esc(c.label || label)}</span></div>
     <h2 class="conn-name">${esc(c.name)}</h2>${c.account ? `<p class="conn-kind">${esc(c.account)}</p>` : ''}
     <p class="conn-text">${esc(c.text)}</p>
     ${action ? `<div class="conn-foot">${action}</div>` : ''}
@@ -3618,7 +3629,10 @@ async function openSettings(section = state.settingsSection || SETTINGS_HOME[sta
   go(viewUrl(state.role, section, at), push);
   document.querySelectorAll('#settings-nav button').forEach((b) => (b.dataset.section === section ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   SECTIONS.forEach((s) => { $(`sec-${s}`).hidden = s !== section; });
-  if (moved) $('settings').scrollTop = 0;
+  if (moved) {
+    $('settings').scrollTop = 0;
+    protect.note = mandate.note = ''; // Rückmeldungen vom letzten Besuch stehen nicht mehr da
+  }
   if (section === 'rules') {
     if (!state.rules) $('rules-lede').textContent = 'Firmenregeln werden geladen';
     try {
@@ -3631,7 +3645,7 @@ async function openSettings(section = state.settingsSection || SETTINGS_HOME[sta
       }
     }
     renderRules();
-    jump(at);
+    jump(at, push);
     return;
   }
   if (section === 'habits') {
@@ -3656,7 +3670,7 @@ function closeSettings() {
   if (state.offline) $('disconnected').hidden = false;
 }
 $('settings-btn').addEventListener('click', () => {
-  if ($('settings').hidden) fx.swap(() => openSettings(undefined, { push: true }));
+  if ($('settings').hidden) showSettings(undefined, { push: true });
   else leaveSettings();
 });
 $('connectors').addEventListener('click', async (ev) => {
@@ -3682,7 +3696,7 @@ $('settings-btn').hidden = false;
 
 $('settings-nav').addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-section]');
-  if (b && b.getAttribute('aria-current') !== 'page') fx.swap(() => openSettings(b.dataset.section, { push: true }));
+  if (b && b.getAttribute('aria-current') !== 'page') showSettings(b.dataset.section, { push: true });
 });
 
 // ---------- Eintrag löschen: erster Klick fragt nach, zweiter löscht ----------
