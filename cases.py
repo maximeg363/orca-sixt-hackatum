@@ -982,7 +982,8 @@ def _agent_claude(c: dict, text: str) -> tuple:
     msgs = _history(c, text)
     widgets: list = []
     last = ""
-    for _ in range(6):
+    nudged = False
+    for _ in range(7):
         args = dict(model=CLAUDE_MODEL, max_tokens=8000, system=_system(c), tools=tools, messages=msgs,
                     output_config={"effort": CLAUDE_EFFORT})
         if CLAUDE_MODEL.startswith("claude-haiku"):
@@ -993,6 +994,11 @@ def _agent_claude(c: dict, text: str) -> tuple:
             return "Dabei kann ich dir nicht helfen. Bei deiner Mietwagenbuchung aber gern.", widgets
         if r.stop_reason != "tool_use":
             said = "".join(b.text for b in r.content if b.type == "text").strip()
+            if not said and not nudged and len(msgs) > 1:  # Tools gelaufen, aber kein Satz dazu: einmal nachfassen
+                nudged = True
+                msgs.append({"role": "assistant", "content": r.content or "(keine Antwort)"} if r.content else {"role": "assistant", "content": "(Änderungen ausgeführt)"})
+                msgs.append({"role": "user", "content": "(Systemhinweis: Antworte der Reisenden jetzt in ein bis zwei Sätzen: was hast du geändert oder gefunden, und was ist als Nächstes zu klären? Kein Tool mehr.)"})
+                continue
             return said or last or "Erledigt. Schau rechts, ob alles passt.", widgets
         msgs.append({"role": "assistant", "content": r.content})
         results = []
