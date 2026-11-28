@@ -298,7 +298,7 @@ function renderRail() {
   const rows = state.cases.filter((c) => c.status !== 'linked' || !ids.has(c.linked_to));
   const n = state.cases.filter((c) => c.status !== 'linked').length;
   fx.say($('count'), n === 1 ? '1 anstehend' : `${n} anstehend`);
-  const html = rows.length ? rows.map(caseRow).join('') : '<p class="rail-loading">In den nächsten vier Wochen steht kein Auswärtstermin an.</p>';
+  const html = rows.length ? rows.map(caseRow).join('') : '<p class="rail-loading">In den nächsten zwölf Wochen steht kein Auswärtstermin an.</p>';
   if (html !== rail.html) {
     const focus = list.contains(document.activeElement) ? document.activeElement.dataset.id : null;
     fx.railWas = { was: fx.railBefore(list), first: !rail.html };

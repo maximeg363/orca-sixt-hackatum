@@ -4,7 +4,7 @@ Firmen-Mietwagen-Agent für SIXT business. Projektkontext und Entscheidungen: `C
 
 ## Aktueller Stand: Kalender-MVP
 
-Google Kalender verbinden und die Termine der nächsten 4 Wochen mit Ort anzeigen.
+Google Kalender verbinden und die Termine der nächsten 12 Wochen mit Ort anzeigen.
 
 ### Einmalig: Google OAuth einrichten
 

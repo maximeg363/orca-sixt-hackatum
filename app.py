@@ -217,7 +217,7 @@ def mock_events() -> list[dict]:
 
 
 def fetch_events(request: Request) -> tuple[str, list[dict]]:
-    """(source, events) der nächsten 4 Wochen. Wirft 401, wenn kein Kalender verbunden ist."""
+    """(source, events) der nächsten 12 Wochen. Wirft 401, wenn kein Kalender verbunden ist."""
     if MOCK_CALENDAR:
         evs = mock_events()
         CALENDAR.observe(evs, lambda e: trips.classify(e, COMPANY))
@@ -231,7 +231,7 @@ def fetch_events(request: Request) -> tuple[str, list[dict]]:
         headers={"Authorization": f"Bearer {access_token(sid)}"},
         params={
             "timeMin": now.isoformat(),
-            "timeMax": (now + timedelta(weeks=4)).isoformat(),
+            "timeMax": (now + timedelta(weeks=12)).isoformat(),
             "singleEvents": "true",
             "orderBy": "startTime",
             "maxResults": 250,
@@ -516,7 +516,7 @@ def connector_list(request: Request) -> list[dict]:
     cal = "demo" if MOCK_CALENDAR else "connected" if google else "available" if ready else "setup"
     return [
         {"id": "calendar", "name": "Google Kalender", "kind": "Kalender", "status": cal, "account": sess.get("email") if google else None,
-         "text": "Orca liest deine Termine der nächsten vier Wochen und erkennt, wann du ein Auto brauchst.",
+         "text": "Orca liest deine Termine der nächsten zwölf Wochen und erkennt, wann du ein Auto brauchst.",
          "note": "Demo-Kalender aktiv (MOCK_CALENDAR=1)." if MOCK_CALENDAR else None, "connect": "/auth/google?scope=calendar"},
         {"id": "mail", "name": "Gmail", "kind": "E-Mail", "status": "connected" if mail else "available" if ready else "setup", "account": sess.get("email") if mail else None,
          "text": "Buchungsbestätigungen, Einladungen und Absprachen aus deinem Postfach fließen als Kontext in deine Fahrten ein.",
