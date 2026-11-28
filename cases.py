@@ -578,6 +578,12 @@ def _options(c: dict) -> dict | None:
     return c["options"]
 
 
+def _level(title: str) -> str | None:
+    """Schutzstufe eines SIXT-Pakets: none, basic, smart, all."""
+    t = (title or "").lower()
+    return "all" if "inclus" in t else "smart" if "smart" in t else "basic" if "basic" in t else "none" if "kein" in t else None
+
+
 def _finish(c: dict):
     """Preise, Richtlinie und offene Fragen der Buchung neu berechnen."""
     b = c["booking"]
@@ -585,7 +591,9 @@ def _finish(c: dict):
     days = _days(b["pickup"], b["return"])
     opts = _safe(lambda: _options(c)) or {}
     prots = opts.get("protection") or CHAT["protection"]
-    prot = next((p for p in prots if p["id"] == b["protection"]), None) or min(prots, key=lambda p: p["per_day"])
+    prot = (next((p for p in prots if p["id"] == b["protection"]), None)
+            or next((p for p in prots if PROTECT["level"] and _level(p["title"]) == PROTECT["level"]), None)  # Firmenstandard für neue Fahrten
+            or min(prots, key=lambda p: p["per_day"]))
     b["protection"] = prot["id"]
     plans = opts.get("mileage") or []
     prev = b.get("mileage_info") or {}
@@ -1281,8 +1289,31 @@ def _reply(c: dict, before: dict, text: str, widgets: list, chips: list | None =
     if real and c["status"] == "declined":
         c["status"] = "open"
     elif real and c["status"] in ("pending", "approved") and not c.pop("_keep_approval", False):  # eine freigegebene Buchung darf sich nicht still ändern
-        c["status"], c["approval"] = "open", None
-        text = (text + " " if text else "") + f"Weil sich die Buchung geändert hat, braucht sie eine neue Freigabe von {EMP['approver']}."
+        a = c["approval"] or {}
+        delta = round(b["price_total"] - (a.get("total") or b["price_total"]), 2)
+        if c["status"] == "approved" and b["check"]["compliant"] and delta <= TOLERANCE:
+            # Spielraum: kleine Änderung nach der Freigabe, der Chef wird nur informiert
+            what = {"return": f"Rückgabe {_when(b['return'])}", "pickup": f"Abholung {_when(b['pickup'])}", "offer": f"Auto {(b['offer'] or {}).get('title')}",
+                    "station": f"Station {b['station']['title']}", "mileage": f"Kilometer {(b.get('mileage_info') or {}).get('title')}",
+                    "extras": "Extras geändert", "protection": f"Schutz {b['protection_info']['title']}"}
+            parts = [what[k] for k in real if k in what] or ["Buchung angepasst"]
+            c.setdefault("adjustments", []).append({"at": time.time(), "text": ", ".join(parts), "delta": delta})
+            old = a.get("reservation") if a.get("real") else None
+            a["total"] = b["price_total"]
+            if old:  # echte Reservierung: neu anlegen, die alte stornieren (der MCP kann keine Buchung ändern)
+                try:
+                    got = _book_real(c)
+                    a["reservation"], a["confirmed_total"] = got["reservation"], got["confirmed_total"]
+                    _cancel_real(old)
+                except Exception as err:
+                    a["book_error"] = str(err)[:200]
+            amount = f"plus {eur(delta)}" if delta > 0.005 else f"minus {eur(-delta)}" if delta < -0.005 else "ohne Mehrkosten"
+            text = (text + " " if text else "") + f"Das liegt in deinem Spielraum von {TOLERANCE:.0f} € ({amount}), {EMP['approver']} ist informiert und muss nichts tun."
+        else:
+            if a.get("real") and a.get("reservation"):
+                _cancel_real(a["reservation"])
+            c["status"], c["approval"] = "open", None
+            text = (text + " " if text else "") + f"Weil sich die Buchung geändert hat, braucht sie eine neue Freigabe von {EMP['approver']}."
     c["seq"] += 1
     qs = c.get("questions") or []
     if by_model:
@@ -1562,7 +1593,9 @@ def _system(c: dict) -> str:
         "führst du ihn direkt aus: find_cars mit select=true, set_extra, set_mileage. Nur bei einer echten Auswahlfrage ('was gibt es Sportliches?') zeigst du erst und empfiehlst eins. "
         "'Gebucht' oder 'reserviert' sagst du nie, solange der Knopf rechts nicht gedrückt wurde: bis dahin ist ein Auto 'gewählt' oder 'in der Buchung'. "
         "Nenne Preise so, wie sie im Tool-Ergebnis stehen, und sag 'bleibt' nur, wenn sich der Preis wirklich nicht geändert hat. "
-        "Antworte in der Sprache, in der die Reisende schreibt.\n\n"
+        "Antworte in der Sprache, in der die Reisende schreibt. "
+        "Schick sie nie zum Nachsehen oder zur Hotline: Öffnungszeiten anderer Stationen holst du mit show what=stations, "
+        "zur Haftung nennst du die Selbstbeteiligung des gewählten Schutzpakets und zeigst die Pakete mit show what=protection.\n\n"
         f"Firmenregeln: {G['text']} E-Autos sind {'erlaubt und bevorzugt' if G.get('allow_electric', True) else 'nicht erlaubt'}. "
         f"Kostenstelle {EMP['cost_center']}. Jede Buchung gibt {EMP['approver']} frei.\n"
         f"Termin: {e['title']}, {'ganztägig ab ' + e['start'] if e.get('all_day') else _when(e['start']) + ' bis ' + _dt(e['end']).strftime('%H:%M')}, Ort: {e.get('location')}.\n"
@@ -1577,7 +1610,11 @@ def _system(c: dict) -> str:
         f"Schutzpakete: {[(p['id'], p['title'], str(p['per_day']) + ' €/Tag', p['text']) for p in b['options']['protection']]}.\n"
         f"Extras: {[(x['id'], x['title'], x['label']) for x in b['options']['extras']]}.\n"
         f"Regelprüfung: {'passt' if b['check']['compliant'] else 'nicht konform: ' + '; '.join(b['check']['notes'])}. "
-        f"Status: {c['status']}.\n"
+        f"Status: {c['status']}"
+        + {"open": " (noch nicht gebucht).", "declined": " (vom Chef abgelehnt, noch nicht neu gebucht).",
+           "pending": " (gebucht, die Freigabe des Chefs läuft: sag nicht, es sei nichts gebucht).",
+           "approved": f" (freigegeben und reserviert, Nummer {(c.get('approval') or {}).get('reservation')}: die Fahrt steht. Kleine Änderungen bis {TOLERANCE:.0f} € "
+                       "Mehrkosten darfst du ohne neue Freigabe ausführen, der Chef wird informiert)."}.get(c["status"], ".") + "\n"
         f"Offene Fragen (blockieren den Buchen-Knopf): {[{'key': q['key'], 'frage': q['text']} for q in qs] or 'keine'}."
     )
 
@@ -1767,30 +1804,142 @@ def checkout(c: dict) -> dict:
                          "reservation": None, "alternative": alt}
         b["changed"] = []
         c["seq"] += 1
-        c["messages"].append(_msg("agent", f"Gebucht. Die Freigabe liegt jetzt bei **{EMP['approver']}**, ich melde mich, sobald er entschieden hat.",
-                                  [{"type": "status", "state": "pending", "approver": EMP["approver"]}]))
-        return c
+        total = b["price_total"]
+        auto = (MANDATE["on"] and b["check"]["compliant"] and total <= MANDATE["per_trip"] and MANDATE["used"] + total <= MANDATE["per_month"])
+        if not auto:
+            c["messages"].append(_msg("agent", f"Gebucht. Die Freigabe liegt jetzt bei **{EMP['approver']}**, ich melde mich, sobald er entschieden hat.",
+                                      [{"type": "status", "state": "pending", "approver": EMP["approver"]}]))
+            return c
+        MANDATE["used"] = round(MANDATE["used"] + total, 2)
+    return decide(c, True, by="orca")  # im Budget und innerhalb der Vollmacht: Orca reserviert selbst, der Chef wird nur informiert
 
 
-def decide(c: dict, approve: bool, comment: str = "") -> dict:
+REAL_BOOKING = os.environ.get("SIXT_REAL_BOOKING", "1") == "1"  # echte TEST-Reservierung auf SIXT Stage, 0 = simulierte Nummer
+TOLERANCE = float(os.environ.get("ORCA_TOLERANCE", "30"))     # Spielraum in Euro für Änderungen nach der Freigabe
+DRIVER = {"first_name": EMP["name"].split()[0], "last_name": EMP["name"].split()[-1], "email": "lena.hoffmann@example.com",
+          "phone_number": "+4915112345678", "date_of_birth": "1992-04-18"}  # erfundene Fahrerdaten, wie im Briefing verlangt
+RES_FILE = Path(__file__).with_name(".reservations.json")  # überlebt Neustarts, damit keine Testreservierung verwaist
+RESERVATIONS: list[dict] = json.loads(RES_FILE.read_text()) if RES_FILE.exists() else []
+
+
+def _save_reservations():
+    _safe(lambda: RES_FILE.write_text(json.dumps(RESERVATIONS)))
+MANDATE = {"on": False, "per_trip": 150.0, "per_month": 1000.0, "used": 0.0}  # Vollmacht: Orca bucht im Rahmen selbst
+PROTECT = {"level": None}       # Firmenstandard für den Schutz: none, basic, smart, all
+
+
+class PriceChanged(Exception):
+    def __init__(self, now: float):
+        self.now = now
+
+
+def _book_real(c: dict) -> dict:
+    """Bucht die Fahrt als echte Testreservierung auf SIXT Stage, nur zum freigegebenen Preis. Nichts wird berechnet."""
+    b = c["booking"]
+    o = b["offer"]
+    key = f"{b['station']['id']}|{b['pickup']}|{b['return']}"
+    _offers.pop(key + "|full", None)  # Angebote verfallen nach etwa einer Stunde: frisch holen
+    _offers.pop(key + "|quick", None)
+    fresh = offers_for(b, full=True)
+    m = next((x for x in fresh if x["id"] == o["id"]), None) or next((x for x in fresh if x["title"] == o["title"] and x["acriss"] == o["acriss"]), None)
+    if not m:
+        raise RuntimeError("Das Angebot ist bei SIXT nicht mehr verfügbar")
+    _step("Buchung bei SIXT angelegt")
+    dr = sixt.call("CreateBooking", {"offer_matrix_id": m["matrix"], "offer_id": m["id"]})
+    bid = dr["booking_id"]
+    plan = b.get("mileage_info")
+    if plan and not plan.get("default"):
+        hit = next((x for x in dr.get("mileage_plans") or [] if x.get("title") == plan["title"]), None)
+        if hit:
+            sixt.call("ConfigureMileagePlan", {"booking_id": bid, "plan_number": hit["plan_number"]})
+    prot = b.get("protection_info") or {}
+    pkg = next((x for x in dr.get("packages") or [] if x.get("name") == prot.get("title") and (x.get("price") or 0) > 0), None)
+    extras = [{"charge_code": x["id"], "quantity": 1} for x in b.get("extras_info") or []]
+    if pkg or extras:
+        sixt.call("ConfigureAddOns", {"booking_id": bid, **({"packages": [str(pkg["id"])]} if pkg else {}), **({"product_options": extras} if extras else {})})
+    sixt.call("ConfigureDriver", {"booking_id": bid, **DRIVER})
+    sm = sixt.call("GetBookingSummary", {"booking_id": bid})
+    now = _num(sm.get("total_price"))
+    if now > b["price_total"] + 0.5:  # nie mehr bestätigen, als freigegeben wurde
+        raise PriceChanged(now)
+    consents = [t["consent_id"] for t in sm.get("terms") or [] if t.get("required")] + ["NO_SMS"]
+    done = sixt.call("ConfirmBooking", {"booking_id": bid, "confirmed": True, "agreed_total_price": sm["total_price"], "consent_ids": consents})
+    rid = str(done.get("reservation_id") or "")
+    if not rid:
+        raise RuntimeError("SIXT hat keine Reservierungsnummer geliefert")
+    RESERVATIONS.append({"id": rid, "case": c["id"], "at": time.time(), "cancelled": False})
+    _save_reservations()
+    return {"reservation": rid, "confirmed_total": now}
+
+
+def _cancel_real(rid: str):
+    """Storniert eine Testreservierung. Eine frische Reservierung ist erst nach bis zu einer Minute sichtbar: mit Wiederholung."""
+    def work():
+        for _ in range(10):
+            try:
+                c1 = sixt.call("CancelBooking", {"reservation_id": rid, "last_name": DRIVER["last_name"], "email": DRIVER["email"], "confirmed": False})
+                cost = c1.get("cancellation_cost") or {}
+                sixt.call("CancelBooking", {"reservation_id": rid, "last_name": DRIVER["last_name"], "email": DRIVER["email"], "confirmed": True,
+                                            "agreed_amount": cost.get("amount", 0), "agreed_currency": cost.get("currency", "EUR")})
+                for r in RESERVATIONS:
+                    if r["id"] == rid:
+                        r["cancelled"] = True
+                _save_reservations()
+                return
+            except Exception:
+                time.sleep(12)
+    threading.Thread(target=work, daemon=True).start()
+
+
+def _reserve(c: dict, a: dict):
+    """Reserviert echt, wenn möglich, sonst mit simulierter Nummer. Setzt a['reservation'] und a['real']."""
+    if REAL_BOOKING:
+        try:
+            got = _book_real(c)
+            a["reservation"], a["real"], a["confirmed_total"] = got["reservation"], True, got["confirmed_total"]
+            return
+        except PriceChanged:
+            raise
+        except Exception as err:  # SIXT hängt oder lehnt ab: die Demo läuft mit simulierter Nummer weiter
+            a["book_error"] = str(err)[:200]
+    a["reservation"], a["real"] = f"TEST-{random.randint(10_000_000, 99_999_999)}", False
+
+
+def decide(c: dict, approve: bool, comment: str = "", by: str = "chef") -> dict:
     with LOCK:
         if c["status"] != "pending":
             raise ValueError("Für diese Buchung ist keine Freigabe offen.")
         a = c["approval"]
-        a["decided_at"], a["decision"], a["comment"] = time.time(), "approved" if approve else "declined", comment or None
-        c["seq"] += 1
-        if approve:
-            # ponytail: simulierte Reservierungsnummer. Echte Testbuchung über CreateBooking bis ConfirmBooking, sobald Zeit ist.
-            a["reservation"] = f"TEST-{random.randint(10_000_000, 99_999_999)}"
-            c["status"] = "approved"
-            c["messages"].append(_msg("agent", f"**{EMP['approver']}** hat freigegeben. Dein Wagen ist reserviert, bezahlt wird bei der Abholung.",
-                                      [{"type": "status", "state": "approved", "approver": EMP["approver"], "reservation": a["reservation"]}]))
-        else:
+        if not approve:
+            a["decided_at"], a["decision"], a["comment"] = time.time(), "declined", comment or None
+            c["seq"] += 1
             c["status"] = "declined"
             why = f" Sein Kommentar: „{comment}“." if comment else ""
             c["messages"].append(_msg("agent", f"**{EMP['approver']}** hat die Buchung abgelehnt.{why} Soll ich dir ein Auto im Budget heraussuchen?",
                                       [{"type": "status", "state": "declined", "approver": EMP["approver"]}],
                                       [{"label": "Autos im Budget zeigen", "action": {"type": "show", "what": "offers"}}]))
+            return c
+    try:  # die Buchung bei SIXT dauert einige Sekunden: ohne die Sperre, damit die Oberfläche nicht wartet
+        _reserve(c, a)
+    except PriceChanged as pc:
+        with LOCK:
+            old = c["booking"]["price_total"]
+            _offers.pop(f"{c['booking']['station']['id']}|{c['booking']['pickup']}|{c['booking']['return']}|full", None)
+            _safe(lambda: _refresh(c))
+            _finish(c)
+            a["price_changed"] = {"approved": old, "now": c["booking"]["price_total"]}
+            c["seq"] += 1
+        return c
+    with LOCK:
+        a["decided_at"], a["decision"], a["comment"], a["by"] = time.time(), "approved", comment or None, by
+        a["total"] = c["booking"]["price_total"]
+        a.pop("price_changed", None)
+        c["status"] = "approved"
+        c["seq"] += 1
+        who = f"**{EMP['approver']}** hat freigegeben." if by == "chef" else f"Im Rahmen der Vollmacht von **{EMP['approver']}** gebucht, er muss nichts mehr tun."
+        kind = "Das ist eine echte Testreservierung bei SIXT" if a["real"] else "Die Reservierungsnummer ist simuliert"
+        c["messages"].append(_msg("agent", f"{who} Dein Wagen ist reserviert, Nummer **{a['reservation']}**. {kind}, bezahlt wird bei der Abholung.",
+                                  [{"type": "status", "state": "approved", "approver": EMP["approver"], "reservation": a["reservation"], "real": a["real"]}]))
         return c
 
 
@@ -2158,7 +2307,7 @@ def detail(c: dict) -> dict:
         b = {k: v for k, v in b.items() if k != "station"}
         b["station"] = {k: v for k, v in c["booking"]["station"].items() if not k.startswith("_")}
     return {**summary(c), "event": c["event"], "plan_note": c["plan"]["note"], "booking": b, "messages": c["messages"],
-            "approval": c["approval"], "employee": EMP, "note": c.get("note"),
+            "approval": c["approval"], "employee": EMP, "note": c.get("note"), "adjustments": c.get("adjustments") or [], "tolerance": TOLERANCE,
             "agent": "claude" if _claude else "gateway" if LLM_KEY and not MOCK_LLM else "regeln", "agent_error": c.get("llm_error")}
 
 
@@ -2189,10 +2338,90 @@ def recheck(what: str):
 rules.ON_CHANGE.append(recheck)
 
 
+def protection_overview() -> dict:
+    """Für den Chef: wie die anstehenden Fahrten geschützt sind und was jede Stufe kostet (echte SIXT-Preise aus den Entwürfen)."""
+    with LOCK:
+        live = [c for c in CASES.values() if c.get("booking") and c["status"] in ("open", "declined") and (c["booking"].get("options") or {}).get("real")]
+        names = {"none": "Kein Extra-Schutz", "basic": "Basic-Schutz", "smart": "Smart-Schutz", "all": "All Inclusive-Schutz"}
+        rows = {k: {"key": k, "title": names[k], "text": "", "total": 0.0, "days": 0} for k in names}
+        days = uncovered = 0
+        current = set()
+        for c in live:
+            b = c["booking"]
+            days += b["days"]
+            uncovered += 1 if not (b["protection_info"] or {}).get("per_day") else 0
+            current.add(_level((b["protection_info"] or {}).get("title")))
+            for p in b["options"]["protection"]:
+                k = _level(p["title"])
+                if k in rows:
+                    rows[k]["total"] += p["per_day"] * b["days"]
+                    rows[k]["days"] += b["days"]
+                    rows[k]["text"] = p["text"]
+        opts = [{**r, "total": round(r["total"], 2), "per_day": round(r["total"] / r["days"], 2) if r["days"] else 0} for r in rows.values() if r["days"]]
+        return {"trips": len(live), "days": days, "uncovered": uncovered, "options": opts, "approver": EMP["approver"], "real": True,
+                "current": PROTECT["level"] or (current.pop() if len(current) == 1 else None)}
+
+
+def set_protection_level(level: str) -> dict:
+    """Der Chef legt den Schutz für alle Fahrten fest: gilt für offene Fahrten sofort und für neue als Standard."""
+    if level not in ("none", "basic", "smart", "all"):
+        raise ValueError("Unbekannte Schutzstufe")
+    with LOCK:
+        PROTECT["level"] = level
+        for c in CASES.values():
+            b = c.get("booking")
+            if not b or c["status"] not in ("open", "declined") or not (b.get("options") or {}).get("real"):
+                continue
+            hit = next((p for p in b["options"]["protection"] if _level(p["title"]) == level), None)
+            if not hit or hit["id"] == b["protection"]:
+                continue
+            before = _snap(b)
+            b["protection"] = hit["id"]
+            _finish(c)
+            after = _snap(b)
+            b["changed"] = [k for k in after if after[k] != before[k]]
+            extra = f" Das sind {eur(hit['per_day'])} pro Tag, neuer Gesamtpreis {eur(b['price_total'])}." if hit["per_day"] else f" Neuer Gesamtpreis {eur(b['price_total'])}."
+            c["messages"].append(_msg("agent", f"**{EMP['approver']}** hat den Schutz für alle Fahrten der Firma festgelegt: **{hit['title']}** ({hit['text']}).{extra}"))
+            c["seq"] += 1
+    return protection_overview()
+
+
+def mandate() -> dict:
+    """Vollmacht: was Orca ohne den Chef buchen darf, und was davon diesen Monat schon genutzt ist."""
+    with LOCK:
+        ready = [c for c in CASES.values() if c.get("booking") and c["status"] in ("open", "declined") and c["booking"]["check"]["compliant"]
+                 and c["booking"]["price_total"] <= MANDATE["per_trip"]]
+        by_orca = [c for c in CASES.values() if (c.get("approval") or {}).get("by") == "orca"]
+        return {**MANDATE, "covered": len(ready), "covered_total": round(sum(c["booking"]["price_total"] for c in ready), 2),
+                "open": len([c for c in CASES.values() if c.get("booking") and c["status"] in ("open", "declined")]),
+                "booked_by_orca": len(by_orca), "approver": EMP["approver"]}
+
+
+def set_mandate(on: bool | None = None, per_trip: float | None = None, per_month: float | None = None) -> dict:
+    with LOCK:
+        if on is not None:
+            MANDATE["on"] = bool(on)
+        if per_trip is not None and 0 < per_trip <= 5000:
+            MANDATE["per_trip"] = float(per_trip)
+        if per_month is not None and 0 < per_month <= 100000:
+            MANDATE["per_month"] = float(per_month)
+    return mandate()
+
+
+def cancel_reservations() -> dict:
+    """Storniert alle noch offenen echten Testreservierungen (läuft im Hintergrund, mit Wiederholung)."""
+    todo = [r["id"] for r in RESERVATIONS if not r["cancelled"]]
+    for rid in todo:
+        _cancel_real(rid)
+    return {"cancelling": todo, "total": len(RESERVATIONS)}
+
+
 def reset():
+    cancel_reservations()  # echte Testreservierungen wieder stornieren, wie im Briefing verlangt
     with LOCK:
         CASES.clear()
         _offers.clear()
+        MANDATE["used"] = 0.0
 
 
 # ---------- Nachfrage-Vorschau für SIXT ----------

@@ -506,6 +506,45 @@ def demo_flight_cancelled():
     return cases.summary(c)
 
 
+@app.get("/api/protection")
+def protection():
+    """Schutz-Entscheid des Chefs: { trips, days, uncovered, current, options: [{ key, title, text, per_day, total }] }"""
+    return cases.protection_overview()
+
+
+@app.post("/api/protection")
+def set_protection(body: dict = Body(...)):
+    """Body: { level: 'none' | 'basic' | 'smart' | 'all' }. Gilt für alle offenen Fahrten und als Standard für neue."""
+    try:
+        return cases.set_protection_level(str(body.get("level")))
+    except ValueError as err:
+        raise HTTPException(400, str(err))
+
+
+@app.get("/api/mandate")
+def get_mandate():
+    """Vollmacht: { on, per_trip, per_month, used, covered, covered_total, open, booked_by_orca }"""
+    return cases.mandate()
+
+
+@app.post("/api/mandate")
+def post_mandate(body: dict = Body(...)):
+    """Body: { on?, per_trip?, per_month? }. Mit Vollmacht reserviert Orca regelkonforme Fahrten im Rahmen selbst."""
+    num = lambda k: float(body[k]) if isinstance(body.get(k), (int, float)) else None
+    return cases.set_mandate(body.get("on") if isinstance(body.get("on"), bool) else None, num("per_trip"), num("per_month"))
+
+
+@app.get("/api/demo/reservations")
+def demo_reservations():
+    """Echte Testreservierungen dieser Installation (SIXT Stage) und ob sie schon storniert sind."""
+    return {"reservations": cases.RESERVATIONS}
+
+
+@app.post("/api/demo/reservations/cancel")
+def demo_cancel_reservations():
+    return cases.cancel_reservations()
+
+
 @app.post("/api/demo/reset")
 def demo_reset():
     rules.reset()
