@@ -34,6 +34,8 @@ TRAVEL = re.compile(r"flug|flight|lufthansa|hotel|reservierung|buchung|bestätig
 FLIGHT_NO = re.compile(r"\b([A-Z]{2})\s?(\d{2,4})\b")
 DATE_DE = re.compile(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b")
 DATE_ISO = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})")
+MONTHS_DE = ["januar", "februar", "märz", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "dezember"]
+DATE_DE_NAME = re.compile(r"\b(\d{1,2})\.\s*(" + "|".join(MONTHS_DE) + r"|jan|feb|mär|apr|jun|jul|aug|sep|sept|okt|nov|dez)\.?\s+(\d{4})\b", re.I)
 
 _work = ThreadPoolExecutor(max_workers=1)  # ein Signal nach dem anderen: schont die 60 Requests/min und hält die Reihenfolge
 _llm_lock = threading.Lock()
@@ -106,7 +108,9 @@ def _ask(prompt: str, max_tokens: int = 600) -> dict | None:
     STATS["llm_calls"] += 1
     try:
         if use_claude:
-            r = cases._claude.messages.create(model=cases.CLAUDE_MODEL, max_tokens=max_tokens, messages=[{"role": "user", "content": prompt}])
+            # ohne Nachdenken: sonst verbraucht Haiku das Token-Budget vorher und das JSON bricht ab (stop_reason max_tokens)
+            r = cases._claude.messages.create(model=cases.CLAUDE_MODEL, max_tokens=max_tokens, messages=[{"role": "user", "content": prompt}],
+                                              thinking={"type": "disabled"})
             raw = "".join(getattr(x, "text", "") for x in r.content)
         else:
             r = httpx.post(f"{cases.LLM_BASE}/chat/completions", timeout=25, headers={"Authorization": f"Bearer {cases.LLM_KEY}"},
@@ -162,6 +166,13 @@ def _open_cases() -> list[dict]:
 
 def _dates(text: str, structured) -> set:
     found = {datetime(int(y), int(m), int(d)).date() for d, m, y in DATE_DE.findall(text) if 1 <= int(m) <= 12 and 1 <= int(d) <= 31}
+    for d, mon, y in DATE_DE_NAME.findall(text):  # "28. Januar 2027", wie in Mails von Airlines und Hotels
+        m = next(i for i, n in enumerate(MONTHS_DE, 1) if n.startswith(mon.lower()[:3]))
+        if 1 <= int(d) <= 31:
+            try:
+                found.add(datetime(int(y), m, int(d)).date())
+            except ValueError:
+                pass
     blob = text + " " + (json.dumps(structured, ensure_ascii=False) if structured else "")
     found |= {datetime(int(y), int(m), int(d)).date() for y, m, d in DATE_ISO.findall(blob)}
     return found
@@ -223,7 +234,7 @@ def _route(adapter, sig: dict):
               + f"\nKandidaten:\n{json.dumps([_profile(c) for _, _, c in cands], ensure_ascii=False)}\n\n"
               "Regeln: trip_id ist die id eines Kandidaten, \"new\" wenn die Nachricht eine eigene neue Reise ohne Kandidat beschreibt, sonst null. "
               "confidence zwischen 0 und 1. Fakten nur mit diesen Schlüsseln: passengers (Zahl inklusive der Reisenden), bags (true bei viel Gepäck "
-              "oder Material), flight ({number, arrival: YYYY-MM-DDTHH:MM}), hotel ({city, checkin: YYYY-MM-DDTHH:MM, checkout: YYYY-MM-DDTHH:MM}), "
+              "oder Material), flight ({number, departure: YYYY-MM-DDTHH:MM, arrival: YYYY-MM-DDTHH:MM, estimated: true wenn du die Ankunft aus der üblichen Flugdauer geschätzt hast, weil sie fehlt}), hotel ({city, checkin: YYYY-MM-DDTHH:MM, checkout: YYYY-MM-DDTHH:MM}), "
               "pickup_hint und return_hint (YYYY-MM-DDTHH:MM), project (Text), note (Text). Jeder Fakt mit quote, einem wörtlichen Ausschnitt. "
               "summary: ein kurzer deutscher Satz, was neu ist. new_trip nur bei trip_id \"new\": {title, city, date: YYYY-MM-DD, start: HH:MM, end: HH:MM}.\n"
               'Antworte nur mit JSON: {"trip_id": ..., "confidence": 0.0, "summary": "...", "facts": [{"key": "...", "value": ..., "quote": "..."}], "new_trip": null}')
@@ -379,8 +390,19 @@ def _changes(c: dict, facts: list[dict]) -> tuple[str, dict, list[str]]:
             level = "action"
             lines.append(f"Der **{o.get('title')}** ist dafür zu klein. Ich würde auf ein größeres Auto wechseln.")
     pickup, ret = by.get("pickup_hint"), by.get("return_hint")
-    if isinstance(by.get("flight"), dict) and by["flight"].get("arrival") and c.get("flight"):
-        pickup = _round15(datetime.fromisoformat(by["flight"]["arrival"]) + timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M")
+    fl, guess = by.get("flight") if isinstance(by.get("flight"), dict) else {}, ""
+    arr = fl.get("arrival")
+    if not arr and fl.get("departure"):  # nur neue Abflugzeit bekannt: Ankunft grob schätzen
+        try:
+            arr, fl["estimated"] = (datetime.fromisoformat(fl["departure"][:16]) + timedelta(minutes=105)).strftime("%Y-%m-%dT%H:%M"), True
+        except ValueError:
+            arr = None
+    if arr and c.get("flight"):
+        try:
+            pickup = _round15(datetime.fromisoformat(arr[:16]) + timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M")
+            guess = f" Landung voraussichtlich {arr[11:16]} Uhr (geschätzt)." if fl.get("estimated") else f" Landung {arr[11:16]} Uhr."
+        except ValueError:
+            pass
     if isinstance(by.get("hotel"), dict):
         h = by["hotel"]
         if h.get("checkin") and h["checkin"][:10] < b["pickup"][:10]:
@@ -389,7 +411,7 @@ def _changes(c: dict, facts: list[dict]) -> tuple[str, dict, list[str]]:
             ret = (datetime.fromisoformat(h["checkout"][:16]) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M")
     if pickup and abs((datetime.fromisoformat(pickup) - datetime.fromisoformat(b["pickup"])).total_seconds()) > 600:
         ch["pickup"], level = pickup, "action"
-        lines.append(f"Abholung würde ich auf **{cases._when(pickup)}** legen (bisher {cases._when(b['pickup'])}).")
+        lines.append(f"Abholung würde ich auf **{cases._when(pickup)}** legen (bisher {cases._when(b['pickup'])}).{guess}")
     if ret and abs((datetime.fromisoformat(ret) - datetime.fromisoformat(b["return"])).total_seconds()) > 600:
         ch["return"], level = ret, "action"
         lines.append(f"Rückgabe würde ich auf **{cases._when(ret)}** legen (bisher {cases._when(b['return'])}).")
@@ -414,11 +436,11 @@ def _attach(c: dict, sig: dict, facts: list[dict], summary: str, conf: float):
     quote = next((f.get("quote") for f in facts if f.get("quote")), None) or (sig.get("snippet") or "")[:160]
     if not _wait_booking(c):
         memory.add_update(c["id"], sig, summary, quote, "info", "applied", {})
-        _post(c, sig, f"{summary}. Ich berücksichtige das, sobald der Vorschlag steht.", quote)
+        _post(c, sig, f"{summary.rstrip('.')}. Ich berücksichtige das, sobald der Vorschlag steht.", quote)
         return
     if conf < HIGH:
         u = memory.add_update(c["id"], sig, summary, quote, "action", "confirm", {})
-        _post(c, sig, f"{summary}. Gehört das zu dieser Fahrt?", quote,
+        _post(c, sig, f"{summary.rstrip('.')}. Gehört das zu dieser Fahrt?", quote,
               [{"label": "Ja, gehört dazu", "action": {"type": "signal_confirm", "update": u["id"]}},
                {"label": "Nein, gehört nicht dazu", "action": {"type": "signal_dismiss", "update": u["id"]}}])
         return
@@ -436,14 +458,14 @@ def _propose(c: dict, sig: dict, summary: str, quote: str, facts: list[dict], u:
             cases.act(c, {"type": "signal_apply", "update": u["id"], "auto": True})
             with cases.LOCK:
                 last = c["messages"][-1]
-                last["text"] = f"{summary}. " + (last.get("text") or "")
+                last["text"] = f"{summary.rstrip('.')}. " + (last.get("text") or "")
                 last["source"] = _source_tag(sig, quote)
         else:
             u["state"] = "applied"
             memory.set_facts(sig["id"], c["id"], "applied")
-            _post(c, sig, f"{summary}. Habe ich mir für die Fahrt gemerkt.", quote)
+            _post(c, sig, f"{summary.rstrip('.')}. Habe ich mir für die Fahrt gemerkt.", quote)
         return
-    _post(c, sig, f"{summary}. " + " ".join(lines), quote,
+    _post(c, sig, f"{summary.rstrip('.')}. " + " ".join(lines), quote,
           [{"label": "Übernehmen", "action": {"type": "signal_apply", "update": u["id"]}},
            {"label": "So lassen", "action": {"type": "signal_dismiss", "update": u["id"]}}])
 

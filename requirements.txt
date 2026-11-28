@@ -4,3 +4,4 @@ httpx
 pypdf
 anthropic
 brotlicffi>=1.1  # ältere Versionen lassen das Anthropic-SDK beim Entpacken abstürzen (APIConnectionError)
+brotli>=1.1  # sonst greift ein altes brotli aus einer System- oder Anaconda-Installation und das Anthropic-SDK scheitert genauso
