@@ -19,7 +19,7 @@ Statisches HTML/CSS/JS ohne Build-Schritt (`static/index.html`), ausgeliefert vo
 
 ## Product Purpose
 
-Ein Chat-Agent als Zusatz zum SIXT business Account. Er macht aus dem Richtlinien-PDF einer Firma geprüfte Regeln, prüft jede Mietwagenbuchung dagegen, holt bei Verstößen die Freigabe des Vorgesetzten ein und meldet sich nach der Buchung von selbst, wenn unterwegs etwas schiefgeht. Erfolg: Die Jury versteht in 3 Minuten das Problem und sieht drei Momente, in denen der Agent etwas tut, was heute niemand tut.
+Ein Chat-Agent als Zusatz zum SIXT business Account. Er macht aus dem Richtlinien-PDF einer Firma geprüfte Regeln, prüft jede Mietwagenbuchung dagegen, holt bei Verstößen die Freigabe des Vorgesetzten ein und meldet sich nach der Buchung von selbst, wenn unterwegs etwas schiefgeht. Aufbau in vier Stufen: Quellen (Kalender, später Slack und E-Mail) liefern Signale, das Gedächtnis hält Fakten zu Reise, Person und Firma mit Herkunft, der Agent baut daraus den Buchungsvorschlag, die Oberflächen (Web-App, später Slack) zeigen ihn und holen Freigaben ein. Details in `CLAUDE.md` unter „Unser Flow“. Erfolg: Die Jury versteht in 3 Minuten das Problem und sieht drei Momente, in denen der Agent etwas tut, was heute niemand tut.
 
 ## Positioning
 

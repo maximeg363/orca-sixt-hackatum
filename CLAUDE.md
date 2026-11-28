@@ -22,6 +22,34 @@ Gebaut: **Workspace mit Inbox links und Haupt-Chat rechts.** Inbox listet alle T
 Davor: **Kalender-MVP** (`app.py`, `static/index.html`). Google OAuth (nur `calendar.readonly`), Termine der nächsten 4 Wochen aus dem Primärkalender, Filter „Mit Ort“ und „Online“. Tokens nur im Speicher. Setup und Start: siehe `README.md`.
 Start: `uv run --with-requirements requirements.txt uvicorn app:app --reload --port 8000`
 
+### Unser Flow: Quelle, Gedächtnis, Agent, Oberfläche
+
+Das ist das Denkmodell für alles, was wir bauen (der „Harness“). Jede neue Funktion sollte sich einer der vier Stufen zuordnen lassen.
+
+```
+Quellen              Gedächtnis                      Agent                   Oberflächen
+Kalender ──┐                                                                 Web-App (Hauptbühne)
+Slack ─────┼──> Signale ──> Fakten je Reise,  ──> Cases, Tools, ────────>  Slack-DM (Reisende)
+E-Mail ────┘    (roh)       Person, Firma         Richtlinien-Check          Slack-Freigabe (Chef)
+                            mit Quelle + Zitat    (trips.check)
+```
+
+| Stufe | Aufgabe | Heute gebaut | Geplant |
+|---|---|---|---|
+| **Quelle** | Liefert rohe Signale über anstehende Reisen | Google Kalender, Demo-Kalender (`MOCK_CALENDAR`) | Slack (Bot in Channels, Socket Mode), E-Mail (Jakob) |
+| **Gedächtnis** | Hält Wissen mit Herkunft: pro Reise (Mitfahrer, Gepäck, Kunde), pro Person (Vorlieben, persönliche Regeln), pro Firma (Richtlinie) | Firmen- und Personenregeln (`rules.py`, `demo/company.json`), Zustand der Cases | Fakten-Speicher `context.py` mit Quelle, Zitat und Status, sichtbar als „Was weiß der Agent?“ |
+| **Agent** | Macht aus Signalen und Gedächtnis einen fertigen Buchungsvorschlag und hält ihn aktuell | `cases.py` (LLM mit Tools, Regel-Agent als Plan B), `trips.check`, `sixt.py` | neue Fakten lösen automatisch einen neuen Vorschlag aus |
+| **Oberfläche** | Zeigt die Buchung und holt Entscheidungen ein | Web-App: Lena (Fahrten, Chat, Buchung), Markus (Freigaben, Firmenregeln) | Slack-DM für proaktive Meldungen, Freigabe-Buttons in Slack |
+
+Regeln dazu:
+- **Quellen kennen den Agenten nicht.** Jede Quelle liefert nur Signale in einem gemeinsamen Format an einen Eingang (geplant: `POST /api/signals` mit `{ source, text, author, ts, link, channel }`). Eine neue Quelle braucht dann keinen Umbau am Agenten.
+- **Das Gedächtnis speichert Fakten, keine Chatlogs.** Jeder Fakt hat Quelle und Zitat, ist sichtbar und löschbar. Gelesen wird nur, wo der Bot eingeladen ist.
+- **Das Modell extrahiert, der Code entscheidet.** Das LLM macht aus Text Fakten und formuliert Antworten. Ob eine Buchung zur Richtlinie passt, entscheidet `trips.check`.
+- **Jede Quelle hat einen Mock** (wie `MOCK_CALENDAR`, für Slack z. B. `demo/slack.json` mit Replay-Knopf), damit die Demo ohne Netz und ohne Tokens läuft.
+- **Die Web-App bleibt die Hauptbühne.** Slack ist zusätzliche Quelle und zusätzliche Oberfläche, nicht der Hauptkanal (siehe „Warum Web-App statt Slack“).
+
+Demo-Moment, auf den das hinausläuft: Lena schreibt in Slack „Thomas kommt mit, wir haben zwei Musterkoffer dabei“, und rechts in der Web-App wechselt die Buchung auf einen Kombi, mit dem Vermerk „Aus Slack“.
+
 ### Team und Zuständigkeiten
 
 - Repo-Mitglieder: AlexPtrvs (Owner), codekob, danjer8, maximeg373-web
@@ -150,6 +178,7 @@ Auftrag war: am einfachsten umzusetzen und zu testen.
 - **Passt zur Positionierung:** „Der Agent kommt vom Vermieter“. Er lebt im SIXT business Hub, nicht in einem fremden Tool.
 - Bonus ohne Mehraufwand: Markus' Ansicht hat eine eigene URL (`?role=markus`). Falls doch ein Jury-Mitglied freigeben soll, reicht ein QR-Code.
 - Nachteil: kann nach Mock aussehen. Gegenmittel: echte Claude-Antworten mit sichtbarem Streaming, echter PDF-Upload, später echte Buchung per MCP.
+- Nachtrag 28.11.: Slack kommt als **zusätzliche Quelle und Oberfläche** dazu (siehe „Unser Flow“), mit Mock-Fallback. Die Web-App bleibt der Hauptkanal.
 
 ## Was gebaut wird
 
@@ -168,7 +197,7 @@ Eine Web-App „SIXT business Assistant“: Chat-Agent als **Zusatz zum SIXT bus
 
 **Nur bei Restzeit:** Verlängern/Stornieren per Chat, Beleg plus CSV-Export, echte Buchung über den SIXT MCP-Server.
 
-**Bewusst nicht:** Login, Datenbank, Flug/Hotel, Slack/Teams, Concur-Anbindung, Sprache.
+**Bewusst nicht:** Login, Datenbank, Flug/Hotel, Slack/Teams als Hauptkanal (als Quelle ja, siehe „Unser Flow“), Concur-Anbindung, Sprache.
 
 ## Demo-Skript „Lenas Dienstag“ (3 Minuten, das ist der Abnahmetest)
 
