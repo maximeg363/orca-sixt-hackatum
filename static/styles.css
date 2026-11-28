@@ -286,7 +286,7 @@ button { font: inherit; color: inherit; }
 .offer[aria-pressed="true"]::after { opacity: 1; }
 .offer[aria-pressed="true"] .offer-delta { padding: 3px 10px 3px 7px; border-radius: var(--pill); background: var(--on-black); color: var(--ink); font-weight: 700; }
 .flag { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 700; padding: 2px 9px; border-radius: var(--pill); background: rgb(0 0 0 / .55); color: #fff; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
-.flag-over { background: var(--orange); color: var(--black); }
+.flag-over { background: var(--orange-soft); color: var(--orange-ink); backdrop-filter: none; -webkit-backdrop-filter: none; }
 .flag-ev { background: #fff; color: var(--ink); }
 
 /* E-Route: gepunktete Planlinie, darüber zeichnet sich die Strecke, Ladestopps setzen sich nacheinander */
@@ -351,6 +351,20 @@ button { font: inherit; color: inherit; }
 .km-bar rect { fill: var(--ink); }
 .km.is-over { color: var(--orange-ink); font-weight: 700; }
 .km.is-over rect { fill: var(--orange-ink); }
+.km.is-best { color: var(--ok); font-weight: 700; }
+/* Kilometer-Check: Inklusiv-Kilometer schwarz, Überhang orange. Die Strecke ist eine Schätzung, das sagt die Fußnote. */
+.kmc { border-bottom: 1px solid var(--line); }
+.kmc-bar { display: block; width: calc(100% - 32px); height: 14px; margin: 14px 16px 0; border-radius: 7px; background: var(--line); overflow: hidden; }
+.kmc-in { fill: var(--black); }
+.kmc-over { fill: var(--orange); }
+.kmc-legend { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; padding: 8px 16px 14px; color: var(--ink-2); font-size: 13px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.kmc-legend b { color: var(--ink); }
+.kmc-dot { display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--black); }
+.kmc-dot.is-over { background: var(--orange); }
+.kmc-dot.is-free { background: var(--line-strong); }
+@media (prefers-reduced-motion: no-preference) {
+  .msg.is-live:not(.is-done) .kmc-bar { animation: route-draw .7s cubic-bezier(.45, 0, .25, 1) backwards; animation-delay: calc(var(--d, 0ms) + .2s); }
+}
 .row.is-switch { grid-template-columns: minmax(0, 1fr) 44px; min-height: 56px; }
 .switch { position: relative; width: 44px; height: 26px; border-radius: 13px; background: var(--line-strong); transition: background-color .18s ease-out; }
 .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 10px; background: var(--surface); box-shadow: var(--shadow-1); transition: transform .26s var(--spring), width .16s ease-out; }

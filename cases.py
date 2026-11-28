@@ -1119,7 +1119,8 @@ TOOLS = [
     {"name": "find_cars", "description": "Autos an der Station suchen und als Auswahl-Widget zeigen. Mit select=true wird der beste Treffer direkt in die Buchung übernommen.",
      "parameters": {"type": "object", "properties": {
          "query": {"type": "string", "description": "Marke oder Modell, z. B. 'Porsche' oder 'Golf'"},
-         "electric": {"type": "boolean"}, "min_seats": {"type": "integer"},
+         "electric": {"type": "boolean"}, "min_seats": {"type": "integer"}, "min_bags": {"type": "integer", "description": "Für viel Gepäck oder Material: 4 oder mehr"},
+         "budget_only": {"type": "boolean", "description": "Nur Autos im Firmenbudget"},
          "group": {"type": "string", "enum": ["SUV", "STATION_WAGON", "CONVERTIBLE", "COUPE", "VAN", "SEDAN"]},
          "sort": {"type": "string", "enum": ["price", "premium"]}, "select": {"type": "boolean"}}}},
     {"name": "set_protection", "description": "Schutzpaket wählen. id aus der Liste 'Schutzpakete' im Stand.", "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
@@ -1168,7 +1169,9 @@ def _system(c: dict) -> str:
         "So schreibst du:\n"
         "Deutsch, per Du, ein bis drei kurze Sätze, freundlich und direkt. Wichtige Namen und Preise darfst du mit **doppelten Sternen** hervorheben. "
         "Keine Listen, keine Überschriften, keine Gedankenstriche, keine Pfeilzeichen, keine Emojis. "
-        "Wiederhole nicht, was ein Widget schon zeigt, sondern sag in einem Satz, was daraus folgt.\n\n"
+        "Wiederhole nicht, was ein Widget schon zeigt, sondern sag in einem Satz, was daraus folgt. "
+        "Nach Tool-Aufrufen schreibst du immer selbst einen abschließenden Satz. Sprich nie von Widgets, Tools oder Systemen, sag einfach 'hier' oder 'unten'. "
+        "Wenn du Autos zeigst, empfiehl genau eins davon mit Grund, statt nur aufzuzählen.\n\n"
         f"Firmenregeln: {G['text']} E-Autos sind {'erlaubt und bevorzugt' if G.get('allow_electric', True) else 'nicht erlaubt'}. "
         f"Kostenstelle {EMP['cost_center']}. Jede Buchung gibt {EMP['approver']} frei.\n"
         f"Termin: {e['title']}, {'ganztägig ab ' + e['start'] if e.get('all_day') else _when(e['start']) + ' bis ' + _dt(e['end']).strftime('%H:%M')}, Ort: {e.get('location')}.\n"
@@ -1222,7 +1225,7 @@ def _agent_claude(c: dict, text: str) -> tuple:
             if not said and not nudged and len(msgs) > 1:  # Tools gelaufen, aber kein Satz dazu: einmal nachfassen
                 nudged = True
                 msgs.append({"role": "assistant", "content": r.content or "(keine Antwort)"} if r.content else {"role": "assistant", "content": "(Änderungen ausgeführt)"})
-                msgs.append({"role": "user", "content": "(Systemhinweis: Antworte der Reisenden jetzt in ein bis zwei Sätzen: was hast du geändert oder gefunden, und was ist als Nächstes zu klären? Kein Tool mehr.)"})
+                msgs.append({"role": "user", "content": "(Systemhinweis: Schreib jetzt deine Antwort an die Reisende, ein bis zwei natürliche Sätze. Nenne, was sich geändert hat oder was du empfiehlst, und wenn nötig die eine nächste Frage. Erwähne nicht, was du nicht getan hast, und sprich nicht von Widgets oder Tools.)"})
                 continue
             return said or last or "Erledigt. Schau rechts, ob alles passt.", widgets
         msgs.append({"role": "assistant", "content": r.content})
@@ -1301,6 +1304,10 @@ def _run_tool(c: dict, name: str, a: dict) -> tuple[str, list]:
         return " ".join(out) or "Nichts geändert.", ws
     if name == "find_cars":
         found = _search(c, a.get("query", ""), a.get("electric"), a.get("min_seats") or 0, a.get("group", ""), a.get("sort", "price"))
+        if a.get("min_bags"):
+            found = [o for o in found if (o["bags"] or 0) >= a["min_bags"]] or found
+        if a.get("budget_only"):
+            found = [o for o in found if o["compliant"]] or found
         if not found:
             return "Kein passendes Auto an dieser Station.", []
         if a.get("select"):
