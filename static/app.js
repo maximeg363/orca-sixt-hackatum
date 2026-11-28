@@ -925,15 +925,15 @@ function reveal(node, shown = null) { // shown: was vom Text schon live dastand 
       t.replaceWith(frag);
     });
     const skip = Math.min(shown?.n || 0, words.length);
-    const step = Math.min(24, 320 / Math.max(words.length - skip, 1));
+    const step = Math.min(40, 700 / Math.max(words.length - skip, 1));
     const now = performance.now();
     // Ein negativer Verzug setzt das Einblenden dort fort, wo es im Live-Text gerade war: nichts blendet doppelt ein
     words.forEach((span, i) => { span.style.animationDelay = `${Math.round(i < skip ? Math.min(0, (shown.born[i] ?? 0) - now) : (i - skip) * step)}ms`; });
     textMs = (words.length - skip) * step;
   }
-  const start = Math.min(textMs * 0.5, 150);
+  const start = Math.min(textMs * 0.6, 400);
   [...node.querySelectorAll('.msg-body > .widget, .msg-body > .w-offers, .msg-body > .chips')].forEach((part, i) => {
-    part.style.setProperty('--d', `${Math.round(start + i * 80)}ms`);
+    part.style.setProperty('--d', `${Math.round(start + i * 140)}ms`);
   });
   setTimeout(() => node.classList.add('is-done'), 2400);
 }
