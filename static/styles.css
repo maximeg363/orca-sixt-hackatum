@@ -945,6 +945,7 @@ button { font: inherit; color: inherit; }
 
 /* ---------- Einstellungen: Konnektoren ---------- */
 .roles.is-away::before { opacity: 0; }
+.roles[hidden] + .settings-btn { margin-left: auto; } /* ohne Rollen (Startbildschirm) bleibt das Zahnrad rechts */
 .settings-btn { flex: none; width: 38px; height: 38px; border: 0; border-radius: 50%; background: transparent; color: var(--on-black-2); display: grid; place-items: center; cursor: pointer; transition: background-color .15s ease-out, color .15s ease-out, transform .1s ease-out; }
 .settings-btn:hover { background: var(--black-3); color: #fff; }
 .settings-btn:active { transform: scale(.94); }

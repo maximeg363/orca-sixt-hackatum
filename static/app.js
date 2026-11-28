@@ -245,7 +245,6 @@ new ResizeObserver(() => fx.select($('list'))).observe($('list')); // Fensterbre
 
 const fmtMonth = new Intl.DateTimeFormat('de-DE', { month: 'short' });
 const SPIN = '<span class="spinner" aria-hidden="true"></span>';
-const LINKED = svg('<path d="M9.500 14.500 14.500 9.500"/><path d="m11 6.500 1.200-1.200a4.200 4.200 0 0 1 6 6L17 12.500"/><path d="m13 17.500-1.200 1.200a4.200 4.200 0 0 1-6-6L7 11.500"/>', 15);
 const rail = { html: '', shown: null }; // zuletzt gezeichnete Liste und zuletzt in Sicht gerollte Fahrt
 // Entscheidungs-Stapel (Logik weiter unten): offene Grundfragen aller Fahrten, je eine Karte in der Mitte anstelle des Chats.
 const stack = { open: false, data: null, items: [], done: 0, sending: 0, queue: Promise.resolve(), caseId: null, sig: '', card: '', side: '', booked: null, busy: false, error: '', shownAt: 0, ready: new Set(), fresh: new Map() };
@@ -272,14 +271,9 @@ function caseRow(c) {
   if (c.status === 'linked') {
     return `<div class="case case-linked">${head}<span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place">Läuft über die Fahrt davor</span></span></div>`;
   }
-  const also = state.cases.filter((x) => x.status === 'linked' && x.linked_to === c.id).map((x) => {
-    const xd = date(x.start);
-    const at = xd.toDateString() !== d.toDateString() ? fmtShort.format(xd) : x.all_day ? '' : `${fmtTime.format(xd)} Uhr`;
-    return `<span class="case-also">${LINKED}<span>Gleiche Fahrt${at ? `, ${esc(at)}` : ''}</span><b>${esc(x.title)}</b></span>`;
-  }).join('');
   return `<button type="button" class="case" data-id="${esc(c.id)}">
     ${head}
-    <span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place">${esc(c.status === 'draft' ? 'Ohne Termin, Details im Chat' : city(c.location))}</span>${also}<span class="case-line">${caseLine(c)}</span></span>
+    <span class="case-body"><span class="case-title">${esc(c.title)}</span><span class="case-place">${esc(c.status === 'draft' ? 'Ohne Termin, Details im Chat' : city(c.location))}</span><span class="case-line">${caseLine(c)}</span></span>
   </button>`;
 }
 
@@ -1974,9 +1968,7 @@ async function init() {
   state.employee = data.employee;
   $('role-lena').textContent = data.employee.name;
   $('role-markus').textContent = data.employee.approver;
-  $('source').textContent = data.source === 'demo' ? 'Demo-Kalender' : 'Google Kalender';
   $('roles').hidden = false;
-  $('status').hidden = false;
   $('loading').remove();
   state.cases = data.cases;
   setRole(state.role);
