@@ -99,7 +99,9 @@ def _hours(loc: dict) -> list[dict]:
     for s in (loc.get("opening_hours") or {}).get("summaries", []):
         segs = s.get("opening_hours_segments") or []
         if segs and s.get("start_day", 8) <= 7:
-            out.append({"from": s["start_day"] - 1, "to": min(s["end_day"], 7) - 1, "open": segs[0]["start"][:5], "close": segs[-1]["end"][:5]})
+            close = segs[-1]["end"][:5]
+            out.append({"from": s["start_day"] - 1, "to": min(s["end_day"], 7) - 1, "open": segs[0]["start"][:5],
+                        "close": "24:00" if close == "00:00" else close})
     return out
 
 
@@ -124,6 +126,40 @@ def _is_open(st: dict, s: str) -> bool:
     d = _dt(s)
     w = _window(st, d)
     return bool(w) and w[0] <= d.strftime("%H:%M") <= w[1]
+
+
+def _hm(t: str) -> str:
+    return "23:59" if t == "24:00" else t
+
+
+def _before(t: str, minutes: int = 30) -> str:
+    h, m = map(int, t.split(":"))
+    total = h * 60 + m - minutes
+    return f"{total // 60:02d}:{total % 60:02d}"
+
+
+def _open_day(st: dict, d: datetime, step: int) -> tuple[datetime, tuple[str, str]] | None:
+    """Nächster offener Tag vor (step -1) oder nach (step 1) d."""
+    for _ in range(6):
+        d += timedelta(days=step)
+        w = _window(st, d)
+        if w:
+            return d, w
+    return None
+
+
+def _fit(st: dict, s: str, which: str) -> str:
+    """Schiebt eine Zeit in die Öffnungszeiten der Station. SIXT lehnt Abholung und Rückgabe außerhalb ab."""
+    if not st["hours"] or _is_open(st, s):
+        return s
+    d = _dt(s)
+    w = _window(st, d)
+    if w:
+        return f"{d:%Y-%m-%d}T{_hm(w[0] if d.strftime('%H:%M') < w[0] else w[1])}"
+    other = _open_day(st, d, -1 if which == "pickup" else 1)
+    if not other:
+        return s
+    return f"{other[0]:%Y-%m-%d}T{_before(other[1][1]) if which == 'pickup' else other[1][0]}"
 
 
 def _station(loc: dict) -> dict:
@@ -266,7 +302,7 @@ def ensure(events: list[dict]):
                 c["linked_to"], c["status"] = first["id"], "linked"
                 if not first["merge"] or first["merge"]["return"] < c["plan"]["return"]:
                     first["merge"] = {"event_id": c["id"], "title": c["event"]["title"], "return": c["plan"]["return"],
-                                      "start": c["event"]["start"], "state": "open"}
+                                      "start": c["event"]["start"], "end": c["event"]["end"], "state": "open"}
     for c in new:
         if c["status"] == "preparing":
             _pool.submit(_build, c)
@@ -278,11 +314,11 @@ def _build(c: dict):
         st = find_station(p["pickup_query"])
         if not st:
             raise RuntimeError(f"Keine SIXT-Station gefunden für {p['pickup_query']}")
-        # Abholung/Rückgabe in die Öffnungszeiten schieben, sonst lehnt SIXT ab (ERROR_BRANCH_CLOSED_AT_PICKUP_TIME)
-        w_pick, w_ret = _window(st, _dt(p["pickup"])), _window(st, _dt(p["return"]))
-        if w_pick and w_ret:
-            p = c["plan"] = trips.fit_hours(p, w_pick[0], w_ret[1])
-        b = {"station": st, "pickup": p["pickup"], "return": p["return"], "protection": "basis", "offer": None, "changed": []}
+        # Abholung/Rückgabe in die Öffnungszeiten schieben, sonst lehnt SIXT ab (ERROR_BRANCH_CLOSED_AT_PICKUP_TIME).
+        # _fit kennt die Zeiten je Wochentag und weicht bei Ruhetag auf den nächsten offenen Tag aus.
+        b = {"station": st, "pickup": _fit(st, p["pickup"], "pickup"), "return": _fit(st, p["return"], "return"),
+             "protection": "basis", "offer": None, "changed": []}
+        c["flight"] = p["pickup_query"] != COMPANY["home_branch_query"]
         dest = _city(c["event"].get("location") or "")
         c["dest"] = dest
         if dest and st.get("lat"):
@@ -322,39 +358,58 @@ def _choose(offers: list[dict], c: dict) -> dict | None:
     return (plain or ok or offers or [None])[0]
 
 
+def _drive(c: dict) -> int:
+    """Fahrzeit einfache Strecke in Minuten, grob. Ohne bekanntes Ziel zwei Stunden."""
+    km = c.get("oneway_km")
+    return int(km / 85 * 60) + 10 if km else 120
+
+
 def _questions(c: dict) -> list[dict]:
     """Offene Grundfragen. Solange welche offen sind, bleibt der Buchen-Knopf grau."""
-    b, qs = c["booking"], []
+    b, e, qs = c["booking"], c["event"], []
     st = b["station"]
+    acks = c.setdefault("acks", {})
     m = c.get("merge")
     if m and m["state"] == "open" and b["return"] < m["return"]:
         qs.append({"key": "merge", "label": "Zweiten Termin klären",
                    "text": f"Am selben Tag steht noch **{m['title']}** um {_dt(m['start']):%H:%M} an. Soll der Wagen dafür gleich mitlaufen?",
-                   "chips": [{"label": f"Ja, bis {_dt(m['return']):%H:%M} behalten", "action": {"type": "answer", "key": "merge", "value": "yes"}},
+                   "chips": [{"label": f"Ja, bis {_dt(_fit(st, m['return'], 'return')):%H:%M} behalten", "action": {"type": "answer", "key": "merge", "value": "yes"}},
                              {"label": "Nein, getrennt buchen", "action": {"type": "answer", "key": "merge", "value": "no"}}]})
-    for which, label in (("pickup", "Abholzeit"), ("return", "Rückgabezeit")):
-        if _is_open(st, b[which]):
-            continue
-        d = _dt(b[which])
-        w = _window(st, d)
+    if e.get("all_day"):
+        return qs
+    drive = _drive(c)
+    start, end = _dt(e["start"]), _dt(e["end"])
+    if m and m["state"] == "yes":
+        end = max(end, _dt(m["end"]))
+    pick, ret = _dt(b["pickup"]), _dt(b["return"])
+    arrive = pick + timedelta(minutes=drive)
+    if arrive > start + timedelta(minutes=5) and not acks.get("pickup_late"):
+        w = _window(st, pick)
+        opens = " Früher öffnet die Station nicht." if w and pick.strftime("%H:%M") <= w[0] else ""
         chips = []
-        if w and d.strftime("%H:%M") < w[0]:
-            chips.append({"label": f"Ab Öffnung um {w[0]}", "action": {"type": "set_times", which: f"{d:%Y-%m-%d}T{w[0]}"}})
-        if w and d.strftime("%H:%M") > w[1]:
-            chips.append({"label": f"Bis {w[1]} am selben Tag", "action": {"type": "set_times", which: f"{d:%Y-%m-%d}T{w[1]}"}})
-        step = -1 if which == "pickup" else 1
-        other = d
-        for _ in range(4):  # nächster offener Tag davor (Abholung) oder danach (Rückgabe)
-            other += timedelta(days=step)
-            ow = _window(st, other)
-            if ow:
-                t = (datetime.strptime(ow[1], "%H:%M") - timedelta(minutes=30)).strftime("%H:%M") if which == "pickup" else ow[0]
-                chips.append({"label": f"{'Am Vorabend' if which == 'pickup' and (d - other).days == 1 else _day(other)} um {t}",
-                              "action": {"type": "set_times", which: f"{other:%Y-%m-%d}T{t}"}})
-                break
-        state = f"öffnet erst um {w[0]}" if w and d.strftime("%H:%M") < w[0] else f"schließt um {w[1]}" if w else "hat an dem Tag geschlossen"
-        qs.append({"key": f"{which}_closed", "label": f"{label} klären",
-                   "text": f"Die Station {st['title']} {state}, die geplante {label[:-4]} um {d:%H:%M} geht dort nicht. Was passt dir besser?",
+        prev = _open_day(st, pick, -1) if st["hours"] else (pick - timedelta(days=1), ("08:00", "18:00"))
+        if prev:
+            t = _before(prev[1][1])
+            label = "Am Vorabend" if (pick.date() - prev[0].date()).days == 1 else _day(prev[0])
+            chips.append({"label": f"{label} um {t} abholen", "action": {"type": "set_times", "pickup": f"{prev[0]:%Y-%m-%d}T{t}"}})
+        chips.append({"label": "Passt, ich komme später", "action": {"type": "answer", "key": "pickup_late", "value": "ok"}})
+        qs.append({"key": "pickup_late", "label": "Abholzeit klären",
+                   "text": (f"Mit Abholung um {pick:%H:%M} und rund {drive} Minuten Fahrt wärst du erst gegen {arrive:%H:%M} da, "
+                            f"dein Termin beginnt um {start:%H:%M}.{opens} Was passt dir besser?"),
+                   "chips": chips})
+    back = end + timedelta(minutes=drive)
+    if ret < back - timedelta(minutes=5) and not acks.get("return_early"):
+        w = _window(st, ret)
+        closes = ", dann schließt die Station" if w and ret.strftime("%H:%M") >= _hm(w[1]) else ""
+        chips = []
+        nxt = _open_day(st, ret, 1) if st["hours"] else (ret + timedelta(days=1), ("08:00", "18:00"))
+        if nxt:
+            chips.append({"label": f"{_day(nxt[0])} um {nxt[1][0]} zurückgeben", "action": {"type": "set_times", "return": f"{nxt[0]:%Y-%m-%d}T{nxt[1][0]}"}})
+        chips.append({"label": "Andere Station zeigen", "action": {"type": "show", "what": "stations", "city": COMPANY["home_city"] if not c.get("flight") else ""}})
+        chips.append({"label": "Passt so", "action": {"type": "answer", "key": "return_early", "value": "ok"}})
+        qs.append({"key": "return_early", "label": "Rückgabezeit klären",
+                   "text": (f"Dein Termin geht bis {end:%H:%M}, mit Rückfahrt wärst du gegen {back:%H:%M} wieder an der Station. "
+                            f"Die Rückgabe steht aber auf {ret:%H:%M}{closes}. Was passt dir besser?"),
                    "chips": chips})
     return qs
 
@@ -414,8 +469,9 @@ def _intro(c: dict) -> dict:
     km = c.get("oneway_km")
     if km and o["electric"]:
         why += f" Hin und zurück sind es rund {round(km * 2 / 10) * 10} km, das geht ohne Laden."
+    where = c["plan"]["note"] if c.get("flight") else f"Abholung {_when(b['pickup'])} an der Station {b['station']['title']}."
     text = (f"Für **{e['title']}** steht dein Vorschlag: **{o['title']}** für {eur(b['price_total'])} gesamt. "
-            f"{c['plan']['note']} {why}")
+            f"{where} {why}")
     qs = c.get("questions") or []
     chips = [{"label": "Andere Autos zeigen", "action": {"type": "show", "what": "offers"}},
              {"label": "Geht das elektrisch?" if not o["electric"] else "Lieber ein Verbrenner", "action": {"type": "show", "what": "ev" if not o["electric"] else "plain"}},
@@ -495,12 +551,14 @@ def tool_select(c: dict, offer_id: str) -> tuple[str, list]:
 def tool_times(c: dict, pickup: str | None = None, ret: str | None = None) -> tuple[str, list]:
     b = c["booking"]
     np, nr = pickup or b["pickup"], ret or b["return"]
-    if _dt(nr) <= _dt(np):
+    fp, fr = _fit(b["station"], np, "pickup"), _fit(b["station"], nr, "return")
+    moved = " Zu deiner Wunschzeit hat die Station zu, ich habe die nächste offene Zeit genommen." if (fp, fr) != (np, nr) else ""
+    if _dt(fr) <= _dt(fp):
         return "Die Rückgabe muss nach der Abholung liegen. Nenn mir bitte beide Zeiten.", []
-    b["pickup"], b["return"] = np, nr
+    b["pickup"], b["return"] = fp, fr
     _refresh(c)
     _finish(c)
-    return f"Geändert: Abholung {_when(b['pickup'])}, Rückgabe {_when(b['return'])}. Neuer Preis {eur(b['price_total'])}.", [_trip_widget(c)]
+    return f"Geändert: Abholung {_when(b['pickup'])}, Rückgabe {_when(b['return'])}.{moved} Neuer Preis {eur(b['price_total'])}.", [_trip_widget(c)]
 
 
 def tool_station(c: dict, query: str = "", station_id: str = "") -> tuple[str, list]:
@@ -514,6 +572,7 @@ def tool_station(c: dict, query: str = "", station_id: str = "") -> tuple[str, l
     if not st:
         return f"Zu „{query}“ finde ich keine SIXT-Station. Versuch es mit einer Stadt, einem Flughafen oder einem Bahnhof.", []
     b["station"] = st
+    b["pickup"], b["return"] = _fit(st, b["pickup"], "pickup"), _fit(st, b["return"], "return")
     _refresh(c)
     _finish(c)
     if not b["offer"]:
@@ -594,6 +653,27 @@ def act(c: dict, action: dict) -> dict:
     t = action.get("type")
     with LOCK:
         before = _snap(c["booking"])
+        saved = _save(c)
+        try:
+            text, widgets = _act(c, t, action)
+        except (httpx.HTTPError, RuntimeError) as err:
+            text, widgets = _restore(c, saved, err), []
+        return _reply(c, before, text, widgets)
+
+
+def _save(c: dict) -> dict:
+    return {k: c["booking"][k] for k in ("station", "pickup", "return", "protection", "offer")}
+
+
+def _restore(c: dict, saved: dict, err: Exception) -> str:
+    """SIXT hat eine Änderung abgelehnt: Buchung zurück auf den Stand davor."""
+    c["booking"].update(saved)
+    _finish(c)
+    return f"Das nimmt SIXT so nicht an ({str(err)[:120]}). Ich habe die Buchung gelassen, wie sie war."
+
+
+def _act(c: dict, t: str, action: dict) -> tuple[str, list]:
+    if True:
         if t == "select_offer":
             text, widgets = tool_select(c, action.get("offer_id", ""))
         elif t == "set_times":
@@ -604,6 +684,10 @@ def act(c: dict, action: dict) -> dict:
             text, widgets = tool_protection(c, action.get("id", "basis"))
         elif t == "show":
             text, widgets = tool_show(c, action.get("what", ""), action.get("city", ""))
+        elif t == "answer" and action.get("key") in ("pickup_late", "return_early"):
+            c.setdefault("acks", {})[action["key"]] = True
+            _finish(c)
+            text, widgets = "Alles klar, dann bleibt es dabei.", []
         elif t == "answer" and action.get("key") == "merge" and c.get("merge"):
             m = c["merge"]
             m["state"] = action.get("value", "no")
@@ -619,7 +703,7 @@ def act(c: dict, action: dict) -> dict:
                 text, widgets = f"In Ordnung, **{m['title']}** bekommt eine eigene Buchung in deiner Liste.", []
         else:
             text, widgets = "Das kann ich hier nicht ausführen.", []
-        return _reply(c, before, text, widgets)
+        return text, widgets
 
 
 def _reply(c: dict, before: dict, text: str, widgets: list, chips: list | None = None) -> dict:
@@ -657,7 +741,11 @@ def chat(c: dict, text: str) -> dict:
         except Exception as err:  # Gateway weg oder Limit: Plan B antwortet
             c["llm_error"] = str(err)[:200]
     if out is None:
-        out = _agent_rules(c, text)
+        saved = _save(c)
+        try:
+            out = _agent_rules(c, text)
+        except (httpx.HTTPError, RuntimeError) as err:
+            out = (_restore(c, saved, err), [])
     with LOCK:
         return _reply(c, before, out[0], out[1], out[2] if len(out) > 2 else None)
 

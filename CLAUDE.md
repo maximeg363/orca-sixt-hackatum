@@ -27,6 +27,7 @@ Start: `uv run --with-requirements requirements.txt uvicorn app:app --reload --p
 - Repo-Mitglieder: AlexPtrvs (Owner), codekob, danjer8, maximeg373-web
 - Google-Kalender-Sync einrichten (OAuth-Client in der Google Cloud Console, `.env`): codekob
 - E-Mail-Sync: Jakob, spätere Phase
+- UI/UX und Buchungs-Chat (`static/*`, `cases.py`, `demo/chat.json`): danjer8. Bitte dort nicht parallel umbauen, sondern kurz absprechen.
 
 ### Struktur: UI ist austauschbar
 
@@ -59,6 +60,30 @@ Strikte Trennung in drei Schichten. Die UI kann komplett neu gestaltet werden (z
 - `POST /auth/logout`
 
 Neue Features: Endpunkt in `app.py`, Funktion in `api.js`, Darstellung in `app.js`/`styles.css`. Vertrag hier aktuell halten.
+
+**Ergänzungen zu den Buchungs-Chats:**
+- `booking` enthält `offer`, `station`, `pickup`, `return`, `days`, `protection_info`, `price_day`, `price_total`, `cost_center`, `check { compliant, reason, notes }`, `missing [{ key, label }]` (offene Grundfragen, solange vorhanden ist der Buchen-Knopf grau), `can_checkout` und `changed` (zuletzt geänderte Felder, für die Hervorhebung rechts).
+- Aktionen in `POST /api/cases/{id}/messages`: `select_offer`, `set_times`, `set_station`, `set_protection`, `show`, `answer`, `checkout`.
+- Widgets im Chat (`type`): `trip`, `offers`, `ev`, `stations`, `protection`, `rules`, `policy`, `status`. Neues Widget: in `cases.py` erzeugen, Renderer im Objekt `W` in `app.js`.
+- Chat-Agent: mit `ANTHROPIC_API_KEY` in `.env` antwortet Claude über die Anthropic API mit Tool Use, sonst mit `LLM_GW_API_KEY` ein Modell über den SIXT-Gateway, sonst ein regelbasierter Agent mit denselben Tools (Plan B für die Bühne, `MOCK_LLM=1` erzwingt ihn). Ob eine Buchung zur Richtlinie passt, entscheidet immer der Code (`trips.check`), nie das Modell.
+
+### Design-Regeln (verbindlich für jede UI-Änderung)
+
+Richtung und Begründung stehen in `.impeccable/surfaces/static-index-html.md`. Kurzfassung:
+
+- **Aufbau:** drei Spalten. Links die Fahrten (ein Case pro Auswärtstermin), in der Mitte der Chat, rechts dauerhaft die konkrete Buchung, an der gerade gearbeitet wird. Der Chef hat eine eigene Ansicht (`?role=markus`).
+- **Leitidee:** Die Buchung ist schon da, bevor jemand fragt. Der Chat verändert sie sichtbar. Kein Suchformular, keine Angebotsliste als Startpunkt.
+- **Welt: SIXT.** Fast schwarze Schale (`--black`), Orange (`--orange`, `#ff5f00`) nur für die eine verbindliche Aktion und für Live-Zustände, weiße Arbeitsflächen auf kühlem Hellgrau. Keine weiteren Akzentfarben. Grün und Rot nur für Status.
+- **Schrift:** Fahrzeugnamen, Preise und Bereichstitel in schmalen fetten Versalien (`--display`, Helvetica Neue Condensed Black), alles andere in `--text`. Keine Webfonts aus dem Netz. Zahlen immer mit `font-variant-numeric: tabular-nums`.
+- **Signatur-Fläche:** die dunkle Fahrzeugbühne mit Lichtkegel (`--stage`) hinter dem freigestellten Auto, wie die Fahrzeugkarten auf sixt.de. Nur für Fahrzeuge verwenden.
+- **Signatur-Interaktion:** Ändert der Chat die Buchung, reagiert die rechte Spalte: Auto wechselt mit Bewegung, Preis zählt um, die geänderte Zeile leuchtet kurz, der Knopf wird frei.
+- **Knopf „Jetzt buchen“:** immer unten rechts sichtbar. Grau mit Grund, solange Grundfragen offen sind (`booking.missing`). Nach dem Klick läuft die Freigabe sichtbar.
+- **Formen:** Schalter und Chips als Pillen (`--pill`), Karten mit `--radius` (12px), feine Linien statt dicker Rahmen, keine farbigen Seitenstreifen, keine verschachtelten Karten.
+- **Chat:** Agent ohne Sprechblase mit Orca-Zeichen, Nutzer als dunkle Blase rechts. Antworten kurz, dazu Widgets und Chips statt Textwände. Chips nur an der letzten Nachricht.
+- **Bewegung:** Rückmeldung sofort beim Drücken (`:active`), federnd (`--spring`), unterbrechbar, nur `transform`, `opacity` und Filter. `prefers-reduced-motion` wird beachtet.
+- **Ehrlichkeit:** Schätz- und Demo-Werte sind im Widget als solche benannt (E-Reichweite, Ladepunkte, Vollschutz-Preis, simulierte Reservierungsnummer).
+- **Technik:** Tokens stehen oben in `styles.css` und werden nur ergänzt. Kein Inline-Style im Markup, kein `fetch` in `app.js`, Icons als Inline-SVG, keine Emojis, keine Pfeilzeichen im Text.
+- **Prüfen:** nach jeder UI-Änderung Screenshot bei 1440x900 und 1280x720 (Beamer) ansehen, dann `impeccable detect static/`.
 
 ## Das Problem (konkretisiert)
 
