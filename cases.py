@@ -54,7 +54,7 @@ _claude = None
 if CLAUDE_KEY and not MOCK_LLM:
     try:
         import anthropic
-        _claude = anthropic.Anthropic(api_key=CLAUDE_KEY, timeout=60.0, max_retries=1)
+        _claude = anthropic.Anthropic(api_key=CLAUDE_KEY, timeout=25.0, max_retries=1)
     except ImportError:  # Paket fehlt: Gateway oder Regel-Agent übernehmen
         _claude = None
 
@@ -346,7 +346,9 @@ def ev_plan(title: str, a, b, from_label: str, to_label: str) -> dict:
 def ensure(events: list[dict]):
     """Legt für jeden Auswärtstermin einen Case an und baut die Vorschläge im Hintergrund."""
     new = []
-    with LOCK:
+    if not LOCK.acquire(timeout=0.3):  # ein laufender Chat-Zug hält die Sperre: Liste trotzdem sofort liefern
+        return
+    try:
         for e in events:
             if not trips.classify(e, COMPANY)["needs_car"]:
                 continue
@@ -370,6 +372,8 @@ def ensure(events: list[dict]):
                 if not first["merge"] or first["merge"]["return"] < c["plan"]["return"]:
                     first["merge"] = {"event_id": c["id"], "title": c["event"]["title"], "return": c["plan"]["return"],
                                       "start": c["event"]["start"], "end": c["event"]["end"], "state": "open"}
+    finally:
+        LOCK.release()
     for c in new:
         if c["status"] == "preparing":
             _pool.submit(_build, c)
@@ -562,6 +566,9 @@ def _finish(c: dict):
     notes = []
     if o and not check["compliant"]:
         notes.append(check["reason"])
+    limit = G.get("max_price_per_day")
+    if o and not notes and limit and b["price_total"] / days > limit + 0.005:
+        notes.append(f"Mit Schutz und Extras über dem Budget von {limit} € pro Tag")
     b["check"] = {"compliant": not notes, "reason": check["reason"] if not notes else notes[0], "notes": notes}
     _step("Firmenregeln geprüft: passt" if not notes else f"Firmenregeln geprüft: {notes[0]}")
     qs = _questions(c)
@@ -770,7 +777,7 @@ def tool_station(c: dict, query: str = "", station_id: str = "") -> tuple[str, l
 def tool_protection(c: dict, pid: str) -> tuple[str, list]:
     b = c["booking"]
     opts = b["options"]["protection"]
-    hit = next((p for p in opts if p["id"] == str(pid) or pid.lower() in p["title"].lower()), None)
+    hit = next((p for p in opts if p["id"] == str(pid) or (pid and pid.lower() in p["title"].lower())), None)
     if not hit:
         return "Dieses Schutzpaket gibt es für das Auto nicht.", [_protection_widget(c)]
     b["protection"] = hit["id"]
@@ -797,7 +804,7 @@ def tool_mileage(c: dict, mid: str) -> tuple[str, list]:
 
 def tool_extra(c: dict, xid: str, on: bool = True) -> tuple[str, list]:
     b = c["booking"]
-    hit = next((x for x in b["options"]["extras"] if x["id"] == xid or xid.lower() in x["title"].lower()), None)
+    hit = next((x for x in b["options"]["extras"] if x["id"] == xid or (xid and xid.lower() in x["title"].lower())), None)
     if not hit:
         return "Dieses Extra gibt es für das Auto nicht.", [_extras_widget(c)]
     cur = set(b.get("extras") or [])
@@ -1206,12 +1213,18 @@ def _reply(c: dict, before: dict, text: str, widgets: list, chips: list | None =
     b = c["booking"]
     after = _snap(b)
     b["changed"] = [k for k in after if after[k] != before[k]]
-    if b["changed"] and c["status"] == "declined":
+    real = [k for k in b["changed"] if k != "note"]
+    if real and c["status"] == "declined":
         c["status"] = "open"
+    elif real and c["status"] in ("pending", "approved"):  # eine freigegebene Buchung darf sich nicht still ändern
+        c["status"], c["approval"] = "open", None
+        text = (text + " " if text else "") + f"Weil sich die Buchung geändert hat, braucht sie eine neue Freigabe von {EMP['approver']}."
     c["seq"] += 1
     qs = c.get("questions") or []
     if by_model:
-        if not chips and b["changed"] and b["can_checkout"] and c["status"] == "open":
+        if not chips and qs:  # das Modell hat keine Vorschläge gesetzt: die Antwortknöpfe zur offenen Grundfrage zeigen
+            chips = qs[0]["chips"]
+        elif not chips and b["changed"] and b["can_checkout"] and c["status"] == "open":
             chips = [{"label": "Jetzt buchen", "action": {"type": "checkout"}}]
     elif qs and not chips:
         asked = c.get("asked")
@@ -1251,8 +1264,10 @@ def _chat(c: dict, text: str) -> dict:
         except Exception as err:  # Modell nicht erreichbar oder Limit: Plan B antwortet
             c["llm_error"] = f"{type(err).__name__}: {str(err)[:200]}"
             c["llm_error_now"] = True
-            if use_claude and getattr(err, "status_code", 0) in (400, 401, 403, 429):
-                _pause["claude_until"] = time.time() + 600  # Limit oder Key: nicht bei jeder Nachricht erneut versuchen
+            code = getattr(err, "status_code", 0)
+            limit = "usage limits" in str(err)
+            if use_claude and (code in (401, 403, 429) or limit):
+                _pause["claude_until"] = time.time() + (600 if code in (401, 403) or limit else 30)  # Key oder Limit: nicht bei jeder Nachricht erneut versuchen
                 if LLM_KEY and not MOCK_LLM:
                     out = _safe(lambda: _agent_llm(c, text))
     if out is None:
@@ -1516,10 +1531,15 @@ def _agent_claude(c: dict, text: str) -> tuple:
         args = dict(model=CLAUDE_MODEL, max_tokens=8000, system=_system(c), tools=tools, messages=msgs,
                     output_config={"effort": CLAUDE_EFFORT})
         _step("Orca überlegt" if not results_seen else "Orca formuliert die Antwort")
-        if CLAUDE_MODEL.startswith("claude-haiku"):
-            r = _claude.messages.create(**args)  # Haiku hat kein serverseitiges Ersatzmodell
-        else:  # bei einer Ablehnung übernimmt ein Ersatzmodell
-            r = _claude.beta.messages.create(**args, betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+        try:
+            if CLAUDE_MODEL.startswith("claude-haiku"):
+                r = _claude.messages.create(**args)  # Haiku hat kein serverseitiges Ersatzmodell
+            else:  # bei einer Ablehnung übernimmt ein Ersatzmodell
+                r = _claude.beta.messages.create(**args, betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+        except Exception:
+            if results_seen:  # Tools haben die Buchung schon geändert: nicht noch einmal über den Regel-Agenten anwenden
+                return last or "Ich habe die Buchung angepasst. Schau rechts, ob alles passt.", widgets
+            raise
         if r.stop_reason == "refusal":
             return "Dabei kann ich dir nicht helfen. Bei deiner Mietwagenbuchung aber gern.", widgets
         if r.stop_reason != "tool_use":
@@ -1543,7 +1563,7 @@ def _agent_claude(c: dict, text: str) -> tuple:
                     if blk.name not in ("quick_replies", "note_for_approver", "find_cars"):
                         last = res or last
                     results.append({"type": "tool_result", "tool_use_id": blk.id, "content": res or "ok"})
-                except (httpx.HTTPError, RuntimeError, KeyError, ValueError) as err:
+                except Exception as err:  # auch falsche Argumenttypen vom Modell
                     results.append({"type": "tool_result", "tool_use_id": blk.id, "is_error": True, "content": _restore(c, saved, err)})
         msgs.append({"role": "user", "content": results})
         results_seen = True
@@ -1693,10 +1713,12 @@ def flight_cancelled() -> dict | None:
     ab dem Firmenstandort, holt echte Angebote und meldet sich ungefragt im Chat."""
     with LOCK:
         c = next((x for x in CASES.values() if x.get("flight") and x.get("flight_event") and x.get("booking")
-                  and x["status"] in ("open", "pending", "approved", "declined") and not x.get("replan")), None)
+                  and x["status"] in ("open", "pending", "approved", "declined") and (x.get("replan") or {}).get("state") != "open"), None)
     if not c:
         return None
     home = find_station(COMPANY["home_branch_query"])
+    if not home:
+        return None
     dest = c.get("dest")
     km = _km((home["lat"], home["lon"]), PLACES[dest]) if dest and home.get("lat") else None
     drive = int(km / 85 * 60) + 10 if km else 120
@@ -1752,7 +1774,7 @@ def summary(c: dict) -> dict:
 
 
 def detail(c: dict) -> dict:
-    b = c["booking"]
+    b = c["booking"] if c["status"] != "preparing" else None  # während _build ist die Buchung noch unvollständig
     if b:
         b = {k: v for k, v in b.items() if k != "station"}
         b["station"] = {k: v for k, v in c["booking"]["station"].items() if not k.startswith("_")}
@@ -1764,7 +1786,7 @@ def detail(c: dict) -> dict:
 def recheck(what: str):
     """Nach geänderten Firmenregeln: Angebote neu prüfen und offene Fahrten im Chat informieren."""
     with LOCK:
-        for _, lst in _offers.values():
+        for _, lst in list(_offers.values()):
             for o in lst:
                 o.update(trips.check(o, G))
         for c in CASES.values():

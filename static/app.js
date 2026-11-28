@@ -651,7 +651,9 @@ async function select(id) {
   $('chat-empty').hidden = true;
   ['chat-head', 'thread-scroll', 'composer'].forEach((x) => { $(x).hidden = false; });
   renderRail();
-  applyDetail(await loadCase(id), true);
+  const d = await loadCase(id).catch(() => null);
+  if (!d || state.selected !== id) return; // inzwischen wurde eine andere Fahrt gewählt, oder das Laden schlug fehl
+  applyDetail(d, true);
 }
 
 function pending(label) {
@@ -1171,7 +1173,10 @@ $('roles').addEventListener('click', (ev) => {
   if (b) setRole(b.dataset.role);
 });
 
+let ticking = false;
 async function tick() {
+  if (ticking) return; // langsame Antworten dürfen sich nicht stapeln
+  ticking = true;
   try {
     if (state.role === 'markus') {
       if (state.bossView === 'approvals') renderApprovals(await loadApprovals());
@@ -1182,8 +1187,12 @@ async function tick() {
     state.cases = data.cases;
     renderRail();
     const cur = state.cases.find((c) => c.id === state.selected);
-    if (cur && state.detail && !state.busy && (cur.seq !== state.detail.seq || cur.status !== state.detail.status)) {
-      applyDetail(await loadCase(cur.id), state.detail.status === 'preparing' || state.detail.status === 'error');
+    if (cur && !state.detail && !state.busy) {
+      select(cur.id); // erstes Laden war fehlgeschlagen: nachholen
+    } else if (cur && state.detail && !state.busy && (cur.seq !== state.detail.seq || cur.status !== state.detail.status)) {
+      const fresh = await loadCase(cur.id);
+      if (state.busy || state.selected !== fresh.id) return; // inzwischen läuft eine Nachricht oder die Fahrt wurde gewechselt
+      applyDetail(fresh, state.detail.status === 'preparing' || state.detail.status === 'error');
     }
     if (!state.selected && !state.busy) {
       const first = state.cases.find((c) => c.status === 'open' && !c.open_questions) || state.cases.find((c) => c.status !== 'linked');
@@ -1193,6 +1202,8 @@ async function tick() {
     }
   } catch (err) {
     console.error(err);
+  } finally {
+    ticking = false;
   }
 }
 
@@ -1232,7 +1243,7 @@ import { demoFlightCancelled } from './api.js';
 document.addEventListener('keydown', (ev) => {
   if (ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === 'f') {
     ev.preventDefault();
-    demoFlightCancelled().then(tick).catch(() => {});
+    demoFlightCancelled().then(tick).catch((err) => console.warn(`Flugausfall nicht ausgelöst: ${err.message}`));
   }
 });
 // #case-id in der Adresse öffnet die Fahrt, auch ohne Neuladen

@@ -302,23 +302,31 @@ def post_message(case_id: str, body: dict = Body(...)):
     if not c["booking"]:
         raise HTTPException(409, "Der Vorschlag wird noch vorbereitet")
     action = body.get("action")
+    if action is not None and not isinstance(action, dict):
+        raise HTTPException(400, "Ungültige Aktion")
+    label = body.get("label") if isinstance(body.get("label"), str) else ""
     try:
         if action and action.get("type") == "checkout":
             cases.checkout(c)
         elif action and action.get("type") == "say":  # Antwortvorschlag des Agenten: wie eine getippte Nachricht
-            cases.chat(c, str(action.get("text") or body.get("label") or "")[:1000])
+            said = str(action.get("text") or label or "").strip()[:1000]
+            if not said:
+                raise HTTPException(400, "Leere Nachricht")
+            cases.chat(c, said)
         elif action:
-            if body.get("label"):
-                c["messages"].append(cases._msg("user", body["label"]))
+            if label:
+                c["messages"].append(cases._msg("user", label[:200]))
             cases.act(c, action)
-        elif (body.get("text") or "").strip():
-            cases.chat(c, body["text"].strip()[:1000])
+        elif str(body.get("text") or "").strip():
+            cases.chat(c, str(body["text"]).strip()[:1000])
         else:
             raise HTTPException(400, "Leere Nachricht")
     except ValueError as err:
         raise HTTPException(400, str(err))
     except (httpx.HTTPError, RuntimeError) as err:
         raise HTTPException(502, f"SIXT nicht erreichbar: {err}")
+    except (TypeError, AttributeError, KeyError) as err:
+        raise HTTPException(400, f"Ungültige Eingabe: {err}")
     return cases.detail(c)
 
 
@@ -446,7 +454,10 @@ def image(u: str):
     if parts.scheme != "https" or parts.hostname != "www.sixt.com" or not parts.path.startswith("/fileadmin"):
         raise HTTPException(400, "Nur Fahrzeugbilder von sixt.com")
     if u not in IMAGE_CACHE:
-        r = httpx.get(u, timeout=15, follow_redirects=False)
+        try:
+            r = httpx.get(u, timeout=6, follow_redirects=False)
+        except httpx.HTTPError:
+            raise HTTPException(502, "Bild nicht verfügbar")
         if r.status_code != 200 or not r.headers.get("content-type", "").startswith("image/"):
             raise HTTPException(502, "Bild nicht verfügbar")
         IMAGE_CACHE[u] = (r.content, r.headers["content-type"])

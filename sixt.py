@@ -13,7 +13,7 @@ def call(tool: str, args: dict) -> dict:
         MCP_URL,
         headers={"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18"},
         json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": {"language": "de", **args}}},
-        timeout=30,
+        timeout=12,  # kurz halten: ein hängender Aufruf darf die Demo nicht einfrieren
     )
     r.raise_for_status()
     body = r.json()

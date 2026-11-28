@@ -5,7 +5,8 @@ export const connectUrl = '/auth/google';
 export const logoutUrl = '/auth/logout';
 
 async function json(url, options) {
-  const r = await fetch(url, options);
+  // Timeout, damit eine hängende Anfrage die Oberfläche nicht dauerhaft blockiert
+  const r = await fetch(url, { ...options, signal: AbortSignal.timeout(60000) });
   const body = await r.json().catch(() => ({}));
   if (!r.ok) {
     const err = new Error(body.detail || `Anfrage fehlgeschlagen (${r.status})`);
