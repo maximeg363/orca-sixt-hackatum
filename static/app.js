@@ -530,7 +530,7 @@ function mapSvg(m, o = {}) {
   const at = (p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`;
   const dLane = lane.length < 3 ? `M${lane.map(at).join('L')}`
     : `M${at(lane[0])}${lane.slice(1, -1).map((p, i) => `Q${at(p)} ${at([(p[0] + lane[i + 2][0]) / 2, (p[1] + lane[i + 2][1]) / 2])}`).join('')}L${at(lane[lane.length - 1])}`;
-  const car = `<g class="map-car" data-lane="${dLane}"><g class="map-car-body"><rect x="-10" y="-5.500" width="20" height="11" rx="4.200"/><path d="M2-3.800h3.200q1.500 3.800 0 7.600H2Z"/><path d="M-6.300-3.500h2.200v7h-2.200q-.8-3.500 0-7Z"/></g></g>`;
+  const car = `<g class="map-car" data-lane="${dLane}"><g class="map-car-body"><rect x="-11.500" y="-6" width="23" height="12" rx="4.600"/><path d="M2-4.200h3.800q1.700 4.200 0 8.400H2Z"/><path d="M-7.400-3.900h2.500v7.800h-2.500q-.9-3.900 0-7.800Z"/></g></g>`;
 
   // Marker: Start (Haus), Termine (Nadel), Ladestopps (Blitz). Dieselben Zeichen wie in der Zeitleiste darunter.
   const marks = [
