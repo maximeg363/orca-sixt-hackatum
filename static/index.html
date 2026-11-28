@@ -25,10 +25,6 @@
       <span class="role-job">Freigaben</span>
       <span class="role-count" id="approval-count" hidden></span>
     </button>
-    <button type="button" role="tab" data-role="sixt" aria-selected="false">
-      <span class="role-name">SIXT</span>
-      <span class="role-job">Nachfrage</span>
-    </button>
   </div>
 
   <button type="button" class="settings-btn" id="settings-btn" aria-label="Einstellungen und Konnektoren" title="Einstellungen" aria-pressed="false" hidden>
@@ -137,28 +133,6 @@
   </div>
 </main>
 
-<main class="demand" id="demand" hidden>
-  <header class="demand-head">
-    <h1 id="demand-claim">Nachfrage wird geladen</h1>
-    <p class="demand-lede" id="demand-lede"></p>
-  </header>
-  <div class="demand-body">
-    <section class="demand-board" aria-labelledby="demand-title">
-      <div class="demand-top">
-        <h2 id="demand-title">Abholungen je Station</h2>
-        <div class="d-keys" id="demand-keys"></div>
-      </div>
-      <div class="d-keys d-origin" id="demand-origin"></div>
-      <div class="demand-scroll">
-        <div class="demand-grid" id="demand-grid" role="group" aria-label="Fahrten je Station und Abholtag"></div>
-      </div>
-      <div class="d-hots" id="demand-hot" role="group" aria-label="Mögliche Engpässe"></div>
-    </section>
-    <aside class="demand-side" aria-label="Fahrten hinter einem Tag">
-      <section class="demand-panel" id="demand-detail" aria-live="polite"></section>
-    </aside>
-  </div>
-</main>
 
 <script type="module" src="/static/app.js"></script>
 </body>

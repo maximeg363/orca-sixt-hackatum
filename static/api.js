@@ -179,7 +179,7 @@ export const isActive = (c) => c.status === 'open' || c.status === 'declined';
 export const authError = () => new URLSearchParams(location.search).get('error');
 export const initialRole = () => {
   const role = new URLSearchParams(location.search).get('role');
-  return role === 'markus' || role === 'sixt' ? role : 'lena';
+  return role === 'markus' ? role : 'lena';
 };
 
 // ---------- Nachfrage-Vorschau (Sicht von SIXT, ?role=sixt) ----------
@@ -188,7 +188,6 @@ export const initialRole = () => {
 //   trips: [{ id, company, station, station_type, pickup, return, days, car_class, car, state, value, lead_days, simulated }] }
 // state: 'detected' (erkannt, noch nicht gebucht) | 'pending' (gebucht, Freigabe offen) | 'reserved'.
 // Echt sind nur die Fahrten von company (live aus den Cases), alle anderen tragen simulated: true. Keine Namen von Personen.
-export const loadDemand = () => json('/api/demand');
 
 // Live-Reload in der Entwicklung: { v } ist der neueste Änderungszeitpunkt in static/ (null, wenn abgeschaltet).
 export const devVersion = () => json('/api/dev/version').catch(() => null);

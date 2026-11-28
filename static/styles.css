@@ -25,8 +25,8 @@
   --out: cubic-bezier(.16, 1, .3, 1);
   /* Bewegung, Ergänzungen: Abgang (kürzer und beschleunigend, Gegenstück zu --out) und der Schein einer neuen Meldung in der Schiene */
   --exit: cubic-bezier(.4, 0, 1, 1); --alert-glow: rgb(255 95 0 / .2);
-  /* Nachfrage-Vorschau: mittlere Stufe der Marken (gebucht, Freigabe offen) und Tönung der Wochenendspalten */
-  --mark-mid: #8a8b92; --weekend: #f6f6f8;
+  /* Mittlere Stufe der Marken (Durchmieten: zwei getrennte Mieten) */
+  --mark-mid: #8a8b92;
   /* Kartenbühne im Chat: Grund im Ton der Fahrzeugbühne, Raster ohne Kacheln, Pillen und ihre Haarlinie */
   --map-ground: #1b1c1f; --map-grid: rgb(255 255 255 / .045); --map-pill: rgb(21 22 24 / .9); --map-hair: rgb(255 255 255 / .16);
   font-family: var(--text);
@@ -1626,144 +1626,6 @@ button { font: inherit; color: inherit; }
   .approval-decline input { grid-column: 1 / -1; }
 }
 
-/* ---------- Nachfrage-Vorschau (Sicht von SIXT) ---------- */
-/* In fünf Sekunden lesbar: oben die Kernaussage, darunter je Station eine Spur über die nächsten Tage, rechts die Fahrten hinter einem Tag.
-   Eine Marke je Fahrt am Abholtag. Umriss: erkannt, grau: gebucht mit offener Freigabe, schwarz: reserviert.
-   Orange umrandet ist nur, was echt und live aus Orca kommt. Alles andere ist simuliert und steht so in Legende und Liste. */
-.demand { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 20px; padding: 28px 24px 24px; --mk-h: 11px; --mk-gap: 3px; --d-row: 76px; }
-.demand-head, .demand-body { flex: none; width: 100%; max-width: 1560px; margin-inline: auto; }
-.demand-head h1 { font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase; font-size: clamp(40px, 3.7vw, 56px); line-height: .96; letter-spacing: .008em; font-variant-numeric: tabular-nums; }
-.demand-head h1 span { display: inline-block; }
-.demand-lede { margin-top: 10px; color: var(--ink-2); font-size: 17px; line-height: 1.45; text-wrap: pretty; }
-.demand-lede b { color: var(--ink); }
-.demand-body { flex: 1 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) 344px; gap: 20px; }
-.demand-board, .demand-panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-1); }
-.demand-board { display: flex; flex-direction: column; min-width: 0; padding: 16px 16px 10px; }
-.demand-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; }
-.demand-top h2 { font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase; font-size: 20px; letter-spacing: .04em; line-height: 1; }
-/* Legende: oben die drei Stufen mit ihrer Anzahl, darunter die Herkunft (echt oder simuliert) */
-.d-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; color: var(--ink-2); font-size: 13px; line-height: 1.4; }
-.d-key { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-.d-key b { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
-.d-key .mk { --mk-h: 11px; }
-.d-origin { gap: 6px 28px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 15px; }
-.d-origin .mk.is-live { margin-inline: 4px; }
-
-/* Marke: eine Fahrt. Die Füllung trägt den Zustand, der orange Rand das Live-Signal. */
-.mk { flex: none; position: relative; display: block; width: 22px; height: var(--mk-h); border-radius: 3px; background: var(--black); }
-.mk.is-detected { background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--ink); }
-.mk.is-pending { background: var(--mark-mid); }
-.mk.is-live { outline: 2px solid var(--orange); outline-offset: 2px; }
-/* Eben neu erkannt oder geändert: die Marke leuchtet kurz voll orange, ein Ring läuft dreimal nach außen */
-.mk.is-fresh { animation: d-fresh 2.6s ease-out; }
-.mk.is-fresh::after { content: ""; position: absolute; inset: -5px; border: 2px solid var(--orange); border-radius: 8px; opacity: 0; pointer-events: none; animation: d-ping 1.3s var(--out) 3; }
-
-/* Spuren: Kopfzeile mit den Tagen, je Station eine Zeile, rechts die Summe. Wochenenden sind als Spalte getönt. */
-.demand-scroll { flex: 1; min-height: 0; display: grid; margin-top: 12px; overflow-x: auto; }
-.demand-grid { --days: 28; display: grid; grid-template-columns: 188px repeat(var(--days), minmax(0, 1fr)) 72px; grid-template-rows: min-content; grid-auto-rows: minmax(var(--d-row), auto); min-width: 780px; }
-.d-row { display: contents; }
-.d-corner, .d-sumhead { align-self: end; padding-bottom: 10px; color: var(--ink-3); font-size: 13px; line-height: 1.3; font-variant-numeric: tabular-nums; }
-.d-sumhead { text-align: right; }
-.d-day { display: grid; justify-items: center; align-content: end; gap: 3px; padding: 6px 0 8px; border-radius: var(--radius-sm) var(--radius-sm) 0 0; color: var(--ink-3); font-size: 13px; line-height: 1; }
-.d-day b { display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 2px; border-radius: var(--pill); color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
-.d-day.is-today b { background: var(--black); color: var(--on-black); }
-.d-day.is-weekend, .d-cell.is-weekend { background: var(--weekend); }
-.d-station { display: flex; align-items: center; gap: 10px; min-width: 0; padding-right: 12px; border-top: 1px solid var(--line); font-size: 15px; font-weight: 700; line-height: 1.25; }
-.d-station svg { color: var(--ink-3); }
-.d-station span { min-width: 0; text-wrap: balance; }
-.d-cell { position: relative; display: flex; flex-direction: column-reverse; align-items: center; gap: var(--mk-gap); min-width: 0; padding: 8px 0 9px; border: 0; border-top: 1px solid var(--line); background: transparent; }
-button.d-cell { cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-button.d-cell::before { content: ""; position: absolute; inset: 2px -3px 1px; border-radius: 8px; background: var(--line); opacity: 0; transition: opacity .15s ease-out; }
-button.d-cell:hover::before { opacity: .75; }
-button.d-cell[aria-pressed="true"]::before { opacity: 1; background: var(--ground); box-shadow: inset 0 0 0 2px var(--ink); }
-button.d-cell:focus-visible { outline-offset: 1px; border-radius: 8px; z-index: 2; }
-.d-cell .mk { z-index: 1; width: min(22px, 100% - 6px); transition: transform .12s ease-out; }
-.d-cell .mk.is-live { margin-block: 3px; }
-button.d-cell:active .mk { transform: scale(.9); }
-.d-cell .mk:nth-child(2) { --j: 1; }
-.d-cell .mk:nth-child(3) { --j: 2; }
-.d-cell .mk:nth-child(4) { --j: 3; }
-.d-cell .mk:nth-child(n + 5) { --j: 4; }
-.d-sum { display: grid; align-content: center; justify-items: end; gap: 3px; border-top: 1px solid var(--line); }
-.d-sum b { font-family: var(--display); font-weight: 900; font-stretch: condensed; font-size: 24px; line-height: 1; letter-spacing: .012em; font-variant-numeric: tabular-nums; }
-.d-sum small { color: var(--ink-3); font-size: 13px; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; }
-/* Ansicht geöffnet: die Stapel wachsen einmal von links nach rechts (--i: Spalte, --j: Platz im Stapel). Bis die Daten da sind, bleiben sie unsichtbar. */
-.demand.is-wait .d-cell .mk { opacity: 0; }
-.demand-grid.is-intro .d-cell .mk { animation: d-rise .46s var(--out) backwards; animation-delay: calc(var(--i, 0) * 12ms + var(--j, 0) * 28ms); }
-.demand-grid.is-intro .d-cell .mk.is-fresh { animation: d-rise .46s var(--out) backwards, d-fresh 2.6s ease-out; animation-delay: calc(var(--i, 0) * 12ms + var(--j, 0) * 28ms), 0s; }
-
-/* Rechts: die Fahrten hinter einem Tag, ohne Auswahl die echten Fahrten. Die Spalte ist so hoch wie die Spuren und scrollt in sich. */
-.demand-side { contain: size; display: grid; grid-template-rows: minmax(0, 1fr); min-width: 0; }
-.demand-panel { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-.d-head { flex: none; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 16px 12px; }
-.d-head .row-sub { display: block; margin-top: 1px; font-variant-numeric: tabular-nums; }
-.d-close { flex: none; width: 32px; height: 32px; margin: -3px -6px 0 0; border: 0; border-radius: 50%; background: var(--ground); color: var(--ink-2); display: grid; place-items: center; cursor: pointer; transition: background-color .15s ease-out, color .15s ease-out, transform .12s ease-out; }
-.d-close:hover { background: var(--black); color: var(--on-black); }
-.d-close:active { transform: scale(.9); }
-.d-list { list-style: none; margin: 0; padding: 0; }
-#demand-detail .d-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.d-trip { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline; width: 100%; padding: 10px 16px 11px; border: 0; border-top: 1px solid var(--line); background: transparent; text-align: left; }
-.d-trip .mk { --mk-h: 11px; align-self: center; }
-.d-trip-title { grid-column: 2; font-size: 15px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
-.d-trip-value { grid-column: 3; justify-self: end; font-size: 15px; font-weight: 700; line-height: 1.3; white-space: nowrap; }
-.d-trip-sub { grid-column: 2; color: var(--ink-2); font-size: 13px; line-height: 1.4; }
-.d-trip-sub b { color: var(--ink); }
-.d-trip-when { grid-column: 2 / -1; color: var(--ink-3); font-size: 13px; line-height: 1.4; }
-.d-tag { grid-column: 3; justify-self: end; display: inline-flex; align-items: center; gap: 6px; padding: 0 9px; border-radius: var(--pill); background: var(--ground); color: var(--ink-2); font-size: 13px; font-weight: 700; line-height: 1.5; white-space: nowrap; }
-.d-tag.is-live { background: var(--orange-soft); color: var(--orange-ink); }
-.d-tag.is-live i { width: 8px; height: 8px; border-radius: 50%; background: var(--orange); }
-.d-trip.is-fresh { animation: flash 2.6s ease-out; }
-button.d-trip { cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background-color .12s ease-out; }
-button.d-trip:hover { background: var(--ground); }
-button.d-trip:active { background: var(--line); }
-button.d-trip:focus-visible { outline-offset: -3px; border-radius: var(--radius-sm); }
-/* Mögliche Engpässe: Fußzeile der Spuren. Eine Ableitung aus den Marken darüber, die Pillen springen zum Tag. */
-.d-hots { display: grid; gap: 8px; margin-top: 4px; padding: 10px 0 4px; border-top: 1px solid var(--line); }
-.d-hots:empty { display: none; }
-.d-hots-label { color: var(--ink-3); font-size: 13px; line-height: 1.4; }
-.d-hots-label b { color: var(--ink); }
-.d-hots-row { display: flex; flex-wrap: wrap; gap: 8px; }
-.d-hot { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 5px 0 13px; border: 1px solid var(--line-strong); border-radius: var(--pill); background: var(--surface); color: var(--ink-2); font-size: 13px; line-height: 1.2; white-space: nowrap; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background-color .15s ease-out, color .15s ease-out, border-color .15s ease-out, transform .1s ease-out; }
-.d-hot b { color: var(--ink); font-weight: 700; transition: color .15s ease-out; }
-.d-hot-n { display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: var(--pill); background: var(--black); color: var(--on-black); font-weight: 700; transition: background-color .15s ease-out, color .15s ease-out; }
-.d-hot:hover, .d-hot[aria-pressed="true"] { background: var(--black); border-color: var(--black); color: var(--on-black-2); }
-.d-hot:is(:hover, [aria-pressed="true"]) b { color: var(--on-black); }
-.d-hot:is(:hover, [aria-pressed="true"]) .d-hot-n { background: var(--on-black); color: var(--ink); }
-.d-hot:active { transform: scale(.96); }
-.d-empty { padding: 0 16px 16px; color: var(--ink-2); font-size: 15px; line-height: 1.45; text-wrap: pretty; }
-@keyframes d-rise { from { opacity: 0; transform: translateY(8px) scaleY(.4); } }
-@keyframes d-ping { 0% { opacity: 1; transform: scale(1); } 55% { opacity: .55; } 100% { opacity: 0; transform: scale(2, 3); } }
-@keyframes d-fresh { 0%, 45% { background-color: var(--orange); box-shadow: inset 0 0 0 1.5px var(--orange); } }
-@media (prefers-reduced-motion: reduce) {
-  /* Ohne Bewegung bleibt die Auskunft: der Ring um die geänderte Marke steht kurz still */
-  .mk.is-fresh::after { animation: tint 2.6s step-end both !important; animation-duration: 2.6s !important; }
-}
-/* Beamer (1280x720): alles ohne Scrollen, flachere Spuren und Marken */
-@media (max-height: 800px) {
-  .demand { gap: 16px; padding: 20px 24px 16px; --mk-h: 9px; --mk-gap: 2px; --d-row: 52px; }
-  .demand-lede { margin-top: 8px; }
-  .d-origin { margin-top: 10px; padding-top: 10px; font-size: 13px; }
-  .d-trip { padding-block: 8px 9px; }
-  .d-hots { gap: 6px; padding-top: 8px; }
-}
-@media (max-width: 1340px) {
-  .d-origin { font-size: 13px; }
-}
-@media (max-width: 1240px) {
-  .demand-body { grid-template-columns: minmax(0, 1fr) 320px; }
-  .demand-grid { grid-template-columns: 150px repeat(var(--days), minmax(0, 1fr)) 64px; }
-}
-@media (max-width: 960px) {
-  .demand { padding: 20px 16px 32px; }
-  .demand-body { grid-template-columns: minmax(0, 1fr); }
-  .demand-side { contain: none; }
-  #demand-detail .d-list { max-height: 380px; }
-  .d-station, .d-corner { position: sticky; left: 0; z-index: 2; background: var(--surface); }
-}
-@media (max-width: 600px) {
-  .roles button { padding: 0 10px; }
-}
-
 /* ---------- Quellen-Engine: neue Infos aus Gmail, Kalender, Slack ---------- */
 /* Punkt in der Schiene: neutral für schon übernommene Infos (Orange bleibt für das, was eine Entscheidung braucht) */
 .tag-info { color: var(--on-black); }
@@ -1782,11 +1644,11 @@ button.d-trip:focus-visible { outline-offset: -3px; border-radius: var(--radius-
    Eine Seitenüberschrift, ein Einleitungssatz, eine Fußnote: gleich groß auf jeder Seite (Fahrten, Freigaben, SIXT, Einstellungen).
    Kleine Zusatzbeschriftungen, die nichts entscheiden, sind ausgeblendet. Weniger ist mehr. */
 :root { --title: 40px; --lede: 16px; }
-:is(.approvals-head h1, .settings h1, .demand-head h1, .stack-head h2, .chat-empty h2) {
+:is(.approvals-head h1, .settings h1, .stack-head h2, .chat-empty h2) {
   font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase;
   font-size: var(--title); line-height: .96; letter-spacing: .008em; text-wrap: balance;
 }
-:is(.approvals-head .lede, .settings .lede, .demand-lede, .stack-sub, .chat-empty p) {
+:is(.approvals-head .lede, .settings .lede, .stack-sub, .chat-empty p) {
   margin-top: 8px; color: var(--ink-2); font-size: var(--lede); font-weight: 400; line-height: 1.45; letter-spacing: 0; max-width: 60ch;
 }
 .w-note { font-size: 12px; padding: 8px 16px 10px; }
