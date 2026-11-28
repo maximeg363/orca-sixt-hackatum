@@ -299,6 +299,15 @@ def _trip_widget(c: dict) -> dict:
     if m and m["state"] == "yes":
         stops.append({"kind": "meeting", "time": _when(m["start"]), "label": m["title"], "sub": ""})
     stops.append({"kind": "return", "time": _when(b["return"]), "label": "Return", "sub": b["station"]["title"]})
+    sch = _schedule(c)
+    if sch:  # die Zeitleiste zeigt, was wirklich passiert: kommt sie zu spät an oder zu spät zurück, steht die echte Uhrzeit da und der Plan darunter
+        meet, ret = stops[1], stops[-1]
+        if sch["late"]:
+            meet["time"] = _when(_iso(sch["arrive"]))
+            meet["sub"] = f"Starts at {_dt(e['start']):%H:%M}, you'd be about {_dur(sch['late'])} late"
+        if sch["back"] > _dt(b["return"]) + timedelta(minutes=5):
+            ret["time"] = _when(_iso(sch["back"]))
+            ret["sub"] = f"Booked until {_dt(b['return']):%H:%M}, {b['station']['title']}"
     km = c.get("oneway_km")
     out = {"type": "trip", "stops": stops, "distance_km": round(km / 5) * 5 if km else None}
     rt = c.get("route")
@@ -324,6 +333,19 @@ def _trip_widget(c: dict) -> dict:
                       "places": _map_places([rt["line"], *[g["line"] for g in legs]], [(p["lat"], p["lon"]) for p in points])}
         _add_charging(c, out, rt, legs, points)
     return out
+
+
+def _schedule(c: dict) -> dict | None:
+    """Der echte Ablauf einer einfachen Fahrt (ein Termin, hin und zurück), aus derselben Fahrzeit wie Abholfrage und Rückgabefrage (_drive,
+    beim E-Auto mit Ladepausen): Ankunft, Abfahrt am Ziel, Rückkehr zur Station, Verspätung in Minuten. None, wenn das nicht so einfach ist."""
+    b, e = c["booking"], c["event"]
+    if e.get("all_day") or (c.get("merge") or {}).get("state") == "yes" or _trip_more(c) or not c.get("oneway_km") or b.get("return_station"):
+        return None
+    start, end = _dt(e["start"]), _dt(e["end"])
+    arrive = _dt(b["pickup"]) + timedelta(minutes=_drive(c))
+    leave = max(end, arrive)  # zu spät angekommen: los geht es frühestens bei der Ankunft
+    late = max(0, int((arrive - start).total_seconds() // 60)) if arrive > start + timedelta(minutes=5) else 0
+    return {"arrive": arrive, "leave": leave, "back": leave + timedelta(minutes=_drive(c)), "late": late}
 
 
 def _add_charging(c: dict, out: dict, rt: dict, legs: list, points: list):
@@ -379,7 +401,8 @@ def _add_charging(c: dict, out: dict, rt: dict, legs: list, points: list):
     for i, s in enumerate(before):
         line.insert(1 + i, item(s, _when(_iso(t0 + timedelta(minutes=s["km"] * per_km + waited)))))
         waited += s["minutes"]
-    t1, waited = (_dt(e["end"]) if e.get("end") and not e.get("all_day") and not legs else None), 0
+    sch = _schedule(c)
+    t1, waited = ((sch["leave"] if sch else _dt(e["end"])) if e.get("end") and not e.get("all_day") and not legs else None), 0
     if after and not legs:
         n, mins = len(after), sum(s["minutes"] for s in after)
         line.append({"kind": "charge", "time": _when(_iso(t1 + timedelta(minutes=(after[0]["km"] - km) * per_km))) if t1 else "On the way back",

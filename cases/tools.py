@@ -125,20 +125,31 @@ def _ev_switch(c: dict) -> tuple[str, list]:
 
 
 def _early_for_charging(c: dict) -> str:
-    """Ladepausen auf dem Hinweg verlängern die Fahrt: die Abholung rückt so weit vor, dass sie pünktlich ankommt.
-    Nur am selben Tag und zu Öffnungszeiten, sonst bleibt es bei der Frage nach der Abholzeit (_questions)."""
+    """Ladepausen verlängern Hin- und Rückweg: die Abholung rückt so weit vor, dass sie pünktlich ankommt, und die Rückgabe so weit
+    nach hinten, dass sie mit den Ladepausen auf dem Rückweg noch passt. Abholung nur am selben Tag und zu Öffnungszeiten,
+    sonst bleibt es bei der Frage nach der Abholzeit (_questions). Liefert den Satz für den Chat oder ""."""
     b, e = c["booking"], c["event"]
     if e.get("all_day") or c.get("flight_event") or c.get("depart_fixed") or not _charge_out(c):
         return ""
+    said, moved = [], False
     go = _dt(e["start"]) - timedelta(minutes=_drive(c) + 15)
     go -= timedelta(minutes=go.minute % 15)
     new = _fit(b["station"], _iso(go), "pickup")
-    if new >= b["pickup"] or new[:10] != b["pickup"][:10] or _dt(new) > go + timedelta(minutes=5):
-        return ""  # Station öffnet zu spät oder es wäre der Vortag: das entscheidet sie selbst
-    b["pickup"] = new
+    if new < b["pickup"] and new[:10] == b["pickup"][:10] and _dt(new) <= go + timedelta(minutes=5):
+        b["pickup"], moved = new, True
+        said.append(f"the pickup to {_dt(new):%H:%M}")
+    if not c.get("back_fixed"):
+        back = _dt(e["end"]) + timedelta(minutes=_drive(c) + 15)
+        back += timedelta(minutes=-back.minute % 15)
+        new = _fit(_rst(b), _iso(back), "return")
+        if new > b["return"] and _dt(new) >= back - timedelta(minutes=5):  # schließt die Station vorher, fragt _questions nach der Rückgabe
+            b["return"], moved = new, True
+            said.append(f"the return to {_when(new)}")
+    if not moved:
+        return ""
     _refresh(c)
     _finish(c)
-    return f" I moved the pickup to {_dt(new):%H:%M} so you still arrive on time with the charging stops."
+    return f" With the charging stops I moved {' and '.join(said)}."
 
 
 def _charge_text(ch: dict) -> str:

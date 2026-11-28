@@ -89,6 +89,7 @@ def _build(c: dict):
             if c.get("wish"):  # ausdrücklicher Autowunsch aus dem Ad-hoc-Gespräch ("einen Porsche"): der erste Vorschlag zeigt ihn schon
                 _safe(lambda: _apply_wish(c))
             _safe(lambda: _fit_mileage(c))  # Strecke über den Inklusiv-Kilometern: gleich das Paket ohne Nachzahlung
+            _safe(lambda: _early_for_charging(c))  # E-Auto: Ladepausen gleich in Abholung und Rückgabe einrechnen
             if _mind_on():  # ein Modell ist da: es schaut einmal auf Termin und Vorschlag und schreibt die Eröffnung (_open, eigener Pool, Zeitlimit, Cache)
                 _minds.submit(_open, c)
                 return
@@ -235,3 +236,4 @@ from .adhoc import _apply_wish  # noqa: E402
 from .output import DISMISSED  # noqa: E402
 from .prefs import _pref_ok, _wants  # noqa: E402
 from .llm import _mind_on, _minds, _open, _warm, _warm_wait  # noqa: E402
+from .tools import _early_for_charging  # noqa: E402
