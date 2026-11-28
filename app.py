@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
 # ponytail: Mini-.env-Loader statt python-dotenv
 env = Path(__file__).with_name(".env")
@@ -29,6 +30,7 @@ SCOPE = "https://www.googleapis.com/auth/calendar.readonly"
 SESSIONS: dict[str, dict] = {}
 
 app = FastAPI()
+app.mount("/static", StaticFiles(directory=Path(__file__).with_name("static")), name="static")
 
 
 def session_id(request: Request) -> str | None:

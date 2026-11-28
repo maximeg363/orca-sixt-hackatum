@@ -11,6 +11,25 @@ Neuer Kern-Flow (ersetzt Teile der Story unten, Details folgen in `PLAN.md`): Ch
 Gebaut: **Kalender-MVP** (`app.py`, `static/index.html`). Google OAuth (nur `calendar.readonly`), Termine der nächsten 4 Wochen aus dem Primärkalender, Filter „Mit Ort“ und „Online“. Tokens nur im Speicher. Setup und Start: siehe `README.md`.
 Start: `uv run --with-requirements requirements.txt uvicorn app:app --reload --port 8000`
 
+### Struktur: UI ist austauschbar
+
+Strikte Trennung in drei Schichten. Die UI kann komplett neu gestaltet werden (z. B. aus Claude Design), ohne Backend oder Datenlogik anzufassen.
+
+| Datei | Schicht | Regel |
+|---|---|---|
+| `app.py` | Backend | Liefert nur JSON und Redirects, kein HTML-Rendering. Kennt die UI nicht. |
+| `static/api.js` | Datenschicht | Alle `fetch`-Aufrufe und Domänenlogik (z. B. `eventKind`). Kein DOM. |
+| `static/app.js` | UI-Logik | Rendert, was `api.js` liefert. Keine `fetch`-Aufrufe. |
+| `static/styles.css` | Aussehen | Design-Tokens (`:root`) oben, Komponenten darunter. Kein Inline-Style im HTML. |
+| `static/index.html` | Markup | Nur Struktur und IDs, die `app.js` anspricht. |
+
+**API-Vertrag** (darauf baut jede UI):
+- `GET /api/events`: `401` = nicht verbunden, sonst `{ "events": [{ id, title, start, end, all_day, location, online, attendees, link }] }` (Termine der nächsten 4 Wochen, sortiert)
+- `GET /auth/google`: startet den Google-Login, kommt auf `/` zurück, bei Fehler `/?error=<code>` (`setup` = Credentials fehlen)
+- `POST /auth/logout`
+
+Neue Features: Endpunkt in `app.py`, Funktion in `api.js`, Darstellung in `app.js`/`styles.css`. Vertrag hier aktuell halten.
+
 ## Das Problem (konkretisiert)
 
 **Kleine und mittlere Firmen buchen Mietwagen direkt bei SIXT. Ihre Reiserichtlinie steht in einem PDF, das beim Buchen niemand prüft.**
