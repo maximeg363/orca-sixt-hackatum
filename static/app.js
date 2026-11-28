@@ -1,6 +1,6 @@
 // UI-Schicht: Fahrten (links), Buchungs-Chat (Mitte), Buchung (rechts) und die Freigaben für den Chef.
 // Daten kommen aus api.js, Aussehen aus styles.css. Keine fetch-Aufrufe hier.
-import { loadCases, loadCase, sendMessage, sendAction, checkout, retryCase, loadApprovals, decide, authError, initialRole,
+import { loadCases, loadCase, loadActivity, sendMessage, sendAction, checkout, retryCase, loadApprovals, decide, authError, initialRole,
   loadRules, addRule, addRuleText, deleteRule, uploadRulesPdf } from './api.js';
 
 const $ = (id) => document.getElementById(id);
@@ -55,6 +55,7 @@ const rail = { html: '', shown: null }; // zuletzt gezeichnete Liste und zuletzt
 // Statuszeile einer Fahrt: immer Zeichen plus Text, rechts der Preis.
 function caseLine(c) {
   const price = c.price_total != null ? `<span class="case-price">${eur.format(c.price_total)}</span>` : '';
+  if (c.alert) return `<span class="tag tag-alert"><i></i>Neue Meldung</span>${price}`; // Orca hat sich von selbst gemeldet
   if (c.status === 'preparing') return `<span class="tag tag-prep">${SPIN}Vorschlag wird gebaut</span>`;
   if (c.status === 'error') return `<span class="tag tag-no">${I.x(13)}Kein Angebot</span>`;
   if (c.status === 'pending') return `<span class="tag tag-wait">${SPIN}Freigabe läuft</span>${price}`;
@@ -115,7 +116,8 @@ function renderRail() {
 // Orca im Chat: einfarbig, Orange bleibt der Buchung vorbehalten.
 const AVATAR = '<span class="avatar" aria-hidden="true"><svg viewBox="0 0 64 64"><g transform="translate(6 9.500) scale(.84)" fill="currentColor"><path d="M12 34.500C8.500 32.500 5 30.500 1 29.800c2 1.800 2.800 3.600 2.400 5.600 3.100 1 6.100 1.400 8.600 1.800Z"/><path d="M29 24c1.500-6 2-12 .5-17.500 4.500 5 8.500 11 12 17Z"/><path d="M7.500 36C12 27 24 22 37 23c10 .8 18 5 22 11 1.500 2.500 0 5-3 5.500-9 1.500-19 3.500-29 3.500-8 0-15-2-19.500-7Z"/><path d="M38.500 41.500C37 46 34 49 29.500 51c4.500.2 9.500-2.800 13-8.500Z"/><path class="cut" d="M21 42.400c11 .2 23-1.400 34.500-3.800-3 3.200-9.500 5.700-17.500 7-6.500 1-12.500 0-17-3.200Z"/><ellipse class="cut" cx="48" cy="30.400" rx="4.300" ry="1.800" transform="rotate(-10 48 30.400)"/></g></svg></span>';
 const agentMsg = (body, cls = '', mid = '') => `<div class="msg msg-agent ${cls}"${mid ? ` data-mid="${esc(mid)}"` : ''}>${AVATAR}<div class="msg-body">${body}</div></div>`;
-const TYPING = '<span class="typing" role="status" aria-label="Orca schreibt"><i></i><i></i><i></i><span class="typing-label" aria-hidden="true"><span>Orca arbeitet daran</span><span>Dauert noch einen Moment</span></span></span>';
+// Wartezustand: drei Punkte, daneben der aktuelle Schritt aus dem Live-Protokoll, darüber die erledigten (siehe watchActivity).
+const TYPING = '<div class="live" role="status" aria-label="Orca arbeitet"><ol class="live-done"></ol><div class="live-now"><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span><span class="live-text"><span class="typing-label"><span>Orca arbeitet daran</span><span>Dauert noch einen Moment</span></span></span></div></div>';
 const chevron = { left: svg('<path d="m15 5-7 7 7 7"/>', 18, 2.4), right: svg('<path d="m9 5 7 7-7 7"/>', 18, 2.4), down: svg('<path d="m5 9 7 7 7-7"/>', 18, 2.4) };
 const deltaText = (delta) => (Math.abs(delta) < 0.005 ? 'gleicher Preis' : `${delta > 0 ? '+' : '−'}${eur.format(Math.abs(delta))}`);
 const PICKED = `${I.check(13, 3)}Gewählt`;
@@ -587,10 +589,41 @@ function pending(label) {
   thread.querySelectorAll('.msg').forEach((n) => n.classList.add('is-old'));
   thread.insertAdjacentHTML('beforeend', `${label ? `<div class="msg msg-user is-temp"><div class="bubble">${esc(label)}</div></div>` : ''}${agentMsg(TYPING, 'is-temp')}`);
   scrollDown();
+  watchActivity(state.selected);
+}
+
+// Live-Protokoll ("Glaskasten"): Solange Orca arbeitet, alle 500 ms nachfragen, was gerade passiert.
+// Der aktuelle Schritt steht deutlich neben den Punkten, die letzten drei erledigten klein mit Haken darüber.
+let watching = 0;
+function watchActivity(id) {
+  const token = ++watching;
+  const poll = async () => {
+    if (token !== watching) return;
+    try {
+      const a = await loadActivity(id);
+      if (token === watching && a.busy) renderActivity(a.steps || []);
+    } catch {
+      // Das Protokoll ist Beiwerk: ohne es bleiben die drei Punkte stehen.
+    }
+    if (token === watching) setTimeout(poll, 500);
+  };
+  setTimeout(poll, 200);
+}
+
+function renderActivity(steps) {
+  const live = $('thread').querySelector('.msg-agent.is-temp .live');
+  if (!live || !steps.length || Number(live.dataset.n) === steps.length) return;
+  const el = $('thread-scroll');
+  const atEnd = el.scrollHeight - el.clientHeight - el.scrollTop < 40;
+  live.dataset.n = steps.length;
+  live.querySelector('.live-done').innerHTML = steps.slice(0, -1).slice(-3).map((s, i, shown) => `<li${i === shown.length - 1 ? ' class="is-new"' : ''}>${I.check(12, 3)}<span>${esc(s)}</span></li>`).join('');
+  live.querySelector('.live-text').innerHTML = `<span class="live-step">${esc(steps[steps.length - 1])}</span>`;
+  if (atEnd) scrollDown();
 }
 
 // Nach jeder Runde, auch nach einem Fehler: Wartezustand weg, Senden-Knopf und Markierungen stimmen wieder.
 function settle() {
+  watching += 1;
   chatEl.classList.remove('is-busy');
   syncSend();
   syncSelection();
@@ -775,27 +808,44 @@ $('thread').addEventListener('error', (ev) => {
 
 // ---------- Freigaben (Chef) ----------
 
-function approvalCard(d) {
+const known = new Map(); // Freigaben, die schon zu sehen waren (id und Status): nur Neues bewegt sich
+
+// Eine Anfrage. Lesereihenfolge: wofür und wer, der Preis als führende Zahl, Regelstatus, Begründung, Fakten, dann die Entscheidung.
+// limit: Tagesbudget aus den Firmenregeln, was: 'new' (eben eingetroffen) oder 'fresh' (eben entschieden).
+function approvalCard(d, limit, was = '') {
   const b = d.booking;
   const o = b.offer;
   const a = d.approval;
   const open = d.status === 'pending';
-  const result = a.decision === 'approved' ? `<div class="approval-result">${I.check(18)}Freigegeben, Reservierung ${esc(a.reservation)}</div>` : `<div class="approval-result is-no">${I.x(18)}Abgelehnt${a.comment ? `: ${esc(a.comment)}` : ''}</div>`;
-  return `<article class="approval" data-id="${esc(d.id)}">
-    <div class="approval-stage"><div class="stage-head"><div class="stage-name">${esc(o.title)}</div><div class="stage-sub">${esc(o.subtitle || '')}</div></div>${o.image ? `<img src="${esc(o.image)}" alt="${esc(o.title)}">` : ''}</div>
+  const first = esc(d.employee.name.split(' ')[0]);
+  const days = `${b.days} ${b.days === 1 ? 'Tag' : 'Tage'}`;
+  const stage = `<div class="stage approval-stage"><div class="stage-head"><div class="stage-name">${esc(o.title)}</div><div class="stage-sub">${esc(o.subtitle || '')}</div></div><div class="stage-carbox"><div class="stage-cars">${o.image ? `<img class="stage-car" src="${esc(o.image_large || o.image)}" alt="${esc(o.title)}">` : ''}</div></div><div class="stage-foot"><div class="stage-specs">${specsHtml(o)}</div></div></div>`;
+  const top = `<div class="approval-top">
+      <div><h2 class="approval-title">${esc(d.event.title)}</h2><p class="approval-who"><b>${esc(d.employee.name)}</b> · ${esc(fmtShort.format(date(b.pickup)))} bis ${esc(fmtShort.format(date(b.return)))} · ${days}</p></div>
+      <div class="approval-price"><span class="approval-total">${eur.format(b.price_total)}</span>${open ? `<span class="approval-day">${eur.format(b.price_day)} pro Tag${limit ? `, Limit ${esc(limit)} €` : ''}</span>` : ''}</div>
+    </div>`;
+  if (!open) {
+    const result = a.decision === 'approved'
+      ? `<div class="approval-result">${I.check(18)}<span>Freigegeben · Reservierung ${esc(a.reservation)}</span></div>`
+      : `<div class="approval-result is-no">${I.x(18)}<span>Abgelehnt${a.comment ? `: ${esc(a.comment)}` : ''}</span></div>`;
+    return `<article class="approval is-done${was === 'fresh' ? ' is-fresh' : ''}" data-id="${esc(d.id)}">${stage}<div class="approval-main">${top}${result}</div></article>`;
+  }
+  return `<article class="approval${was === 'new' ? ' is-new' : ''}" data-id="${esc(d.id)}">
+    ${stage}
     <div class="approval-main">
-      <div><p class="approval-who">${esc(d.employee.name)} · ${esc(b.cost_center)}</p><h2 class="approval-title">${esc(d.event.title)}</h2></div>
-      <dl class="approval-facts">
-        <div><dt>Abholung</dt><dd>${esc(when(b.pickup))}</dd></div>
-        <div><dt>Rückgabe</dt><dd>${esc(when(b.return))}</dd></div>
-        <div><dt>Station</dt><dd>${esc(b.station.title)}</dd></div>
-        <div><dt>Gesamt</dt><dd>${eur.format(b.price_total)}</dd></div>
-        <div><dt>Pro Tag</dt><dd>${eur.format(b.price_day)}</dd></div>
-        <div><dt>Schutz</dt><dd>${esc(b.protection_info.title)}</dd></div>
-      </dl>
-      <div class="check${b.check.compliant ? '' : ' is-over'}">${b.check.compliant ? I.check(16) : I.alert(16)}${esc(b.check.compliant ? 'Passt zu den Firmenregeln' : b.check.notes.join('. '))}</div>
-      ${d.note ? `<p class="approval-note"><b>Begründung von ${esc(d.employee.name.split(' ')[0])}:</b> ${esc(d.note)}</p>` : ''}
-      ${open ? `<div class="approval-actions"><button type="button" class="btn btn-primary" data-decide="approve">Freigeben</button><button type="button" class="btn btn-line" data-decide="decline">Ablehnen</button><input type="text" placeholder="Kommentar, falls du ablehnst" aria-label="Kommentar"></div>` : result}
+      ${top}
+      ${checkHtml(b, b.check.notes.join('. ') || b.check.reason)}
+      ${d.note ? `<p class="approval-note"><b>Begründung von ${first}:</b> ${esc(d.note)}</p>` : ''}
+      ${factsHtml(b)}
+      <div class="approval-actions">
+        <button type="button" class="btn btn-primary approval-go" data-decide="approve">${I.check(18, 3)}<span>Freigeben</span></button>
+        <button type="button" class="btn btn-line approval-go" data-decline>Ablehnen</button>
+        <div class="approval-decline">
+          <input type="text" placeholder="Grund für ${first}, wenn du magst" aria-label="Grund der Ablehnung">
+          <button type="button" class="btn btn-dark" data-decide="decline"><span>Ablehnung senden</span></button>
+          <button type="button" class="btn btn-text" data-decline-back>Zurück</button>
+        </div>
+      </div>
     </div>
   </article>`;
 }
@@ -806,22 +856,52 @@ function renderApprovals(data) {
   state.approvalsKey = key;
   const open = data.approvals.filter((d) => d.status === 'pending');
   const done = data.approvals.filter((d) => d.status !== 'pending');
-  const limit = data.guidelines.max_price_per_day ? ` Limit laut Firmenregel: ${data.guidelines.max_price_per_day} € pro Tag.` : '';
+  const max = data.guidelines.max_price_per_day;
+  const limit = max ? ` Limit laut Firmenregel: ${max} € pro Tag.` : '';
   if (state.bossView === 'approvals') $('approvals-lede').textContent = open.length ? `${open.length === 1 ? 'Eine Buchung wartet' : `${open.length} Buchungen warten`} auf dich.${limit}` : 'Gerade wartet nichts auf dich.';
+  const first = !known.size;
+  const was = (d) => (!known.has(d.id) ? (first ? '' : 'new') : known.get(d.id) !== d.status ? 'fresh' : '');
+  const card = (d) => approvalCard(d, max, was(d));
   $('approval-list').innerHTML = (open.length || done.length)
-    ? [...open, ...done].map(approvalCard).join('')
+    ? `${open.map(card).join('')}${done.length ? `<h2 class="approvals-sub">Entschieden</h2>${done.map(card).join('')}` : ''}`
     : '<div class="empty">Sobald jemand aus deinem Team bucht, erscheint die Anfrage hier.</div>';
+  data.approvals.forEach((d) => known.set(d.id, d.status));
   $('approval-count').hidden = !open.length;
   $('approval-count').textContent = open.length;
 }
 
+// Freigeben ist ein Klick. Ablehnen öffnet erst das Kommentarfeld, gesendet wird im zweiten Schritt.
 $('approval-list').addEventListener('click', async (ev) => {
+  const card = ev.target.closest('.approval');
+  if (!card) return;
+  if (ev.target.closest('[data-decline]')) {
+    card.classList.add('is-declining');
+    card.querySelector('.approval-decline input').focus();
+    return;
+  }
+  if (ev.target.closest('[data-decline-back]')) {
+    card.classList.remove('is-declining');
+    card.querySelector('[data-decline]').focus();
+    return;
+  }
   const btn = ev.target.closest('[data-decide]');
-  if (!btn) return;
-  const card = btn.closest('.approval');
-  btn.disabled = true;
-  await decide(card.dataset.id, btn.dataset.decide, card.querySelector('input')?.value.trim());
+  if (!btn || btn.disabled) return;
+  card.querySelectorAll('button, input').forEach((n) => { n.disabled = true; });
+  btn.classList.add('is-busy');
+  btn.innerHTML = `${SPIN}<span>${btn.dataset.decide === 'approve' ? 'Wird freigegeben' : 'Wird abgelehnt'}</span>`;
+  try {
+    await decide(card.dataset.id, btn.dataset.decide, card.querySelector('input')?.value.trim());
+  } catch (err) {
+    console.error(err);
+  }
+  state.approvalsKey = '';
   renderApprovals(await loadApprovals());
+});
+$('approval-list').addEventListener('keydown', (ev) => {
+  const card = ev.target.closest('.approval.is-declining');
+  if (!card || !ev.target.matches('input')) return;
+  if (ev.key === 'Enter') card.querySelector('[data-decide="decline"]').click();
+  if (ev.key === 'Escape') card.querySelector('[data-decline-back]').click();
 });
 
 // ---------- Firmenregeln (Chef) ----------
@@ -984,9 +1064,25 @@ $('boss-nav').addEventListener('click', (ev) => {
 
 // ---------- Rollen und Start ----------
 
+// Der weiße Schieber im Rollenumschalter folgt dem gewählten Knopf (Position und Breite als CSS-Variablen).
+// Als Transition, damit ein schneller zweiter Klick die Bewegung einfach umlenkt.
+function moveThumb() {
+  const roles = $('roles');
+  const on = roles.querySelector('[aria-selected="true"]');
+  if (!on?.offsetWidth) return;
+  roles.style.setProperty('--thumb-x', `${on.offsetLeft}px`);
+  roles.style.setProperty('--thumb-w', `${on.offsetWidth}px`);
+  if (roles.classList.contains('has-thumb')) return;
+  roles.classList.add('has-thumb');
+  requestAnimationFrame(() => requestAnimationFrame(() => roles.classList.add('is-live')));
+}
+const thumbWatch = new ResizeObserver(moveThumb); // Zähler erscheint, Namen laden, Fenster wird schmaler
+document.querySelectorAll('#roles button').forEach((b) => thumbWatch.observe(b));
+
 function setRole(role) {
   state.role = role;
   document.querySelectorAll('#roles button').forEach((b) => b.setAttribute('aria-selected', b.dataset.role === role));
+  moveThumb();
   $('workspace').hidden = role !== 'lena';
   $('approvals').hidden = role !== 'markus';
   const q = role === 'markus' ? '?role=markus' : '';
@@ -1053,4 +1149,20 @@ async function init() {
   setRole(state.role);
   setInterval(tick, 2000);
 }
+
+// ---------- Versteckte Demo-Steuerung und Sprungmarken ----------
+// Strg+Umschalt+F: Flug fällt aus. Der Agent plant die betroffene Fahrt um und meldet sich von selbst im Chat.
+import { demoFlightCancelled } from './api.js';
+document.addEventListener('keydown', (ev) => {
+  if (ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === 'f') {
+    ev.preventDefault();
+    demoFlightCancelled().then(tick).catch(() => {});
+  }
+});
+// #case-id in der Adresse öffnet die Fahrt, auch ohne Neuladen
+window.addEventListener('hashchange', () => {
+  const id = decodeURIComponent(location.hash.slice(1));
+  if (id && id !== state.selected && state.cases.some((c) => c.id === id && c.status !== 'linked')) select(id);
+});
+
 init();

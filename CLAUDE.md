@@ -67,7 +67,12 @@ Neue Features: Endpunkt in `app.py`, Funktion in `api.js`, Darstellung in `app.j
 
 **Ergänzungen zu den Buchungs-Chats:**
 - `booking` enthält `offer`, `station`, `pickup`, `return`, `days`, `protection_info`, `price_day`, `price_total`, `cost_center`, `check { compliant, reason, notes }`, `missing [{ key, label }]` (offene Grundfragen, solange vorhanden ist der Buchen-Knopf grau), `can_checkout` und `changed` (zuletzt geänderte Felder, für die Hervorhebung rechts).
-- Aktionen in `POST /api/cases/{id}/messages`: `select_offer`, `set_times`, `set_station`, `set_protection`, `show`, `answer`, `checkout`.
+- Aktionen in `POST /api/cases/{id}/messages`: `select_offer`, `set_times`, `set_station`, `set_protection`, `set_mileage`, `set_extra`, `show`, `answer`, `say` (Antwortvorschlag des Modells, läuft wie eine getippte Nachricht), `apply_replan`, `checkout`.
+- Kilometerpakete, Schutzpakete und Extras sind echt: sie kommen aus einem unverbindlichen Entwurf bei SIXT (`CreateBooking`, wird nie bestätigt) und stehen in `booking.options { mileage, protection, extras, real }`. Gewählt: `booking.mileage_info`, `booking.protection_info`, `booking.extras_info`. `booking.trip_km` ist die geschätzte Strecke hin und zurück.
+- `GET /api/cases/{id}/activity`: Live-Protokoll des laufenden Chat-Zugs, `{ busy, steps: [Text] }`. Die UI fragt es ab, solange eine Nachricht läuft.
+- `POST /api/demo/flight-cancelled` (in der UI: Strg+Umschalt+F): Der Flug zur Flug-Fahrt fällt aus. Der Agent rechnet die Anfahrt ab Firmenstandort mit echten Angeboten und meldet sich von selbst im Chat (`summary.alert = true`), mit den Chips „Umplanung übernehmen“ und „Beim alten Plan bleiben“.
+- `GET /api/image?u=...`: liefert SIXT-Fahrzeugbilder gecacht aus (SIXT blockt manche Clients, und so hängt die Demo nicht am WLAN). Die Bild-URLs in Angeboten zeigen schon dorthin.
+- Die Reservierungsnummer nach der Freigabe ist simuliert (`TEST-...`) und in der UI so beschriftet. Eine echte Testreservierung über `ConfirmBooking` ist bewusst noch nicht angebunden.
 - Widgets im Chat (`type`): `trip`, `offers`, `ev`, `stations`, `protection`, `rules`, `policy`, `status`. Neues Widget: in `cases.py` erzeugen, Renderer im Objekt `W` in `app.js`.
 - Chat-Agent: mit `ANTHROPIC_API_KEY` in `.env` antwortet Claude über die Anthropic API mit Tool Use, sonst mit `LLM_GW_API_KEY` ein Modell über den SIXT-Gateway, sonst ein regelbasierter Agent mit denselben Tools (Plan B für die Bühne, `MOCK_LLM=1` erzwingt ihn). Ob eine Buchung zur Richtlinie passt, entscheidet immer der Code (`trips.check`), nie das Modell.
 
