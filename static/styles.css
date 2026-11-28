@@ -920,7 +920,7 @@ button { font: inherit; color: inherit; }
    Orange umrandet ist nur, was echt und live aus Orca kommt. Alles andere ist simuliert und steht so in Legende und Liste. */
 .demand { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 20px; padding: 28px 24px 24px; --mk-h: 11px; --mk-gap: 3px; --d-row: 76px; }
 .demand-head, .demand-body { flex: none; width: 100%; max-width: 1560px; margin-inline: auto; }
-.demand-head h1 { font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase; font-size: clamp(30px, 3.7vw, 56px); line-height: .96; letter-spacing: .008em; font-variant-numeric: tabular-nums; }
+.demand-head h1 { font-family: var(--display); font-weight: 900; font-stretch: condensed; text-transform: uppercase; font-size: clamp(40px, 3.7vw, 56px); line-height: .96; letter-spacing: .008em; font-variant-numeric: tabular-nums; }
 .demand-head h1 span { display: inline-block; }
 .demand-lede { margin-top: 10px; color: var(--ink-2); font-size: 17px; line-height: 1.45; text-wrap: pretty; }
 .demand-lede b { color: var(--ink); }
@@ -952,8 +952,8 @@ button { font: inherit; color: inherit; }
 .d-row { display: contents; }
 .d-corner, .d-sumhead { align-self: end; padding-bottom: 10px; color: var(--ink-3); font-size: 13px; line-height: 1.3; font-variant-numeric: tabular-nums; }
 .d-sumhead { text-align: right; }
-.d-day { display: grid; justify-items: center; align-content: end; gap: 3px; padding: 6px 0 8px; border-radius: 6px 6px 0 0; color: var(--ink-3); font-size: 13px; line-height: 1; }
-.d-day b { display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 2px; border-radius: 11px; color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
+.d-day { display: grid; justify-items: center; align-content: end; gap: 3px; padding: 6px 0 8px; border-radius: var(--radius-sm) var(--radius-sm) 0 0; color: var(--ink-3); font-size: 13px; line-height: 1; }
+.d-day b { display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 2px; border-radius: var(--pill); color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
 .d-day.is-today b { background: var(--black); color: var(--on-black); }
 .d-day.is-weekend, .d-cell.is-weekend { background: var(--weekend); }
 .d-station { display: flex; align-items: center; gap: 10px; min-width: 0; padding-right: 12px; border-top: 1px solid var(--line); font-size: 15px; font-weight: 700; line-height: 1.25; }
@@ -1004,7 +1004,7 @@ button.d-cell:active .mk { transform: scale(.9); }
 button.d-trip { cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background-color .12s ease-out; }
 button.d-trip:hover { background: var(--ground); }
 button.d-trip:active { background: var(--line); }
-button.d-trip:focus-visible { outline-offset: -3px; border-radius: 10px; }
+button.d-trip:focus-visible { outline-offset: -3px; border-radius: var(--radius-sm); }
 /* Mögliche Engpässe: Fußzeile der Spuren. Eine Ableitung aus den Marken darüber, die Pillen springen zum Tag. */
 .d-hots { display: grid; gap: 8px; margin-top: 4px; padding: 10px 0 4px; border-top: 1px solid var(--line); }
 .d-hots:empty { display: none; }
@@ -1013,14 +1013,14 @@ button.d-trip:focus-visible { outline-offset: -3px; border-radius: 10px; }
 .d-hots-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .d-hot { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 5px 0 13px; border: 1px solid var(--line-strong); border-radius: var(--pill); background: var(--surface); color: var(--ink-2); font-size: 13px; line-height: 1.2; white-space: nowrap; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background-color .15s ease-out, color .15s ease-out, border-color .15s ease-out, transform .1s ease-out; }
 .d-hot b { color: var(--ink); font-weight: 700; transition: color .15s ease-out; }
-.d-hot-n { display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--black); color: var(--on-black); font-weight: 700; transition: background-color .15s ease-out, color .15s ease-out; }
+.d-hot-n { display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: var(--pill); background: var(--black); color: var(--on-black); font-weight: 700; transition: background-color .15s ease-out, color .15s ease-out; }
 .d-hot:hover, .d-hot[aria-pressed="true"] { background: var(--black); border-color: var(--black); color: var(--on-black-2); }
 .d-hot:is(:hover, [aria-pressed="true"]) b { color: var(--on-black); }
 .d-hot:is(:hover, [aria-pressed="true"]) .d-hot-n { background: var(--on-black); color: var(--ink); }
 .d-hot:active { transform: scale(.96); }
 .d-empty { padding: 0 16px 16px; color: var(--ink-2); font-size: 15px; line-height: 1.45; text-wrap: pretty; }
 @keyframes d-rise { from { opacity: 0; transform: translateY(8px) scaleY(.4); } }
-@keyframes d-ping { from { opacity: .9; transform: scale(1); } to { opacity: 0; transform: scale(1.7, 2.8); } }
+@keyframes d-ping { 0% { opacity: 1; transform: scale(1); } 55% { opacity: .55; } 100% { opacity: 0; transform: scale(2, 3); } }
 @keyframes d-fresh { 0%, 45% { background-color: var(--orange); box-shadow: inset 0 0 0 1.5px var(--orange); } }
 @media (prefers-reduced-motion: reduce) {
   /* Ohne Bewegung bleibt die Auskunft: der Ring um die geänderte Marke steht kurz still */

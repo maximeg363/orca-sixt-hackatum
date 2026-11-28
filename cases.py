@@ -2254,10 +2254,13 @@ def _real_demand(today, days: int, ids=None) -> list[dict]:
     """Die Fahrten der eigenen Firma, live aus den Cases. Solange der Vorschlag noch gebaut wird, zählen Station und Zeiten aus dem Plan."""
     out = []
     for c in list(CASES.values()):
-        if c["status"] == "linked" or (ids is not None and c["id"] not in ids):
+        # Nicht gezählt: verknüpfte Termine (laufen über eine andere Fahrt), Entwürfe ohne Ziel und Tag, Cases zu gelöschten Terminen
+        if c["status"] in ("linked", "draft") or (ids is not None and c["id"] not in ids and not c.get("adhoc")):
             continue
         b = c["booking"] if c["status"] not in ("preparing", "error") else None
         src = b or c["plan"]
+        if not src.get("pickup") or not src.get("return"):
+            continue
         lead = (_dt(src["pickup"]).date() - today).days
         if not 0 <= lead < days:
             continue
