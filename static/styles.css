@@ -812,6 +812,9 @@ button { font: inherit; color: inherit; }
 .stage-empty { grid-row: 1 / -1; display: grid; place-items: center; align-content: center; gap: 14px; color: var(--on-black-2); font-size: 15px; text-align: center; }
 
 .b-scroll { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+/* Passen die Fakten nicht ganz in die Spalte (niedriges Fenster, viele Hinweise im Fuß), rollen sie hier. Der Auslauf am unteren Rand blendet die letzte
+   sichtbare Zeile weich aus, statt sie hart am Fuß anzuschneiden. Ohne Überlauf liegt er auf dem freien Rand unter den Fakten und ist unsichtbar. */
+.booking:not(.is-pass) .b-scroll::after { content: ""; position: sticky; bottom: 0; display: block; height: 14px; margin-top: -14px; background: linear-gradient(to bottom, transparent, var(--surface)); pointer-events: none; }
 .facts { margin: 0; padding: 16px 20px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 14px; }
 .fact { position: relative; isolation: isolate; min-width: 0; }
 .fact:nth-child(odd) { padding-right: 16px; }
@@ -1506,6 +1509,12 @@ button { font: inherit; color: inherit; }
   .booking .facts { padding-block: 12px; row-gap: 10px; }
   .booking .fact:nth-child(n + 3) { padding-top: 10px; }
   .b-foot { padding-block: 12px 14px; gap: 8px; }
+  /* Abgelehnt: die Ablehnung mit ihrem Grund braucht Platz im Fuß. Der Satz unter dem Knopf weicht, damit Bühne und Fakten ihren Platz behalten. */
+  .b-foot:has(.b-note) { gap: 6px; padding-block: 10px 12px; }
+  .b-foot:has(.b-note) :is(.check, .b-note) { padding-block: 6px; }
+  .b-foot:has(.b-note) .total { margin-bottom: 0; }
+  .b-foot:has(.b-note) .b-fine { display: none; }
+  .booking:has(.b-note) .facts { padding-block: 10px; }
   .total { margin-top: 0; }
   .total-price { font-size: 48px; }
   .cta { min-height: 54px; }
@@ -1923,16 +1932,19 @@ button.d-trip:focus-visible { outline-offset: -3px; border-radius: var(--radius-
 /* Beamer (1280x720): der Kopf der Chef-Ansicht wird flacher, damit "Freigeben" ohne Scrollen zu sehen ist.
    Die Vorgaben rücken rechts neben Titel und Einleitungssatz, ihre Beschriftung bleibt nur für Screenreader. Die Karte rückt enger zusammen. */
 @media (max-height: 800px) and (min-width: 961px) {
-  .approvals { padding-top: 20px; }
+  .approvals { padding-top: 16px; }
   .approval:not(.is-done) .approval-actions .btn { min-height: 48px; }
-  .approval:not(.is-done) .approval-actions .approval-counter { min-height: 58px; padding-block: 8px; }
+  .approval:not(.is-done) .approval-actions .approval-counter { min-height: 56px; padding-block: 7px; }
+  /* Die Bühne der offenen Karte ist nicht mehr so hoch wie die ganze Karte, sondern steht in den Maßen der Buchungsspalte oben:
+     das Auto bleibt ganz im Bild und im Licht, statt unter einer leeren Fläche am unteren Rand zu stehen. */
+  .approval:not(.is-done) .approval-stage { align-self: start; min-height: 0; height: 340px; }
   .approvals-head { grid-template-columns: auto minmax(0, 1fr); }
   .approvals-head .lede { grid-area: 2 / 1; }
   .standing { grid-area: 1 / 2 / 3 / 3; align-self: end; justify-content: flex-end; margin-top: 0; }
   .standing h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  #approval-list > :first-child { margin-top: 16px; }
-  .approval:not(.is-done) .approval-main { padding: 14px 22px 18px; gap: 12px; }
-  .approval:not(.is-done) .approval-note { padding: 8px 14px; }
+  #approval-list > :first-child { margin-top: 12px; }
+  .approval:not(.is-done) .approval-main { padding: 12px 22px 16px; gap: 10px; }
+  .approval:not(.is-done) .approval-note { padding: 7px 14px; }
   .approval:not(.is-done) .facts { gap: 10px 20px; padding-top: 12px; }
 }
 

@@ -1633,6 +1633,7 @@ function settle() {
   syncSelection();
 }
 
+let failed = null; // die letzte Aktion oder Nachricht, die nicht durchging: "Noch einmal" unter der Fehlermeldung schickt genau sie erneut
 async function run(label, call) {
   if (state.busy || !canTalk()) return;
   state.busy = true;
@@ -1640,10 +1641,12 @@ async function run(label, call) {
   pending(label);
   try {
     applyDetail(await call());
+    failed = null;
     return true;
   } catch (err) {
+    failed = { id: state.selected, label, call };
     $('thread').querySelectorAll('.is-temp').forEach((n) => n.remove());
-    $('thread').insertAdjacentHTML('beforeend', agentMsg(`<div class="msg-text"><p>Das hat nicht geklappt: ${esc(err.message)}. Versuch es bitte noch einmal.</p></div>`, 'is-temp'));
+    $('thread').insertAdjacentHTML('beforeend', agentMsg(`<div class="msg-text"><p>Das hat nicht geklappt: ${esc(err.message)}. Versuch es bitte noch einmal.</p></div><div class="chips"><button type="button" class="chip" data-again>Noch einmal</button></div>`, 'is-temp'));
     scrollDown();
     return false; // der Aufrufer kann den Rückweg anbieten (die getippte Nachricht steht wieder im Feld)
   } finally {
@@ -1661,6 +1664,17 @@ $('list').addEventListener('click', (ev) => {
 $('thread').addEventListener('click', (ev) => {
   if (ev.target.closest('[data-retry]')) {
     retryCase(state.selected).then(() => select(state.selected));
+    return;
+  }
+  if (ev.target.closest('[data-again]')) { // "Noch einmal" unter einer Fehlermeldung: dieselbe Aktion oder Nachricht geht erneut raus
+    const f = failed;
+    if (!f || f.id !== state.selected) return;
+    if (f.label && input.value.trim() === f.label) { // die getippte Nachricht stand wieder im Feld: sie geht jetzt raus, das Feld wird frei
+      input.value = '';
+      grow();
+      syncSend();
+    }
+    run(f.label, f.call);
     return;
   }
   const el = ev.target.closest('[data-act]');
@@ -1896,6 +1910,11 @@ const counterFrom = (k) => (k?.needs?.from?.length ? ` title="Erkannt aus: ${esc
 // Entschieden per Gegenvorschlag: was statt des Wunsches freigegeben wurde.
 const counteredLine = (k) => (k ? `<p class="approval-adj">${I.car(16)}<span><b>Dein Gegenvorschlag:</b> ${esc(k.to)} statt ${esc(k.from)}, <span class="num">${eur.format(k.saving)}</span> weniger als angefragt.</span></p>` : '');
 
+// Zeitraum der Buchung in einer Zeile. Abholung und Rückgabe am selben Tag: das Datum nur einmal, dazu die Uhrzeiten.
+const spanText = (b) => (String(b.pickup).slice(0, 10) === String(b.return).slice(0, 10)
+  ? `${fmtShort.format(date(b.pickup))}, ${fmtTime.format(date(b.pickup))} bis ${fmtTime.format(date(b.return))} Uhr`
+  : `${fmtShort.format(date(b.pickup))} bis ${fmtShort.format(date(b.return))}`);
+
 // Eine Anfrage. Lesereihenfolge: wofür und wer, der Preis als führende Zahl, Regelstatus, Begründung, Fakten, dann die Entscheidung.
 // limit: Tagesbudget aus den Firmenregeln, was: 'new' (eben eingetroffen) oder 'fresh' (eben entschieden).
 function approvalCard(d, limit, was = '', newAdj = 0) {
@@ -1909,7 +1928,7 @@ function approvalCard(d, limit, was = '', newAdj = 0) {
   const parts = open ? priceParts(b) : '';
   const stage = `<div class="stage approval-stage${src ? '' : ' is-noimg'}"><div class="stage-head"><div class="stage-name">${esc(o.title)}</div><div class="stage-sub">${esc(subtitle(o))}</div></div><div class="stage-carbox">${GHOST}<div class="stage-cars">${src ? `<img class="stage-car" src="${esc(src)}" alt="${esc(o.title)}">` : ''}</div></div><div class="stage-foot"><div class="stage-specs">${specsHtml(o)}</div></div></div>`;
   const top = `<div class="approval-top">
-      <div><h2 class="approval-title">${esc(d.event.title)}</h2><p class="approval-who"><b>${esc(d.employee.name)}</b> · ${esc(fmtShort.format(date(b.pickup)))} bis ${esc(fmtShort.format(date(b.return)))} · ${days}</p></div>
+      <div><h2 class="approval-title">${esc(d.event.title)}</h2><p class="approval-who"><b>${esc(d.employee.name)}</b> · ${esc(spanText(b))} · ${days}</p></div>
       <div class="approval-price"><span class="approval-total">${eur.format(b.price_total)}</span>${open ? `<span class="approval-day">${eur.format(b.price_day)} pro Tag${limit ? `, Limit ${esc(limit)} €` : ''}</span>` : ''}${parts ? `<span class="approval-day">${esc(parts)}</span>` : ''}</div>
     </div>`;
   if (!open) {
