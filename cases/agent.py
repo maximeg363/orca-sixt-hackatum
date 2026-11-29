@@ -29,6 +29,10 @@ def _chat(c: dict, text: str) -> dict:
     out = None
     c["llm_error_now"] = False
     c["_chips"] = None
+    scripted = _safe(lambda: demo_turn(c, text))  # Demo-Modus: Pitch-Schritte (E-Auto, Luxus) laufen jedes Mal gleich
+    if scripted:
+        with LOCK:
+            return _reply(c, before, *scripted)
     use_claude = bool(_claude) and time.time() > _pause["claude_until"]
     if use_claude or LLM_KEY:
         try:
@@ -373,3 +377,4 @@ from .actions import _act, _reply, _restore, _save  # noqa: E402
 from .booking import TOLERANCE  # noqa: E402
 from .prefs import _prefs_line, _wants  # noqa: E402
 from .llm import UI_TOOLS  # noqa: E402
+from .demo_script import demo_turn  # noqa: E402

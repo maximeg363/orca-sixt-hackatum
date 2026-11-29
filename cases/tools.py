@@ -113,7 +113,7 @@ def tool_select(c: dict, offer_id: str) -> tuple[str, list]:
     alt = _safe(lambda: _alt_in_budget(c))
     w = {"type": "policy", "offer": o, "reason": o["reason"], "rule": G["text"], "alternative": alt,
          "saving": round(o["price_total"] - alt["price_total"], 2) if alt else None, "approver": EMP["approver"]}
-    return (f"{head} is in, but {o['reason'][:1].lower() + o['reason'][1:]}.{ev_text} You can still book it, "
+    return (f"{head}{'. It is' if was else ' is in, but'} {o['reason'][:1].lower() + o['reason'][1:]}.{ev_text} You can still book it, "
             f"then {EMP['approver']} decides. Tap a reason below or write me your own."), ev_w + [w, _brief_widget(c)]
 
 

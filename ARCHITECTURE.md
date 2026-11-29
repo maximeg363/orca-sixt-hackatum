@@ -78,6 +78,7 @@ Neue Funktion aus einem anderen Modul nutzen: Namen in dessen `from .x import ..
 | `prefs.py` | Wie immer: Gewohnheiten merken, anwenden, vergessen | `tool_remember`, `forget`, `preferences` |
 | `receipt.py` | Fahrtbeleg nach der Rückgabe (Demo-Knopf oder Tool `car_returned`) | `returned`, `tool_car_returned`, `_receipt_widget` |
 | `counter_check.py` | Schalter-Check (anderes Auto oder Aufpreis am Schalter) | `tool_counter` |
+| `demo_script.py` | Demo-Drehbuch im Demo-Modus: Modell ordnet Freitext einem Pitch-Schritt zu (E-Auto, Luxus), der Code liefert immer dieselbe Antwort | `demo_turn` |
 | `demo_events.py` | Demo: Flug fällt aus, Orca plant um | `flight_cancelled` |
 | `adhoc.py` | Buchung ohne Termin: Gespräch mit Claude (Gateway liest nur Felder) | `create_adhoc`, `adhoc_chat`, `_adhoc_talk`, `_extract_llm` |
 | `llm.py` | LLM-first: Eröffnung durch das Modell, Texte zu Klicks, Cache | `_think_intro`, `_voice`, `_mind`, `_cache_get` |
