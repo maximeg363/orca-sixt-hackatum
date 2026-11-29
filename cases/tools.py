@@ -8,7 +8,7 @@ from datetime import timedelta
 import httpx
 
 from .config import CLAUDE_MODEL, EMP, G, LLM_BASE, LLM_KEY, LLM_MODEL, _claude
-from .state import _queries
+from .state import DEMO_MODE, _queries
 
 
 # ---------- Tools: was Chips, Widgets und der Agent an der Buchung tun können ----------
@@ -102,6 +102,7 @@ def tool_select(c: dict, offer_id: str) -> tuple[str, list]:
     b["offer"] = o
     _finish(c)
     km_text = _refit_mileage(c)  # die Kilometerpakete gelten je Auto: für die Strecke passend halten
+    km_text = "" if DEMO_MODE["on"] else km_text  # Demo-Modus: Paket passt sich an, der Satz dazu bleibt weg (kürzer im Pitch)
     ev_text, ev_w = _ev_switch(c)
     ev_text = km_text + ev_text
     # eindeutig für das Modell und die Vorlage: was vorher drin war und was jetzt gilt (sonst liest es den neuen Stand als "war schon so")
