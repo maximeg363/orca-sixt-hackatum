@@ -2785,6 +2785,8 @@ async function init() {
     history.replaceState(null, '', `${location.pathname}${linked.toString() ? `?${linked}` : ''}#${encodeURIComponent(id)}`);
   }
   let data;
+  // Demo-Modus: jedes Neuladen startet die Demo frisch, die Fahrten entstehen neu aus dem Kalender (Google wird neu gelesen)
+  await loadDemoMode().then((m) => m.on && resetDemo()).catch(() => {});
   try {
     data = await loadCases();
   } catch (err) {
@@ -3532,7 +3534,7 @@ $('connectors').addEventListener('click', async (ev) => {
   else $('connectors').innerHTML = connectors.map(connectorTile).join('');
 });
 // Demo-Modus: ein Schalter, der Server schreibt danach jede Fahrt neu (Reset), darum gleich neu laden
-import { loadDemoMode, setDemoMode } from './api.js';
+import { loadDemoMode, setDemoMode, resetDemo } from './api.js';
 function renderDemoMode(on) {
   $('demo-mode').setAttribute('aria-checked', on);
   $('demo-mode-sub').textContent = on ? 'On. Openings and replies to taps are the same every run.' : 'Off. Orca writes every message fresh.';
