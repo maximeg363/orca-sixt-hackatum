@@ -2,6 +2,19 @@
 
 Firmen-Mietwagen-Agent für SIXT business. Projektkontext und Entscheidungen: `CLAUDE.md`, Produkt: `PRODUCT.md`.
 
+## Offline demo (no keys needed)
+
+The SIXT stage server from the hackathon is offline, so the app ships with a local stand-in.
+One switch turns on everything the demo needs: the sample calendar, `sixt_fake.py` with sample stations,
+cars and prices from `demo/sixt.json`, recorded trip verdicts from `demo/trip_ai.json` and simulated reservation numbers.
+
+```bash
+DEMO=1 uv run --with-requirements requirements.txt uvicorn app:app --port 8000
+```
+
+Then open http://localhost:8000. Buttons, chips, booking and the manager approval (switch to Markus Brenner at the top) work offline.
+Free text in the chat needs a language model: set `ORCA_ANTHROPIC_API_KEY` in `.env` to try it.
+
 ## Aktueller Stand: Kalender-MVP
 
 Google Kalender verbinden und die Termine der nächsten 12 Wochen mit Ort anzeigen.
