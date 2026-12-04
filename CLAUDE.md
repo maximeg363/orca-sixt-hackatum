@@ -91,5 +91,5 @@ Demo-Moment, auf den das hinausläuft: Lena schreibt in Slack „Thomas kommt mi
 - **App-Sprache Englisch** (Oberfläche, Agent-Texte, Prompts, Demo-Daten, SIXT mit `SIXT_LANGUAGE=en`). Eingaben versteht das Modell auf Deutsch und Englisch, es gibt keinen Regex-Rückfall. Code-Kommentare bleiben Deutsch. Texte kurz, mit Karten und Buttons statt Textwänden.
 - UI-Änderungen immer mit Playwright öffnen, Screenshot prüfen.
 - Simpel vor vollständig: Was nicht in der Demo vorkommt, wird nicht gebaut.
-- **Git:** Repo `github.com/AlexPtrvs/hackatum26-sixt` (privat). Es wird immer direkt auf `main` committet und gepusht, keine Feature-Branches, keine PRs. Vor dem Push `git pull --rebase`, damit parallele Pushes im Team nicht kollidieren. Niemals `.env` committen.
+- **Git:** Es wird immer direkt auf `main` committet und gepusht, keine Feature-Branches, keine PRs. Vor dem Push `git pull --rebase`, damit parallele Pushes im Team nicht kollidieren. Niemals `.env` committen.
 - **Move fast, break things:** Vor jeder Arbeit `git pull --rebase`, nach jeder abgeschlossenen Änderung sofort committen und pushen, kleine Commits statt großer Pakete. Das Team soll jederzeit den aktuellen Stand haben. Bei Rebase-Konflikten die Änderungen der anderen respektieren und zusammenführen, nie mit `--force` überschreiben.
