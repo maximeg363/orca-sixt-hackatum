@@ -152,6 +152,8 @@ def _leg(a, b) -> tuple[float, int, bool]:
 
 def _img(url: str | None) -> str | None:
     """Fahrzeugbild über /api/image ausliefern: gecacht, unabhängig vom Hotlink-Schutz und vom WLAN am Demo-Tag."""
+    if url and url.startswith("/static/"):  # eigene Bilder der Offline-Demo liegen schon auf unserem Server
+        return url
     return f"/api/image?u={quote(url, safe='')}" if url else None
 
 

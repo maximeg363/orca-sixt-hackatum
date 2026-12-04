@@ -176,7 +176,8 @@ def get_offers(args: dict) -> dict:
             "price_per_day": _money(r["total"] / days), "price_total": _money(r["total"]),
             "is_electric": car["electric"], "passengers_count": car["seats"], "bags_count": car["bags"],
             "transmission_type": "automatic" if car["auto"] else "manual", "transmission_display": "Automatic" if car["auto"] else "Manual",
-            "vehicle_images_v2": [],  # no pictures in the demo, the UI shows its car icon instead
+            # our own drawings from scripts/make_car_art.py instead of the SIXT photos
+            "vehicle_images_v2": [{"images": [{"medium_url": f"/static/cars/{car['acriss']}.svg", "large_url": f"/static/cars/{car['acriss']}.svg"}]}],
         })
     offers.sort(key=lambda o: o["price_total"]["display_amount"]["value"], reverse=bool(args.get("show_most_expensive")))
     pages = max(1, math.ceil(len(offers) / PAGE_SIZE))
