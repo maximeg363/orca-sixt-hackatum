@@ -19,6 +19,7 @@ from pathlib import Path
 DATA = json.loads(Path(__file__).with_name("demo").joinpath("sixt.json").read_text())
 STATIONS = {s["id"]: s for s in DATA["stations"]}
 FLEET = {c["acriss"]: c for c in DATA["fleet"]}
+CARS = Path(__file__).with_name("static").joinpath("cars")
 PAGE_SIZE = 10
 
 _lock = threading.Lock()
@@ -75,6 +76,11 @@ def _hours(st: dict) -> dict:
 
 def _location(st: dict) -> dict:
     return {"location_id": st["id"], "title": st["title"], "type": st["type"], "is_sixt_branch": True, "opening_hours": _hours(st)}
+
+
+def _picture(car: dict) -> str:
+    photo = CARS / f"{car['acriss']}.png"
+    return f"/static/cars/{photo.name}" if photo.exists() else f"/static/cars/{car['acriss']}.svg"
 
 
 # ---------- pricing ----------
@@ -176,8 +182,8 @@ def get_offers(args: dict) -> dict:
             "price_per_day": _money(r["total"] / days), "price_total": _money(r["total"]),
             "is_electric": car["electric"], "passengers_count": car["seats"], "bags_count": car["bags"],
             "transmission_type": "automatic" if car["auto"] else "manual", "transmission_display": "Automatic" if car["auto"] else "Manual",
-            # our own drawings from scripts/make_car_art.py instead of the SIXT photos
-            "vehicle_images_v2": [{"images": [{"medium_url": f"/static/cars/{car['acriss']}.svg", "large_url": f"/static/cars/{car['acriss']}.svg"}]}],
+            # a freely licensed photo where we have one (static/cars/CREDITS.md), otherwise our own drawing
+            "vehicle_images_v2": [{"images": [{"medium_url": _picture(car), "large_url": _picture(car)}]}],
         })
     offers.sort(key=lambda o: o["price_total"]["display_amount"]["value"], reverse=bool(args.get("show_most_expensive")))
     pages = max(1, math.ceil(len(offers) / PAGE_SIZE))
