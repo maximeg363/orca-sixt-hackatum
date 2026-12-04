@@ -27,7 +27,12 @@ Orca reads the traveller's calendar and has a booking ready before anyone asks f
 
 ## Try it
 
-The SIXT stage server from the hackathon is offline, so the repo ships an offline demo that needs no keys.
+During the hackathon Orca ran against a live SIXT MCP server (stage environment) that SIXT provided for the challenge:
+real stations with opening hours, real offers with car photos and prices, one-way fees, mileage and protection packages,
+and real test reservations that were cancelled again afterwards. That server was shut down after the event.
+
+So the repo ships an offline demo that needs no keys. It shows the full flow, but it is **not as complete as the original**:
+stations, cars and prices are sample data, only a few cars have photos, and reservations are simulated.
 
 ```bash
 DEMO=1 uv run --with-requirements requirements.txt uvicorn app:app --port 8000
@@ -69,8 +74,6 @@ Maxime ([@maximeg363](https://github.com/maximeg363)),
 Alexander Petrovski ([@AlexPtrvs](https://github.com/AlexPtrvs)),
 Daniel Jerabek ([@danjer8](https://github.com/danjer8)) and
 [@Codekob](https://github.com/Codekob).
-
-**My part:** TODO before publishing. Write two or three sentences about what you built yourself.
 
 During the hackathon most of us worked on one laptop, so the history was corrected afterwards:
 commits are attributed to the person who wrote them, shared work carries a `Co-authored-by` line.
