@@ -23,7 +23,7 @@ cases/           Herz der App: Buchungs-Chats (ein Case pro Fahrt), Agent, Freig
 *.py (Wurzel)    Fachmodule ohne HTTP: trips, rules, sixt, sources, engine, memory, charging
 static/          Oberfläche (Vanilla JS, kein Build): index.html, api.js, app.js, styles.css
 demo/            Mock-Daten: Firma, Kalender, Signale, Richtlinien-PDF, Orte, Ladesäulen
-docs/            API-Vertrag, Story, MCP-Notizen, SIXT-Briefing
+docs/            API-Vertrag, Story, MCP-Notizen, Marktanalyse, Screenshots
 ```
 
 ## routes/: HTTP-Schicht

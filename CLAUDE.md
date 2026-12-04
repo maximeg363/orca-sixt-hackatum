@@ -10,7 +10,6 @@ Quellen: das offizielle Challenge-Deck von SIXT (nicht in diesem öffentlichen R
 - **Bewertung:** Kreativität und Innovation, technische Komplexität, Execution (funktioniert es?), AI-Nativeness, Design und UX, Präsentation.
 - **MCP-Server:** echte **Test-Reservierungen** auf SIXT Stage, nichts wird berechnet, kein Auto wartet. Erfundene Fahrerdaten verwenden, **Testbuchungen danach stornieren**. Was fehlt: „Mock it!“
 - **LLM-Zugang über den SIXT-Gateway** (OpenAI-kompatibel): `base_url="https://llm.orange.sixt.com/v1"`, Key in `LLM_GW_API_KEY`, immer `timeout` setzen. Kleine und mittlere Modelle bevorzugen: `claude-haiku-5.5` (erste Wahl), `azure/gpt-6.1-terra`, `vertex_ai/gemini-4-hydrogen`, `azure/gpt-6-luna`. Limits: 60 Requests/min, 1M Tokens/min, Pausen zwischen Requests.
-Entscheidungsgrundlage der Story: `.lavish/demo-story.html`.
 
 ## Grundsatz: Orca ist eine AI-App, keine Regel-App (verbindlich)
 
@@ -70,16 +69,7 @@ Regeln dazu:
 
 Demo-Moment, auf den das hinausläuft: Lena schreibt in Slack „Thomas kommt mit, wir haben zwei Musterkoffer dabei“, und rechts in der Web-App wechselt die Buchung auf einen Kombi, mit dem Vermerk „Aus Slack“.
 
-## Team und Zuständigkeiten
-
-- Repo-Mitglieder: AlexPtrvs (Owner), codekob, danjer8, maximeg373-web
-- Google-Kalender-Sync einrichten (OAuth-Client in der Google Cloud Console, `.env`): codekob
-- E-Mail-Sync: Jakob, spätere Phase
-- UI/UX und Buchungs-Chat (`static/*`, `cases/`, `demo/chat.json`): danjer8. Bitte dort nicht parallel umbauen, sondern kurz absprechen.
-
 ## Design-Regeln (verbindlich für jede UI-Änderung)
-
-Richtung und Begründung stehen in `.impeccable/surfaces/static-index-html.md`. Kurzfassung:
 
 - **Aufbau:** drei Spalten. Links die Fahrten (ein Case pro Auswärtstermin), in der Mitte der Chat, rechts dauerhaft die konkrete Buchung, an der gerade gearbeitet wird. Der Chef hat eine eigene Ansicht (`?role=markus`).
 - **Leitidee:** Die Buchung ist schon da, bevor jemand fragt. Der Chat verändert sie sichtbar. Kein Suchformular, keine Angebotsliste als Startpunkt.
@@ -93,13 +83,12 @@ Richtung und Begründung stehen in `.impeccable/surfaces/static-index-html.md`. 
 - **Bewegung:** Rückmeldung sofort beim Drücken (`:active`), federnd (`--spring`), unterbrechbar, nur `transform`, `opacity` und Filter. `prefers-reduced-motion` wird beachtet.
 - **Ehrlichkeit:** Schätz- und Demo-Werte sind im Widget als solche benannt (E-Reichweite, Ladepunkte, Vollschutz-Preis, simulierte Reservierungsnummer).
 - **Technik:** Tokens stehen oben in `styles.css` und werden nur ergänzt. Kein Inline-Style im Markup, kein `fetch` in `app.js`, Icons als Inline-SVG, keine Emojis, keine Pfeilzeichen im Text.
-- **Prüfen:** nach jeder UI-Änderung Screenshot bei 1440x900 und 1280x720 (Beamer) ansehen, dann `impeccable detect static/`.
+- **Prüfen:** nach jeder UI-Änderung Screenshot bei 1440x900 und 1280x720 (Beamer) ansehen.
 
 ## Konventionen
 
 - Keine langen Gedankenstriche (Em-Dash) und keine Pfeilzeichen in Code, Texten oder Folien.
 - **App-Sprache Englisch** (Oberfläche, Agent-Texte, Prompts, Demo-Daten, SIXT mit `SIXT_LANGUAGE=en`). Eingaben versteht das Modell auf Deutsch und Englisch, es gibt keinen Regex-Rückfall. Code-Kommentare bleiben Deutsch. Texte kurz, mit Karten und Buttons statt Textwänden.
-- **Alle UI/UX-Komponenten mit Impeccable** (https://github.com/pbakaus/impeccable, im Projekt installiert unter `.claude/skills/impeccable`, Hook in `.claude/settings.json`). Produktkontext steht in `PRODUCT.md`. Vor UI-Arbeit `/impeccable` nutzen (z. B. `critique`, `polish`, `audit`), Slop-Check mit `npx impeccable detect static/`.
 - UI-Änderungen immer mit Playwright öffnen, Screenshot prüfen.
 - Simpel vor vollständig: Was nicht in der Demo vorkommt, wird nicht gebaut.
 - **Git:** Repo `github.com/AlexPtrvs/hackatum26-sixt` (privat). Es wird immer direkt auf `main` committet und gepusht, keine Feature-Branches, keine PRs. Vor dem Push `git pull --rebase`, damit parallele Pushes im Team nicht kollidieren. Niemals `.env` committen.

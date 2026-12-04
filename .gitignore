@@ -4,16 +4,10 @@ __pycache__/
 .venv/
 .DS_Store
 .playwright-mcp/
-.claude/settings.local.json
-.impeccable/hook.cache.json
-.impeccable/questions/
 SIXT Challenge - B2B-Analyse Mietwagen-1.pdf
-.impeccable/review/
-.impeccable/mocks/
 .reservations.json
 .llm_cache.json
 .llm_cache.tmp
-demo-video/demo-out/
 .trip_cache.json
 .geo_cache.json
 .trip_cache.tmp
