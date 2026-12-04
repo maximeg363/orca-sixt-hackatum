@@ -27,6 +27,11 @@ def call(tool: str, args: dict) -> dict:
     return result["structuredContent"]
 
 
+if os.environ.get("SIXT_FAKE") == "1":
+    # Offline demo: the hackathon server is gone, sixt_fake answers the same tools from demo/sixt.json
+    from sixt_fake import call
+
+
 def find_branch(query: str) -> dict | None:
     """Erste SIXT-Station zur Suchanfrage (z. B. 'Stuttgart Flughafen'), inkl. Öffnungszeiten."""
     for s in call("SuggestLocations", {"query": query})["suggestions"]:
