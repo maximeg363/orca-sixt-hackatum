@@ -1,58 +1,592 @@
 {
   "_note": "Sample data for sixt_fake.py. Stations, cars and prices are invented for the offline demo and only roughly follow what the SIXT stage server returned during hackaTUM 2026.",
   "stations": [
-    {"id": "BRANCH:2426", "title": "Ingolstadt Hauptbahnhof", "city": "Ingolstadt", "type": "train_station", "lat": 48.7446, "lon": 11.4371, "address": "Bahnhofstraße 7, 85051 Ingolstadt", "hours": [[1, 5, "07:00", "19:00"], [6, 6, "08:00", "13:00"]]},
-    {"id": "BRANCH:2431", "title": "Ingolstadt Nord", "city": "Ingolstadt", "type": "city", "lat": 48.7853, "lon": 11.4127, "address": "Ettinger Straße 107, 85057 Ingolstadt", "hours": [[1, 5, "07:30", "18:00"], [6, 6, "09:00", "12:00"]]},
-    {"id": "BRANCH:2440", "title": "Ingolstadt-Manching Flughafen", "city": "Ingolstadt", "type": "airport", "lat": 48.7156, "lon": 11.5340, "address": "Flughafenstraße 1, 85077 Manching", "hours": [[1, 5, "08:00", "17:00"]]},
-    {"id": "BRANCH:11", "title": "München Flughafen", "city": "München", "type": "airport", "lat": 48.3538, "lon": 11.7861, "address": "Terminalstraße Mitte, 85356 München-Flughafen", "hours": [[1, 7, "06:00", "00:00"]]},
-    {"id": "BRANCH:12", "title": "München Hauptbahnhof", "city": "München", "type": "train_station", "lat": 48.1402, "lon": 11.5600, "address": "Bayerstraße 10a, 80335 München", "hours": [[1, 5, "06:30", "21:00"], [6, 7, "08:00", "17:00"]]},
-    {"id": "BRANCH:225", "title": "Stuttgart Flughafen", "city": "Stuttgart", "type": "airport", "lat": 48.6899, "lon": 9.1920, "address": "Flughafenstraße 32, 70629 Stuttgart", "hours": [[1, 7, "06:00", "23:30"]]},
-    {"id": "BRANCH:230", "title": "Stuttgart Hauptbahnhof", "city": "Stuttgart", "type": "train_station", "lat": 48.7840, "lon": 9.1817, "address": "Arnulf-Klett-Platz 2, 70173 Stuttgart", "hours": [[1, 5, "07:00", "20:00"], [6, 6, "08:00", "14:00"]]},
-    {"id": "BRANCH:236", "title": "Stuttgart Feuerbach", "city": "Stuttgart", "type": "city", "lat": 48.8133, "lon": 9.1633, "address": "Siemensstraße 40, 70469 Stuttgart", "hours": [[1, 5, "07:30", "18:00"]]},
-    {"id": "BRANCH:251", "title": "Heilbronn Hauptbahnhof", "city": "Heilbronn", "type": "train_station", "lat": 49.1426, "lon": 9.2080, "address": "Bahnhofstraße 25, 74072 Heilbronn", "hours": [[1, 5, "07:30", "18:00"], [6, 6, "08:00", "12:00"]]},
-    {"id": "BRANCH:318", "title": "Landshut", "city": "Landshut", "type": "city", "lat": 48.5466, "lon": 12.1489, "address": "Niedermayerstraße 60, 84036 Landshut", "hours": [[1, 5, "07:30", "18:00"], [6, 6, "08:30", "12:00"]]},
-    {"id": "BRANCH:340", "title": "Nürnberg Flughafen", "city": "Nürnberg", "type": "airport", "lat": 49.4945, "lon": 11.0778, "address": "Flughafenstraße 100, 90411 Nürnberg", "hours": [[1, 7, "06:00", "23:00"]]},
-    {"id": "BRANCH:341", "title": "Nürnberg Hauptbahnhof", "city": "Nürnberg", "type": "train_station", "lat": 49.4459, "lon": 11.0822, "address": "Bahnhofsplatz 9, 90443 Nürnberg", "hours": [[1, 5, "07:00", "20:00"], [6, 6, "08:00", "14:00"]]},
-    {"id": "BRANCH:345", "title": "Erlangen", "city": "Erlangen", "type": "city", "lat": 49.5897, "lon": 11.0120, "address": "Nürnberger Straße 74, 91052 Erlangen", "hours": [[1, 5, "07:30", "18:00"]]},
-    {"id": "BRANCH:402", "title": "Friedrichshafen Flughafen", "city": "Friedrichshafen", "type": "airport", "lat": 47.6713, "lon": 9.5115, "address": "Am Flugplatz 64, 88046 Friedrichshafen", "hours": [[1, 7, "07:00", "21:00"]]}
+    {
+      "id": "BRANCH:2426",
+      "title": "Ingolstadt Hauptbahnhof",
+      "city": "Ingolstadt",
+      "type": "train_station",
+      "lat": 48.7446,
+      "lon": 11.4371,
+      "address": "Bahnhofstraße 7, 85051 Ingolstadt",
+      "hours": [
+        [
+          1,
+          5,
+          "07:00",
+          "19:00"
+        ],
+        [
+          6,
+          6,
+          "08:00",
+          "13:00"
+        ]
+      ]
+    },
+    {
+      "id": "BRANCH:2431",
+      "title": "Ingolstadt Nord",
+      "city": "Ingolstadt",
+      "type": "city",
+      "lat": 48.7853,
+      "lon": 11.4127,
+      "address": "Ettinger Straße 107, 85057 Ingolstadt",
+      "hours": [
+        [
+          1,
+          5,
+          "07:30",
+          "18:00"
+        ],
+        [
+          6,
+          6,
+          "09:00",
+          "12:00"
+        ]
+      ]
+    },
+    {
+      "id": "BRANCH:2440",
+      "title": "Ingolstadt-Manching Flughafen",
+      "city": "Ingolstadt",
+      "type": "airport",
+      "lat": 48.7156,
+      "lon": 11.534,
+      "address": "Flughafenstraße 1, 85077 Manching",
+      "hours": [
+        [
+          1,
+          5,
+          "08:00",
+          "17:00"
+        ]
+      ]
+    },
+    {
+      "id": "BRANCH:11",
+      "title": "München Flughafen",
+      "city": "München",
+      "type": "airport",
+      "lat": 48.3538,
+      "lon": 11.7861,
+      "address": "Terminalstraße Mitte, 85356 München-Flughafen",
+      "hours": [
+        [
+          1,
+          7,
+          "06:00",
+          "00:00"
+        ]
+      ]
+    },
+    {
+      "id": "BRANCH:12",
+      "title": "München Hauptbahnhof",
+      "city": "München",
+      "type": "train_station",
+      "lat": 48.1402,
+      "lon": 11.56,
+      "address": "Bayerstraße 10a, 80335 München",
+      "hours": [
+        [
+          1,
+          5,
+          "06:30",
+          "21:00"
+        ],
+        [
+          6,
+          7,
+          "08:00",
+          "17:00"
+        ]
+      ]
+    },
+    {
+      "id": "BRANCH:225",
+      "title": "Stuttgart Flughafen",
+      "city": "Stuttgart",
+      "type": "airport",
+      "lat": 48.6899,
+      "lon": 9.192,
+      "address": "Flughafenstraße 32, 70629 Stuttgart",
+      "hours": [
+        [
+          1,
+          7,
+          "06:00",
+          "23:30"
+        ]
+      ]
+    },
+    {
+      "id": "BRANCH:230",
+      "title": "Stuttgart Hauptbahnhof",
+      "city": "Stuttgart",
+      "type": "train_station",
+      "lat": 48.784,
+      "lon": 9.1817,
+      "address": "Arnulf-Klett-Platz 2, 70173 Stuttgart",
+      "hours": [
+        [
+          1,
+          5,
+          "07:00",
+          "20:00"
+        ],
+        [
+          6,
+          6,
+          "08:00",
+          "14:00"
+        ]
+      ]
+    },
+    {
+      "id": "BRANCH:236",
+      "title": "Stuttgart Feuerbach",
+      "city": "Stuttgart",
+      "type": "city",
+      "lat": 48.8133,
+      "lon": 9.1633,
+      "address": "Siemensstraße 40, 70469 Stuttgart",
+      "hours": [
+        [
+          1,
+          5,
+          "07:30",
+          "18:00"
+        ]
+      ]
+    },
+    {
+      "id": "BRANCH:251",
+      "title": "Heilbronn Hauptbahnhof",
+      "city": "Heilbronn",
+      "type": "train_station",
+      "lat": 49.1426,
+      "lon": 9.208,
+      "address": "Bahnhofstraße 25, 74072 Heilbronn",
+      "hours": [
+        [
+          1,
+          5,
+          "07:30",
+          "18:00"
+        ],
+        [
+          6,
+          6,
+          "08:00",
+          "12:00"
+        ]
+      ]
+    },
+    {
+      "id": "BRANCH:318",
+      "title": "Landshut",
+      "city": "Landshut",
+      "type": "city",
+      "lat": 48.5466,
+      "lon": 12.1489,
+      "address": "Niedermayerstraße 60, 84036 Landshut",
+      "hours": [
+        [
+          1,
+          5,
+          "07:30",
+          "18:00"
+        ],
+        [
+          6,
+          6,
+          "08:30",
+          "12:00"
+        ]
+      ]
+    },
+    {
+      "id": "BRANCH:340",
+      "title": "Nürnberg Flughafen",
+      "city": "Nürnberg",
+      "type": "airport",
+      "lat": 49.4945,
+      "lon": 11.0778,
+      "address": "Flughafenstraße 100, 90411 Nürnberg",
+      "hours": [
+        [
+          1,
+          7,
+          "06:00",
+          "23:00"
+        ]
+      ]
+    },
+    {
+      "id": "BRANCH:341",
+      "title": "Nürnberg Hauptbahnhof",
+      "city": "Nürnberg",
+      "type": "train_station",
+      "lat": 49.4459,
+      "lon": 11.0822,
+      "address": "Bahnhofsplatz 9, 90443 Nürnberg",
+      "hours": [
+        [
+          1,
+          5,
+          "07:00",
+          "20:00"
+        ],
+        [
+          6,
+          6,
+          "08:00",
+          "14:00"
+        ]
+      ]
+    },
+    {
+      "id": "BRANCH:345",
+      "title": "Erlangen",
+      "city": "Erlangen",
+      "type": "city",
+      "lat": 49.5897,
+      "lon": 11.012,
+      "address": "Nürnberger Straße 74, 91052 Erlangen",
+      "hours": [
+        [
+          1,
+          5,
+          "07:30",
+          "18:00"
+        ]
+      ]
+    },
+    {
+      "id": "BRANCH:402",
+      "title": "Friedrichshafen Flughafen",
+      "city": "Friedrichshafen",
+      "type": "airport",
+      "lat": 47.6713,
+      "lon": 9.5115,
+      "address": "Am Flugplatz 64, 88046 Friedrichshafen",
+      "hours": [
+        [
+          1,
+          7,
+          "07:00",
+          "21:00"
+        ]
+      ]
+    }
   ],
   "fleet": [
-    {"acriss": "MBMR", "title": "Fiat 500", "subtitle": "or similar", "group": "HATCHBACK", "seats": 4, "bags": 1, "auto": false, "electric": false, "day": 38},
-    {"acriss": "EDAE", "title": "Peugeot e-208", "subtitle": "or similar", "group": "HATCHBACK", "seats": 5, "bags": 2, "auto": true, "electric": true, "day": 44},
-    {"acriss": "EDMR", "title": "VW Polo", "subtitle": "or similar", "group": "HATCHBACK", "seats": 5, "bags": 2, "auto": false, "electric": false, "day": 46},
-    {"acriss": "CDAR", "title": "VW Golf", "subtitle": "or similar", "group": "HATCHBACK", "seats": 5, "bags": 3, "auto": true, "electric": false, "day": 58},
-    {"acriss": "CDAE", "title": "VW ID.3", "subtitle": "or similar", "group": "HATCHBACK", "seats": 5, "bags": 3, "auto": true, "electric": true, "day": 62},
-    {"acriss": "CWAR", "title": "VW Golf Variant", "subtitle": "or similar", "group": "STATION_WAGON", "seats": 5, "bags": 4, "auto": true, "electric": false, "day": 68},
-    {"acriss": "IDAR", "title": "Skoda Octavia", "subtitle": "or similar", "group": "SEDAN", "seats": 5, "bags": 3, "auto": true, "electric": false, "day": 71},
-    {"acriss": "IWAR", "title": "Skoda Octavia Combi", "subtitle": "or similar", "group": "STATION_WAGON", "seats": 5, "bags": 5, "auto": true, "electric": false, "day": 76},
-    {"acriss": "IFAR", "title": "VW Tiguan", "subtitle": "or similar", "group": "SUV", "seats": 5, "bags": 4, "auto": true, "electric": false, "day": 84},
-    {"acriss": "IFAE", "title": "Tesla Model Y", "subtitle": "or similar", "group": "SUV", "seats": 5, "bags": 4, "auto": true, "electric": true, "day": 91},
-    {"acriss": "SDAR", "title": "BMW 3 Series", "subtitle": "or similar", "group": "SEDAN", "seats": 5, "bags": 3, "auto": true, "electric": false, "day": 96},
-    {"acriss": "SWAR", "title": "BMW 3 Series Touring", "subtitle": "or similar", "group": "STATION_WAGON", "seats": 5, "bags": 4, "auto": true, "electric": false, "day": 104},
-    {"acriss": "SFAE", "title": "BMW iX3", "subtitle": "or similar", "group": "SUV", "seats": 5, "bags": 4, "auto": true, "electric": true, "day": 112},
-    {"acriss": "FDAR", "title": "Mercedes-Benz E-Class", "subtitle": "or similar", "group": "SEDAN", "seats": 5, "bags": 3, "auto": true, "electric": false, "day": 138},
-    {"acriss": "FVAR", "title": "Mercedes-Benz V-Class", "subtitle": "or similar", "group": "VAN", "seats": 8, "bags": 6, "auto": true, "electric": false, "day": 145},
-    {"acriss": "PDAR", "title": "BMW 5 Series", "subtitle": "or similar", "group": "SEDAN", "seats": 5, "bags": 3, "auto": true, "electric": false, "day": 152},
-    {"acriss": "LTAR", "title": "BMW 4 Series Convertible", "subtitle": "or similar", "group": "CONVERTIBLE", "seats": 4, "bags": 2, "auto": true, "electric": false, "day": 168},
-    {"acriss": "XDAR", "title": "Porsche 911 Carrera", "subtitle": "or similar", "group": "COUPE", "seats": 4, "bags": 1, "auto": true, "electric": false, "day": 510}
+    {
+      "acriss": "MBMR",
+      "title": "Fiat 500",
+      "subtitle": "or similar",
+      "group": "HATCHBACK",
+      "seats": 4,
+      "bags": 1,
+      "auto": false,
+      "electric": false,
+      "day": 38,
+      "color": "red"
+    },
+    {
+      "acriss": "EDAE",
+      "title": "Peugeot e-208",
+      "subtitle": "or similar",
+      "group": "HATCHBACK",
+      "seats": 5,
+      "bags": 2,
+      "auto": true,
+      "electric": true,
+      "day": 44,
+      "color": "white"
+    },
+    {
+      "acriss": "EDMR",
+      "title": "VW Polo",
+      "subtitle": "or similar",
+      "group": "HATCHBACK",
+      "seats": 5,
+      "bags": 2,
+      "auto": false,
+      "electric": false,
+      "day": 46,
+      "color": "silver"
+    },
+    {
+      "acriss": "CDAR",
+      "title": "VW Golf",
+      "subtitle": "or similar",
+      "group": "HATCHBACK",
+      "seats": 5,
+      "bags": 3,
+      "auto": true,
+      "electric": false,
+      "day": 58,
+      "color": "blue"
+    },
+    {
+      "acriss": "CDAE",
+      "title": "VW ID.3",
+      "subtitle": "or similar",
+      "group": "HATCHBACK",
+      "seats": 5,
+      "bags": 3,
+      "auto": true,
+      "electric": true,
+      "day": 62,
+      "color": "silver"
+    },
+    {
+      "acriss": "CWAR",
+      "title": "VW Golf Variant",
+      "subtitle": "or similar",
+      "group": "STATION_WAGON",
+      "seats": 5,
+      "bags": 4,
+      "auto": true,
+      "electric": false,
+      "day": 68,
+      "color": "grey"
+    },
+    {
+      "acriss": "IDAR",
+      "title": "Skoda Octavia",
+      "subtitle": "or similar",
+      "group": "SEDAN",
+      "seats": 5,
+      "bags": 3,
+      "auto": true,
+      "electric": false,
+      "day": 71,
+      "color": "white"
+    },
+    {
+      "acriss": "IWAR",
+      "title": "Skoda Octavia Combi",
+      "subtitle": "or similar",
+      "group": "STATION_WAGON",
+      "seats": 5,
+      "bags": 5,
+      "auto": true,
+      "electric": false,
+      "day": 76,
+      "color": "silver"
+    },
+    {
+      "acriss": "IFAR",
+      "title": "VW Tiguan",
+      "subtitle": "or similar",
+      "group": "SUV",
+      "seats": 5,
+      "bags": 4,
+      "auto": true,
+      "electric": false,
+      "day": 84,
+      "color": "grey"
+    },
+    {
+      "acriss": "IFAE",
+      "title": "Tesla Model Y",
+      "subtitle": "or similar",
+      "group": "SUV",
+      "seats": 5,
+      "bags": 4,
+      "auto": true,
+      "electric": true,
+      "day": 91,
+      "color": "white"
+    },
+    {
+      "acriss": "SDAR",
+      "title": "BMW 3 Series",
+      "subtitle": "or similar",
+      "group": "SEDAN",
+      "seats": 5,
+      "bags": 3,
+      "auto": true,
+      "electric": false,
+      "day": 96,
+      "color": "black"
+    },
+    {
+      "acriss": "SWAR",
+      "title": "BMW 3 Series Touring",
+      "subtitle": "or similar",
+      "group": "STATION_WAGON",
+      "seats": 5,
+      "bags": 4,
+      "auto": true,
+      "electric": false,
+      "day": 104,
+      "color": "blue"
+    },
+    {
+      "acriss": "SFAE",
+      "title": "BMW iX3",
+      "subtitle": "or similar",
+      "group": "SUV",
+      "seats": 5,
+      "bags": 4,
+      "auto": true,
+      "electric": true,
+      "day": 112,
+      "color": "silver"
+    },
+    {
+      "acriss": "FDAR",
+      "title": "Mercedes-Benz E-Class",
+      "subtitle": "or similar",
+      "group": "SEDAN",
+      "seats": 5,
+      "bags": 3,
+      "auto": true,
+      "electric": false,
+      "day": 138,
+      "color": "black"
+    },
+    {
+      "acriss": "FVAR",
+      "title": "Mercedes-Benz V-Class",
+      "subtitle": "or similar",
+      "group": "VAN",
+      "seats": 8,
+      "bags": 6,
+      "auto": true,
+      "electric": false,
+      "day": 145,
+      "color": "grey"
+    },
+    {
+      "acriss": "PDAR",
+      "title": "BMW 5 Series",
+      "subtitle": "or similar",
+      "group": "SEDAN",
+      "seats": 5,
+      "bags": 3,
+      "auto": true,
+      "electric": false,
+      "day": 152,
+      "color": "silver"
+    },
+    {
+      "acriss": "LTAR",
+      "title": "BMW 4 Series Convertible",
+      "subtitle": "or similar",
+      "group": "CONVERTIBLE",
+      "seats": 4,
+      "bags": 2,
+      "auto": true,
+      "electric": false,
+      "day": 168,
+      "color": "white"
+    },
+    {
+      "acriss": "XDAR",
+      "title": "Porsche 911 Carrera",
+      "subtitle": "or similar",
+      "group": "COUPE",
+      "seats": 4,
+      "bags": 1,
+      "auto": true,
+      "electric": false,
+      "day": 510,
+      "color": "red"
+    }
   ],
   "mileage": [
-    {"km_per_day": 200, "price_per_day": 0, "default": true},
-    {"km_per_day": 400, "price_per_day": 9.9},
-    {"km_per_day": null, "price_per_day": 19.9}
+    {
+      "km_per_day": 200,
+      "price_per_day": 0,
+      "default": true
+    },
+    {
+      "km_per_day": 400,
+      "price_per_day": 9.9
+    },
+    {
+      "km_per_day": null,
+      "price_per_day": 19.9
+    }
   ],
   "extra_km": 0.39,
   "protection": [
-    {"id": 1, "name": "No protection", "stars": 0, "per_day": 0, "deductible": "Full liability for damage and theft", "features": []},
-    {"id": 2, "name": "Basic protection", "stars": 1, "per_day": 14.9, "deductible": "Deductible up to 1,500 EUR", "features": ["Collision damage", "Theft protection"]},
-    {"id": 3, "name": "Smart protection", "stars": 2, "per_day": 22.9, "deductible": "Deductible up to 500 EUR", "features": ["Collision damage", "Theft protection", "Glass and tyres"]},
-    {"id": 4, "name": "All inclusive protection", "stars": 3, "per_day": 32.9, "deductible": "No deductible", "features": ["Collision damage", "Theft protection", "Glass and tyres", "Interior damage"]}
+    {
+      "id": 1,
+      "name": "No protection",
+      "stars": 0,
+      "per_day": 0,
+      "deductible": "Full liability for damage and theft",
+      "features": []
+    },
+    {
+      "id": 2,
+      "name": "Basic protection",
+      "stars": 1,
+      "per_day": 14.9,
+      "deductible": "Deductible up to 1,500 EUR",
+      "features": [
+        "Collision damage",
+        "Theft protection"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Smart protection",
+      "stars": 2,
+      "per_day": 22.9,
+      "deductible": "Deductible up to 500 EUR",
+      "features": [
+        "Collision damage",
+        "Theft protection",
+        "Glass and tyres"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "All inclusive protection",
+      "stars": 3,
+      "per_day": 32.9,
+      "deductible": "No deductible",
+      "features": [
+        "Collision damage",
+        "Theft protection",
+        "Glass and tyres",
+        "Interior damage"
+      ]
+    }
   ],
   "addons": [
-    {"code": "ADDR", "name": "Additional driver", "per_day": 12.0},
-    {"code": "CSEA", "name": "Child seat", "per_day": 14.99},
-    {"code": "SNOW", "name": "Snow chains", "per_day": 9.99},
-    {"code": "TOLL", "name": "Toll sticker Austria and Switzerland", "once": 49.0}
+    {
+      "code": "ADDR",
+      "name": "Additional driver",
+      "per_day": 12.0
+    },
+    {
+      "code": "CSEA",
+      "name": "Child seat",
+      "per_day": 14.99
+    },
+    {
+      "code": "SNOW",
+      "name": "Snow chains",
+      "per_day": 9.99
+    },
+    {
+      "code": "TOLL",
+      "name": "Toll sticker Austria and Switzerland",
+      "once": 49.0
+    }
   ],
-  "fees": {"airport": 0.12, "train_station": 0.06, "one_way_per_km": 0.55}
+  "fees": {
+    "airport": 0.12,
+    "train_station": 0.06,
+    "one_way_per_km": 0.55
+  }
 }
