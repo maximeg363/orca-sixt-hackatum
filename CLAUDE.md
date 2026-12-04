@@ -1,7 +1,7 @@
 # HackaTUM 2026 · SIXT Challenge · Idee 10: Firmen-Mietwagen-Agent
 
 Hackathon-Projekt. Ziel ist eine eindrucksvolle Live-Demo, kein Produkt.
-Quellen: `docs/sixt-challenge-briefing.html` (offizielles Challenge-Deck von SIXT, im Browser öffnen, Pfeiltasten) und `docs/b2b-analyse-mietwagen.pdf` (eigene Marktanalyse).
+Quellen: das offizielle Challenge-Deck von SIXT (nicht in diesem öffentlichen Repo, Kernpunkte unten) und `docs/b2b-analyse-mietwagen.pdf` (eigene Marktanalyse).
 
 ## Aus dem SIXT-Briefing (verbindlich)
 
