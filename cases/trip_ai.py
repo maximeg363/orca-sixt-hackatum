@@ -8,6 +8,7 @@ so funktionieren Karte, Strecke und Rückgabe für jede Stadt in jedem Land.
 
 import hashlib
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -89,9 +90,14 @@ def _ask(batch: list[dict]) -> dict:
                            json={"model": LLM_MODEL, "messages": [{"role": "user", "content": prompt}], "max_tokens": 6000, "temperature": 0})
             r.raise_for_status()
             raw = r.json()["choices"][0]["message"]["content"]
+        elif os.environ.get("DEMO") == "1":
+            # Offline demo without a model: recorded verdicts for the demo calendar, unknown events stay unread
+            rec = json.loads((ROOT / "demo" / "trip_ai.json").read_text())
+            data = {"events": [{**rec[e["title"]], "id": e["id"]} for e in batch if e.get("title") in rec]}
         else:
             return {}
-        data = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
+        if use_claude or LLM_KEY:
+            data = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
     except Exception as err:
         print(f"[trip_ai] Termine verstehen: {type(err).__name__}: {str(err)[:160]}")
         return {}

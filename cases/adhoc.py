@@ -9,7 +9,7 @@ import httpx
 import trips
 from datetime import time as _time
 
-from .config import CLAUDE_EFFORT, CLAUDE_MODEL, COMPANY, EMP, G, LLM_BASE, LLM_KEY, LLM_MODEL, _claude
+from .config import CLAUDE_EFFORT, CLAUDE_MODEL, COMPANY, EMP, G, LLM_BASE, LLM_KEY, LLM_MODEL, NO_MODEL_TEXT, _claude
 from .state import CASES, LOCK, _pool
 
 
@@ -127,7 +127,7 @@ def adhoc_chat(c: dict, text: str) -> dict:
     with LOCK:
         if found is None:
             c["messages"].append(_msg("agent", "I can't reach my language model right now, so I can't read that properly. Try again in a moment."
-                                      if (_claude or LLM_KEY) else "No language model is configured on this server (ORCA_ANTHROPIC_API_KEY or LLM_GW_API_KEY in .env).",
+                                      if (_claude or LLM_KEY) else NO_MODEL_TEXT,
                                       chips=[{"label": "Try again", "action": {"type": "draft", "text": text[:200]}}] if (_claude or LLM_KEY) else []))
             c["seq"] += 1
             return c

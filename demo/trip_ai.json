@@ -1,0 +1,16 @@
+{
+  "_note": "Recorded model verdicts for the events in demo/calendar.json, keyed by title. Used only in the offline demo (DEMO=1) when no language model is configured.",
+  "Weekly sync Sales South": {"needs_car": false, "kind": "online", "destination": null, "flight": null, "reason": "Video call"},
+  "Team lunch": {"needs_car": false, "kind": "local", "destination": {"city": "Ingolstadt", "country": "Germany"}, "flight": null, "reason": "Lunch at the office in Ingolstadt"},
+  "Flight LH 2140 Munich to Stuttgart": {"needs_car": false, "kind": "flight", "destination": {"city": "Stuttgart", "country": "Germany"}, "flight": {"from": "München", "to": "Stuttgart"}, "reason": "Flight to Stuttgart"},
+  "Customer meeting Audi: production line proposal": {"needs_car": true, "kind": "trip", "destination": {"city": "Neckarsulm", "country": "Germany"}, "flight": null, "reason": "Customer meeting in Neckarsulm"},
+  "Workshop Bosch Feuerbach": {"needs_car": true, "kind": "trip", "destination": {"city": "Stuttgart", "country": "Germany"}, "flight": null, "reason": "Workshop in Stuttgart"},
+  "1:1 with Markus": {"needs_car": false, "kind": "online", "destination": null, "flight": null, "reason": "Video call"},
+  "Focus time: proposals": {"needs_car": false, "kind": "none", "destination": null, "flight": null, "reason": "Focus time"},
+  "Plant tour BMW Dingolfing": {"needs_car": true, "kind": "trip", "destination": {"city": "Dingolfing", "country": "Germany"}, "flight": null, "reason": "Plant tour in Dingolfing"},
+  "Quarterly sales review": {"needs_car": false, "kind": "online", "destination": null, "flight": null, "reason": "Video call"},
+  "Trade fair all about automation": {"needs_car": true, "kind": "trip", "destination": {"city": "Friedrichshafen", "country": "Germany"}, "flight": null, "reason": "Trade fair in Friedrichshafen"},
+  "Customer visit Siemens Healthineers": {"needs_car": true, "kind": "trip", "destination": {"city": "Erlangen", "country": "Germany"}, "flight": null, "reason": "Customer visit in Erlangen"},
+  "Supplier meeting ZF": {"needs_car": true, "kind": "trip", "destination": {"city": "Friedrichshafen", "country": "Germany"}, "flight": null, "reason": "Supplier meeting in Friedrichshafen"},
+  "Team retro": {"needs_car": false, "kind": "local", "destination": {"city": "Ingolstadt", "country": "Germany"}, "flight": null, "reason": "At the office in Ingolstadt"}
+}

@@ -4,7 +4,7 @@ import json
 import time
 import httpx
 
-from .config import CLAUDE_EFFORT, CLAUDE_MODEL, COMPANY, EMP, G, LLM_BASE, LLM_KEY, LLM_MODEL, _claude
+from .config import CLAUDE_EFFORT, CLAUDE_MODEL, COMPANY, EMP, G, LLM_BASE, LLM_KEY, LLM_MODEL, NO_MODEL_TEXT, _claude
 from .state import LOCK, MORE_TOOLS, STEP_LABELS
 from .tool_schema import TOOLS
 
@@ -49,7 +49,7 @@ def _chat(c: dict, text: str) -> dict:
         if out is None:
             c["llm_error_now"] = True
             msg = ("I can't reach my language model right now, so I can't read your message properly. Try again in a moment."
-                   if (_claude or LLM_KEY) else "No language model is configured on this server (ORCA_ANTHROPIC_API_KEY or LLM_GW_API_KEY in .env).")
+                   if (_claude or LLM_KEY) else NO_MODEL_TEXT)
             chips = [{"label": "Try again", "action": {"type": "say", "text": text[:200]}}] if (_claude or LLM_KEY) else []
             return _reply(c, before, msg, [], chips)
         return _reply(c, before, out[0], out[1], c.get("_chips") or [], by_model=True)

@@ -26,6 +26,10 @@ LLM_MODEL = os.environ.get("LLM_MODEL", "claude-haiku-5.5")
 CLAUDE_KEY = os.environ.get("ORCA_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY", "")
 CLAUDE_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-haiku-5-5")  # Projektentscheidung: schnelles Modell, siehe CLAUDE.md
 CLAUDE_EFFORT = os.environ.get("ANTHROPIC_EFFORT", "low")
+# Answer to free text when no model is configured. The offline demo (DEMO=1) says what still works.
+NO_MODEL_TEXT = ("This is the offline demo without a language model, so I can't read free text. The buttons and chips work, "
+                 "and with ORCA_ANTHROPIC_API_KEY set you can chat with me." if os.environ.get("DEMO") == "1"
+                 else "No language model is configured on this server (ORCA_ANTHROPIC_API_KEY or LLM_GW_API_KEY in .env).")
 _claude = None
 if CLAUDE_KEY:
     try:

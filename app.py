@@ -16,6 +16,12 @@ if env.exists():
             k, v = line.split("=", 1)
             os.environ.setdefault(k.strip(), v.strip())
 
+# DEMO=1: offline demo with sample data, no keys needed. Calendar from demo/calendar.json, SIXT from sixt_fake.py,
+# simulated reservation numbers. Values set in .env or the shell still win.
+if os.environ.get("DEMO") == "1":
+    for k, v in {"MOCK_CALENDAR": "1", "SIXT_FAKE": "1", "SIXT_REAL_BOOKING": "0"}.items():
+        os.environ.setdefault(k, v)
+
 from fastapi import FastAPI, Request  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
